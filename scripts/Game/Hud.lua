@@ -1,27 +1,30 @@
 -- ============================================================================
--- Game/Hud.lua · 全部界面：HUD、摇杆、动作按钮、弹窗、标题页
---
--- 原则（见 minigame-ui-spec）：
---   · 所有控件在 Init 中一次性创建；之后只 Show/Hide/SetText/SetStyle，
---     回调里不 ClearChildren / SetRoot / Destroy
---   · 每个容器显式写 flexDirection；右上角为平台胶囊预留 capsuleReserve
---   · 数值只在变化时刷新文本；动画状态在 Update(dt) 推进
---
--- 对外接口：
---   Hud.Init(cb)            cb = { onSalvage = fn() -> ok, reason }
---   Hud.Update(dt)
---   Hud.GetMove()           -> mx, my（世界方向，my>0 向北）
---   Hud.IsBlocking()        标题页 / 弹窗打开时为 true（暂停生存衰减与移动）
---   Hud.SetSalvageReady(b)  打捞按钮呼吸光
---   Hud.OnSalvaged(type, sx, sy)  World 收回钩子时调用：结算 + 飞入动效
+-- Game/Hud.lua · 美化后像素航海暖木风 HUD、弹窗、摇杆、标题页
+-- 严格遵守 minigame-ui-spec：
+--   · 所有控件在 Hud.Init 一次性创建，回调内零 ClearChildren / Destroy / SetRoot
+--   · 主从网格格内 0 行文字，仅大图 + 角标，固定 4×3 分页，0px 高度跳变
+--   · 全部弹窗复用 panel_bamboo + ribbon_title + close_btn，位于 FxLayer 之上
+--   · SafeAreaView { nativeMenuInset = false }，右上角局部避让 capsuleReserve
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
 local Config = require("Game/Config")
 local State = require("Game/State")
+local World = require("Game/World")
 local Widgets = require("Game/Widgets")
+local UIKit = require("Game/UIKit")
 local Audio = require("Game/Audio")
 local Prefs = require("Game/Prefs")
+local Build = require("Game/Build")
+local Craft = require("Game/Craft")
+local Fishing = require("Game/Fishing")
+local Facilities = require("Game/Facilities")
+local DayNight = require("Game/DayNight")
+local Shark = require("Game/Shark")
+local Island = require("Game/Island")
+local Save = require("Game/Save")
+local UpdateNotes = require("Game/UpdateNotes")
+local AdService = require("Game/AdService")
 
 local Hud = {}
 
@@ -33,30 +36,28 @@ local cb_ = {}
 local root_, fx_, joy_
 local bars_ = {}
 local resLabels_, resIcons_ = {}, {}
-local lvLabel_, avatarBox_
-local questPanel_, questTitle_, questDesc_, questCheck_
-local btnSalvage_, btnBag_, btnBuild_
+local lvLabel_, avatarBox_, dayLabel_, questPanel_, questTitle_, questDesc_, questCheck_
+local btnMain_, btnMainLbl_, btnBag_, btnBuild_, btnFish_, btnGear_, btnMap_
+local buildBar_, buildBarLbl_, fishBar_, fishBarTitle_, tensionBar_, fishHoldBtn_
 local popups_ = {}
 local openPopup_ = nil
-local title_
+local title_, titleStartBtn_, titleGearBtn_
 local titleOpen_ = true
 local questTimer_ = 0
 local clock_ = 0
 local lastToast_, lastToastT_ = "", -10
 local suppressInv_ = false
 local questText_ = ""
+local dayText_ = ""
+local mainActionKind_, mainActionText_ = "salvage", "打捞"
+local activeFac_ = nil
 
-local DARK_TEXT = { 60, 36, 6, 255 }
-local WHITE_EDGE = { 255, 255, 255, 230 }
-local CELL_BG = { 255, 255, 255, 18 }
-local CELL_EDGE = { 255, 255, 255, 40 }
-local LOCK_BG = { 4, 18, 36, 170 }
-local TITLE_BG = { 10, 62, 120, 215 }
-local TITLE_BG0 = { 10, 62, 120, 0 }
-local LOGO_STROKE = { 10, 60, 120, 255 }
+local TITLE_BG  = { 10, 56, 108, 210 }
+local TITLE_BG0 = { 10, 56, 108, 0 }
+local LOGO_STROKE = { 58, 34, 18, 255 }
 
 -- ---------------------------------------------------------------------------
--- 小工具
+-- 通用小工具
 -- ---------------------------------------------------------------------------
 local function Text(str, size, color, bold, stroke, extra)
     local p = {
@@ -75,7 +76,6 @@ end
 local function Toast(msg, variant)
     if msg == lastToast_ and clock_ - lastToastT_ < 1.2 then return end
     lastToast_, lastToastT_ = msg, clock_
-    -- 放在底部中间（顶部会挡住资源栏）；底部中间正好是摇杆与按钮之间的空档
     pcall(UI.Toast.Show, msg, { variant = variant or "info", duration = 1.6, position = "bottom" })
 end
 Hud.Toast = Toast
@@ -95,39 +95,17 @@ local function StopEvent(e)
     if e and e.StopPropagation then e:StopPropagation() end
 end
 
---- 等宽网格：手动分行，每格 flexGrow=1 + flexBasis=0 + aspectRatio=1（不依赖 SimpleGrid 的子项尺寸策略）
-local function Grid(cells, columns, gap)
-    local rows = {}
-    for i = 1, #cells, columns do
-        local rowChildren = {}
-        for j = i, i + columns - 1 do
-            if cells[j] then
-                rowChildren[#rowChildren + 1] = cells[j]
-            else
-                rowChildren[#rowChildren + 1] = UI.Panel({ flexGrow = 1, flexBasis = 0, flexShrink = 1 })
-            end
-        end
-        rows[#rows + 1] = UI.Panel({ width = "100%", flexDirection = "row", gap = gap, children = rowChildren })
+local function RefreshUpdateDots()
+    local unread = UpdateNotes.HasUnread(Prefs.data.seenUpdateNoteId)
+    if btnGear_ and btnGear_.SetRedDot then btnGear_:SetRedDot(unread) end
+    if titleGearBtn_ and titleGearBtn_.SetRedDot then titleGearBtn_:SetRedDot(unread) end
+    if popups_.settings and popups_.settings.noteBtn and popups_.settings.noteBtn.SetRedDot then
+        popups_.settings.noteBtn:SetRedDot(unread)
     end
-    return UI.Panel({ width = "100%", flexDirection = "column", gap = gap, children = rows })
-end
-
---- 图标 + 文字的圆形按钮（文字压在按钮下方）
-local function ActionButton(kind, label, size, big, onClick)
-    local btn = Widgets.RoundButton({ kind = kind, size = size, big = big, onClick = onClick })
-    local col = UI.Panel({
-        flexDirection = "column",
-        alignItems = "center",
-        children = {
-            btn,
-            Text(label, big and 15 or 12, UC.text, true, true, { marginTop = big and -10 or -6 }),
-        },
-    })
-    return col, btn
 end
 
 -- ---------------------------------------------------------------------------
--- 弹窗框架：全屏遮罩（Alpha 120）+ 90% 宽卡片 + 右上角 ×
+-- 弹窗框架：竹木羊皮卷外框 + 木牌标题 + 红木×关闭
 -- ---------------------------------------------------------------------------
 local function ClosePopup()
     if not openPopup_ then return end
@@ -149,40 +127,48 @@ local function OpenPopup(name)
     Audio.Play("click")
     pcall(function()
         p.card:Animate({
-            keyframes = { [0] = { scale = 0.9, opacity = 0 }, [1] = { scale = 1, opacity = 1 } },
+            keyframes = { [0] = { scale = 0.92, opacity = 0 }, [1] = { scale = 1, opacity = 1 } },
             duration = 0.18,
             easing = "easeOutBack",
         })
     end)
 end
 Hud.OpenPopup = OpenPopup
+Hud.ClosePopup = ClosePopup
 
 local function MakePopup(name, titleText, body, opts)
     opts = opts or {}
-    local closeBtn = UI.Panel({
-        position = "absolute", top = 10, right = 10,
-        width = 32, height = 32, borderRadius = 16,
-        backgroundColor = CELL_BG,
+    local titleLbl = Text(titleText, 18, UC.text, true, true, { textAlign = "center", pointerEvents = "none" })
+    local ribbon = UI.Panel({
+        width = 180, height = 38, flexShrink = 0,
+        alignSelf = "center",
         flexDirection = "row", alignItems = "center", justifyContent = "center",
-        onClick = function(w, e)
+        children = { UIKit.NineSlice({ preset = "ribbon_title" }), titleLbl },
+    })
+    local closeBtn = UI.Panel({
+        position = "absolute", top = 8, right = 8,
+        width = 34, height = 34,
+        flexDirection = "row", alignItems = "center", justifyContent = "center",
+        onClick = function(_, e)
             StopEvent(e)
             Audio.Play("click")
             ClosePopup()
         end,
-        children = { Widgets.Icon({ kind = "close", size = 16 }) },
+        children = { UIKit.NineSlice({ preset = "close_btn", fit = true }) },
     })
     local children = {
-        Text(titleText, 19, UC.gold, true, false, { textAlign = "center", width = "100%" }),
+        UIKit.NineSlice({ preset = "panel_bamboo" }),
+        ribbon,
     }
     for _, c in ipairs(body) do children[#children + 1] = c end
     if not opts.noClose then children[#children + 1] = closeBtn end
+
     local card = UI.Panel({
-        width = U.popupWidth, maxWidth = 440,
-        backgroundColor = UC.card,
-        borderRadius = 18, borderWidth = 2, borderColor = UC.panelEdge,
-        paddingHorizontal = 16, paddingTop = 16, paddingBottom = 18,
-        flexDirection = "column", alignItems = "stretch", gap = 12,
-        onClick = function(w, e) StopEvent(e) end,
+        width = U.popupWidth, maxWidth = 420,
+        height = opts.height,
+        paddingHorizontal = 22, paddingTop = 18, paddingBottom = 20,
+        flexDirection = "column", alignItems = "stretch", gap = opts.gap or 8,
+        onClick = function(_, e) StopEvent(e) end,
         children = children,
     })
     local overlay = UI.Panel({
@@ -195,277 +181,1358 @@ local function MakePopup(name, titleText, body, opts)
         children = { card },
     })
     overlay:Hide()
-    local p = { name = name, overlay = overlay, card = card, onOpen = opts.onOpen, onClose = opts.onClose }
+    local p = {
+        name = name, overlay = overlay, card = card,
+        titleLbl = titleLbl, onOpen = opts.onOpen, onClose = opts.onClose,
+    }
     popups_[name] = p
     return p
 end
 
 -- ---------------------------------------------------------------------------
--- 背包
+-- 通用纯图网格生成器（格内 0 行文字说明，仅大图 + 可选角标数字/锁）
 -- ---------------------------------------------------------------------------
-local bag_ = { cells = {}, sel = nil }
+local function MakePureGrid(cols, rows, onCellClick)
+    local cells = {}
+    local rowPanels = {}
+    local total = cols * rows
+    for r = 1, rows do
+        local rowKids = {}
+        for c = 1, cols do
+            local idx = (r - 1) * cols + c
+            local bg = UIKit.NineSlice({ preset = "cell" })
+            local icon = Widgets.Icon({ kind = "wood", size = 44 })
+            local count = Text("", 12, UC.text, true, true, { position = "absolute", right = 5, bottom = 3 })
+            local lock = Widgets.Icon({ kind = "lock", size = 18, visible = false })
+            local lockWrap = UI.Panel({
+                position = "absolute", right = 4, top = 4, width = 18, height = 18,
+                pointerEvents = "none", visible = false,
+                children = { lock },
+            })
+            local panel = UI.Panel({
+                flexGrow = 1, flexBasis = 0, flexShrink = 1, height = 62,
+                flexDirection = "column", alignItems = "center", justifyContent = "center",
+                onClick = function(_, e)
+                    StopEvent(e)
+                    if onCellClick then onCellClick(idx) end
+                end,
+                children = { bg, icon, count, lockWrap },
+            })
+            cells[idx] = { panel = panel, bg = bg, icon = icon, count = count, lockWrap = lockWrap, active = false }
+            rowKids[#rowKids + 1] = panel
+        end
+        rowPanels[#rowPanels + 1] = UI.Panel({
+            width = "100%", height = 62, flexShrink = 0,
+            flexDirection = "row", gap = 6, children = rowKids,
+        })
+    end
+    local container = UI.Panel({
+        width = "100%", height = rows * 62 + (rows - 1) * 6, flexShrink = 0,
+        flexDirection = "column", gap = 6, children = rowPanels,
+    })
+    return container, cells, total
+end
+
+-- ---------------------------------------------------------------------------
+-- 1. 背包 & 制作（主从 4×3 纯图网格，0px 跳变）
+-- ---------------------------------------------------------------------------
+local BAG_CATS = { "mat", "food", "tool", "seed", "craft" }
+local BAG_TAB_NAMES = { "材料", "食物", "工具", "种子", "制作" }
+local bag_ = { catIdx = 1, page = 1, selIdx = 1, entries = {}, cells = {}, pageSize = 12 }
+
+local function CollectBagEntries()
+    local cat = BAG_CATS[bag_.catIdx]
+    local list = {}
+    if cat == "craft" then
+        for _, r in ipairs(Config.Recipes) do
+            list[#list + 1] = { kind = "recipe", id = r.id, def = r, item = Config.Items[r.out] }
+        end
+    else
+        for _, id in ipairs(Config.ItemOrder) do
+            local def = Config.Items[id]
+            if def and def.cat == cat then
+                list[#list + 1] = { kind = "item", id = id, def = def, count = State.Count(id) }
+            end
+        end
+        table.sort(list, function(a, b)
+            if (a.count > 0) ~= (b.count > 0) then return a.count > 0 end
+            return a.id < b.id
+        end)
+    end
+    bag_.entries = list
+end
 
 local function RefreshBag()
-    for i, id in ipairs(Config.ItemOrder) do
-        local c = bag_.cells[i]
-        local n = State.Count(id)
-        c.count:SetText(tostring(n))
-        c.icon:SetIconAlpha(n > 0 and 1 or 0.35)
-        c.panel:SetStyle({ borderColor = (bag_.sel == id) and UC.cellSel or CELL_EDGE })
+    CollectBagEntries()
+    local totalPages = math.max(1, math.ceil(#bag_.entries / bag_.pageSize))
+    if bag_.page > totalPages then bag_.page = totalPages end
+    local offset = (bag_.page - 1) * bag_.pageSize
+    if bag_.selIdx > #bag_.entries then bag_.selIdx = math.max(1, #bag_.entries) end
+    if bag_.selIdx <= offset or bag_.selIdx > offset + bag_.pageSize then
+        bag_.selIdx = math.min(#bag_.entries, offset + 1)
     end
-    local id = bag_.sel
-    local def = id and Config.Items[id]
-    if def then
-        bag_.dIcon:SetKind(def.icon)
-        bag_.dName:SetText(def.name .. "  ×" .. State.Count(id))
-        bag_.dDesc:SetText(def.desc)
-        bag_.useBtn:SetVisible(def.use ~= nil)
+
+    bag_.capLbl:SetText(string.format("容量 %d/%d", State.UsedSlots(), State.Capacity()))
+    bag_.pageBar:SetPage(bag_.page, totalPages)
+
+    for i = 1, bag_.pageSize do
+        local c = bag_.cells[i]
+        local ent = bag_.entries[offset + i]
+        if ent then
+            c.active = true
+            c.icon:SetVisible(true)
+            local sel = (offset + i) == bag_.selIdx
+            c.bg:SetPreset(sel and "cell_sel" or "cell")
+            c.bg:SetSliceAlpha(1)
+            if ent.kind == "recipe" then
+                c.icon:SetKind(ent.item and ent.item.icon or "wood")
+                local ok = Craft.CanCraft(ent.id)
+                c.icon:SetIconAlpha(ok and 1 or 0.45)
+                c.count:SetText(ent.def.n > 1 and ("×" .. ent.def.n) or "")
+                c.lockWrap:SetVisible((ent.def.wb or 0) > Craft.GetWorkbenchLevel())
+            else
+                c.icon:SetKind(ent.def.icon)
+                c.icon:SetIconAlpha(ent.count > 0 and 1 or 0.32)
+                c.count:SetText(ent.count > 0 and tostring(ent.count) or "")
+                c.lockWrap:SetVisible(false)
+            end
+        else
+            c.active = false
+            c.bg:SetPreset("cell")
+            c.bg:SetSliceAlpha(0.35)
+            c.icon:SetVisible(false)
+            c.count:SetText("")
+            c.lockWrap:SetVisible(false)
+        end
+    end
+
+    local cur = bag_.entries[bag_.selIdx]
+    if cur then
+        if cur.kind == "recipe" then
+            local it = cur.item or Config.Items.wood
+            bag_.dIcon:SetKind(it.icon)
+            bag_.dName:SetText(it.name .. " ×" .. (cur.def.n or 1))
+            local costStr = {}
+            for _, cs in ipairs(cur.def.cost) do
+                costStr[#costStr + 1] = Config.Items[cs[1]].name .. State.Count(cs[1]) .. "/" .. cs[2]
+            end
+            bag_.dDesc:SetText(table.concat(costStr, " · "))
+            bag_.actBtn:SetVisible(true)
+            bag_.actBtn:SetText("制作")
+            bag_.actBtn:SetDisabled(not Craft.CanCraft(cur.id))
+        else
+            bag_.dIcon:SetKind(cur.def.icon)
+            bag_.dName:SetText(cur.def.name .. " ×" .. cur.count)
+            bag_.dDesc:SetText(cur.def.desc)
+            if cur.def.use then
+                bag_.actBtn:SetVisible(true)
+                bag_.actBtn:SetText("食用")
+                bag_.actBtn:SetDisabled(cur.count <= 0)
+            elseif cur.def.scoopable then
+                bag_.actBtn:SetVisible(true)
+                bag_.actBtn:SetText("舀水")
+                bag_.actBtn:SetDisabled(cur.count <= 0)
+            else
+                bag_.actBtn:SetVisible(false)
+            end
+        end
+    else
+        bag_.dName:SetText("暂无物品")
+        bag_.dDesc:SetText("打捞漂流物收集更多物资")
+        bag_.actBtn:SetVisible(false)
     end
 end
 
 local function BuildBag()
-    local cells = {}
-    local gridChildren = {}
-    for i = 1, 8 do
-        local id = Config.ItemOrder[i]
-        local def = id and Config.Items[id]
-        local icon = Widgets.Icon({ kind = def and def.icon or "lock", size = 34, alpha = def and 1 or 0.25 })
-        local count = Text("0", 12, UC.text, true, true, { position = "absolute", right = 6, bottom = 3 })
-        local nameL = Text(def and def.name or "未解锁", 11, UC.textDim, false, false, { marginTop = 2 })
-        local panel = UI.Panel({
-            flexGrow = 1, flexBasis = 0, flexShrink = 1, aspectRatio = 1,
-            backgroundColor = CELL_BG, borderRadius = 12, borderWidth = 2, borderColor = CELL_EDGE,
-            flexDirection = "column", alignItems = "center", justifyContent = "center",
-            onClick = def and function(w, e)
-                StopEvent(e)
-                bag_.sel = id
-                Audio.Play("click")
-                RefreshBag()
-            end or nil,
-            children = def and { icon, nameL, count } or { icon, nameL },
-        })
-        gridChildren[#gridChildren + 1] = panel
-        if def then cells[#cells + 1] = { panel = panel, icon = icon, count = count } end
-    end
+    bag_.tabBar = UIKit.TabBar(BAG_TAB_NAMES, function(idx)
+        bag_.catIdx = idx
+        bag_.page = 1
+        bag_.selIdx = 1
+        bag_.tabBar:SetActive(idx)
+        Audio.Play("click")
+        RefreshBag()
+    end, 32)
+
+    bag_.capLbl = Text("容量 0/16", 12, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 16, flexShrink = 0 })
+
+    local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
+        local realIdx = (bag_.page - 1) * bag_.pageSize + slotIdx
+        if bag_.entries[realIdx] then
+            bag_.selIdx = realIdx
+            Audio.Play("click")
+            RefreshBag()
+        end
+    end)
     bag_.cells = cells
-    bag_.dIcon = Widgets.Icon({ kind = "wood", size = 46 })
-    bag_.dName = Text("", 16, UC.text, true, false)
-    bag_.dDesc = Text("", 13, UC.textDim, false, false, { whiteSpace = "normal", maxLines = 2 })
-    bag_.useBtn = UI.Button({
-        text = "食用", variant = "primary", width = 84, height = 36, fontSize = 15,
+
+    bag_.pageBar = UIKit.PageBar(
+        function() if bag_.page > 1 then bag_.page = bag_.page - 1; Audio.Play("click"); RefreshBag() end end,
+        function()
+            local tp = math.max(1, math.ceil(#bag_.entries / bag_.pageSize))
+            if bag_.page < tp then bag_.page = bag_.page + 1; Audio.Play("click"); RefreshBag() end
+        end
+    )
+
+    bag_.dIcon = Widgets.Icon({ kind = "wood", size = 62 })
+    bag_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+    bag_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", height = 36, whiteSpace = "normal", lineHeight = 1.25, overflow = "hidden" })
+    bag_.actBtn = UIKit.Button({
+        text = "食用", variant = "gold", width = 82, height = 38, fontSize = 15,
         onClick = function()
-            local id = bag_.sel
-            local ok, reason = State.UseItem(id)
-            if ok then
-                Audio.Play("pickup")
-                local u = Config.Items[id].use
-                Toast(string.format("解渴 +%d · 饱腹 +%d", u.water or 0, u.food or 0), "success")
-            elseif reason == "full" then
-                Toast(TX.full)
-            else
-                Toast(TX.empty)
+            local cur = bag_.entries[bag_.selIdx]
+            if not cur then return end
+            if cur.kind == "recipe" then
+                local ok, reason = Craft.Execute(cur.id)
+                if ok then
+                    Audio.Play("build")
+                    Toast("制作成功！", "success")
+                elseif reason == "workbench" then
+                    Toast("需建造或升级工作台", "warning")
+                else
+                    Toast(TX.lack, "warning")
+                end
+            elseif cur.def.use then
+                local ok, reason = State.UseItem(cur.id)
+                if ok then
+                    Audio.Play("pickup")
+                    local u = cur.def.use
+                    Toast(string.format("解渴 +%d · 饱腹 +%d", u.water or 0, u.food or 0), "success")
+                elseif reason == "full" then
+                    Toast(TX.full)
+                else
+                    Toast(TX.empty)
+                end
+            elseif cur.def.scoopable then
+                if Facilities.ScoopSeawater() then
+                    Audio.Play("splash")
+                    Toast("舀取海水杯", "success")
+                end
             end
             RefreshBag()
         end,
     })
-    local detail = UI.Panel({
-        width = "100%", height = 92,
-        backgroundColor = CELL_BG, borderRadius = 12, padding = 10,
+
+    local artStage = UI.Panel({
+        width = 72, height = 72, flexShrink = 0,
+        alignItems = "center", justifyContent = "center",
+        children = { UIKit.GlowStage({ position = "absolute", left = 0, top = 0, width = 72, height = 72 }), bag_.dIcon },
+    })
+
+    local detailDock = UI.Panel({
+        width = "100%", height = 82, flexShrink = 0, overflow = "hidden",
         flexDirection = "row", alignItems = "center", gap = 10,
         children = {
-            bag_.dIcon,
+            artStage,
             UI.Panel({
-                flexGrow = 1, flexShrink = 1, flexDirection = "column", gap = 4,
+                flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4,
                 children = { bag_.dName, bag_.dDesc },
             }),
-            bag_.useBtn,
+            bag_.actBtn,
         },
     })
-    local grid = Grid(gridChildren, 4, 8)
-    MakePopup("bag", "背包", { grid, detail }, {
-        onOpen = function()
-            bag_.sel = bag_.sel or Config.ItemOrder[1]
-            RefreshBag()
-        end,
+
+    MakePopup("bag", "背包", { bag_.tabBar, bag_.capLbl, gridPanel, bag_.pageBar, UIKit.Divider(), detailDock }, {
+        height = 492,
+        gap = 6,
+        onOpen = RefreshBag,
     })
 end
 
 -- ---------------------------------------------------------------------------
--- 建造（预览）
+-- 2. 建造 & 载具升级（4×3 纯图网格 + 无框底座，0px 跳变）
 -- ---------------------------------------------------------------------------
-local build_ = { cells = {}, sel = 1, costRows = {} }
+local BUILD_CATS = { "base", "facility", "home", "vehicle" }
+local BUILD_TAB_NAMES = { "基础", "设施", "家园", "载具" }
+local build_ = { catIdx = 1, page = 1, selIdx = 1, entries = {}, cells = {}, pageSize = 12 }
+
+local function CollectBuildEntries()
+    local cat = BUILD_CATS[build_.catIdx]
+    local list = {}
+    if cat == "vehicle" then
+        for i = 2, #Config.Vehicles do
+            local v = Config.Vehicles[i]
+            list[#list + 1] = { kind = "vehicle", idx = i, def = v }
+        end
+    else
+        for _, b in ipairs(Config.Builds) do
+            if b.cat == cat then
+                list[#list + 1] = { kind = "build", def = b }
+            end
+        end
+    end
+    build_.entries = list
+end
 
 local function RefreshBuild()
-    local lv = State.data.level
-    for i, b in ipairs(Config.Builds) do
-        local c = build_.cells[i]
-        c.lock:SetVisible(lv < b.level)
-        c.panel:SetStyle({ borderColor = (build_.sel == i) and UC.cellSel or CELL_EDGE })
+    CollectBuildEntries()
+    local totalPages = math.max(1, math.ceil(#build_.entries / build_.pageSize))
+    if build_.page > totalPages then build_.page = totalPages end
+    local offset = (build_.page - 1) * build_.pageSize
+    if build_.selIdx > #build_.entries then build_.selIdx = math.max(1, #build_.entries) end
+    if build_.selIdx <= offset or build_.selIdx > offset + build_.pageSize then
+        build_.selIdx = math.min(#build_.entries, offset + 1)
     end
-    local b = Config.Builds[build_.sel]
-    build_.dIcon:SetKind(b.icon)
-    build_.dName:SetText(b.name)
-    build_.dDesc:SetText(b.desc)
-    for k = 1, 2 do
-        local row = build_.costRows[k]
-        local cost = b.cost[k]
-        if cost then
-            local have = State.Count(cost[1])
-            row.panel:SetVisible(true)
-            row.icon:SetKind(Config.Items[cost[1]].icon)
-            row.label:SetText(have .. "/" .. cost[2])
-            row.label:SetFontColor(have >= cost[2] and UC.good or UC.bad)
+
+    build_.infoLbl:SetText(string.format("木筏 %d格 · 舒适 %d", State.TileCount(), Build.GetComfort()))
+    build_.pageBar:SetPage(build_.page, totalPages)
+
+    local lv = State.data.level
+    for i = 1, build_.pageSize do
+        local c = build_.cells[i]
+        local ent = build_.entries[offset + i]
+        if ent then
+            c.active = true
+            c.icon:SetVisible(true)
+            local sel = (offset + i) == build_.selIdx
+            c.bg:SetPreset(sel and "cell_sel" or "cell")
+            c.bg:SetSliceAlpha(1)
+            if ent.kind == "vehicle" then
+                c.icon:SetKind("sail")
+                local owned = (State.data.raft.vehicle or 1) >= ent.idx
+                c.icon:SetIconAlpha(owned and 1 or (lv >= ent.def.level and 0.85 or 0.4))
+                c.count:SetText(owned and "已升" or ("Lv." .. ent.def.level))
+                c.lockWrap:SetVisible(lv < ent.def.level)
+            else
+                c.icon:SetKind(ent.def.icon)
+                local locked = lv < ent.def.level or not State.data.blueprints[ent.def.id]
+                c.icon:SetIconAlpha(locked and 0.45 or 1)
+                c.count:SetText("")
+                c.lockWrap:SetVisible(locked)
+            end
         else
-            row.panel:SetVisible(false)
+            c.active = false
+            c.bg:SetPreset("cell")
+            c.bg:SetSliceAlpha(0.35)
+            c.icon:SetVisible(false)
+            c.count:SetText("")
+            c.lockWrap:SetVisible(false)
+        end
+    end
+
+    local cur = build_.entries[build_.selIdx]
+    if cur then
+        if cur.kind == "vehicle" then
+            local v = cur.def
+            build_.dIcon:SetKind("sail")
+            build_.dName:SetText(v.name .. " (Lv." .. v.level .. ")")
+            local parts = {}
+            for _, cs in ipairs(v.cost) do
+                parts[#parts + 1] = Config.Items[cs[1]].name .. State.Count(cs[1]) .. "/" .. cs[2]
+            end
+            build_.dDesc:SetText(table.concat(parts, " "))
+            local curV = State.data.raft.vehicle or 1
+            build_.actBtn:SetText(curV >= cur.idx and "已拥有" or "升级")
+            build_.actBtn:SetDisabled(curV >= cur.idx or cur.idx ~= curV + 1 or lv < v.level or not State.HasCost(v.cost))
+        else
+            local b = cur.def
+            build_.dIcon:SetKind(b.icon)
+            build_.dName:SetText(b.name)
+            local parts = { b.desc }
+            for _, cs in ipairs(b.cost) do
+                parts[#parts + 1] = Config.Items[cs[1]].name .. State.Count(cs[1]) .. "/" .. cs[2]
+            end
+            build_.dDesc:SetText(table.concat(parts, " · "))
+            build_.actBtn:SetText("放置")
+            local can = lv >= b.level and State.data.blueprints[b.id] and State.HasCost(b.cost)
+            build_.actBtn:SetDisabled(not can)
         end
     end
 end
 
 local function BuildBuild()
-    local gridChildren = {}
-    for i, b in ipairs(Config.Builds) do
-        local lockLabel = Text("Lv." .. b.level, 12, UC.gold, true, true)
-        local lock = UI.Panel({
-            position = "absolute", left = 0, top = 0, width = "100%", height = "100%",
-            borderRadius = 12, backgroundColor = LOCK_BG,
-            flexDirection = "column", alignItems = "center", justifyContent = "center", gap = 2,
-            pointerEvents = "none",
-            children = { Widgets.Icon({ kind = "lock", size = 22 }), lockLabel },
-        })
-        local panel = UI.Panel({
-            flexGrow = 1, flexBasis = 0, flexShrink = 1, aspectRatio = 1,
-            backgroundColor = CELL_BG, borderRadius = 12, borderWidth = 2, borderColor = CELL_EDGE,
-            flexDirection = "column", alignItems = "center", justifyContent = "center", gap = 4,
-            onClick = function(w, e)
-                StopEvent(e)
-                build_.sel = i
-                Audio.Play("click")
-                RefreshBuild()
-            end,
-            children = {
-                Widgets.Icon({ kind = b.icon, size = 40 }),
-                Text(b.name, 12, UC.text, true, false),
-                lock,
-            },
-        })
-        gridChildren[#gridChildren + 1] = panel
-        build_.cells[i] = { panel = panel, lock = lock }
-    end
-    build_.dIcon = Widgets.Icon({ kind = "foundation", size = 44 })
-    build_.dName = Text("", 16, UC.text, true, false)
-    build_.dDesc = Text("", 12, UC.textDim, false, false)
-    local costChildren = {}
-    for k = 1, 2 do
-        local icon = Widgets.Icon({ kind = "wood", size = 18 })
-        local label = Text("0/0", 13, UC.good, true, false)
-        local p = UI.Panel({ flexDirection = "row", alignItems = "center", gap = 3, children = { icon, label } })
-        build_.costRows[k] = { panel = p, icon = icon, label = label }
-        costChildren[#costChildren + 1] = p
-    end
-    local buildBtn = UI.Button({
-        text = "建造", variant = "primary", width = 84, height = 36, fontSize = 15,
+    build_.tabBar = UIKit.TabBar(BUILD_TAB_NAMES, function(idx)
+        build_.catIdx = idx
+        build_.page = 1
+        build_.selIdx = 1
+        build_.tabBar:SetActive(idx)
+        Audio.Play("click")
+        RefreshBuild()
+    end, 32)
+
+    build_.infoLbl = Text("木筏 9格 · 舒适 0", 12, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 16, flexShrink = 0 })
+
+    local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
+        local realIdx = (build_.page - 1) * build_.pageSize + slotIdx
+        if build_.entries[realIdx] then
+            build_.selIdx = realIdx
+            Audio.Play("click")
+            RefreshBuild()
+        end
+    end)
+    build_.cells = cells
+
+    build_.pageBar = UIKit.PageBar(
+        function() if build_.page > 1 then build_.page = build_.page - 1; Audio.Play("click"); RefreshBuild() end end,
+        function()
+            local tp = math.max(1, math.ceil(#build_.entries / build_.pageSize))
+            if build_.page < tp then build_.page = build_.page + 1; Audio.Play("click"); RefreshBuild() end
+        end
+    )
+
+    build_.dIcon = Widgets.Icon({ kind = "foundation", size = 62 })
+    build_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+    build_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", height = 36, whiteSpace = "normal", lineHeight = 1.25, overflow = "hidden" })
+    build_.actBtn = UIKit.Button({
+        text = "放置", variant = "gold", width = 82, height = 38, fontSize = 15,
         onClick = function()
-            local b = Config.Builds[build_.sel]
-            if State.data.level < b.level then
-                Toast(string.format(TX.needLevel, b.level), "warning")
-            elseif not State.HasCost(b.cost) then
-                Toast(TX.lack, "warning")
+            local cur = build_.entries[build_.selIdx]
+            if not cur then return end
+            if cur.kind == "vehicle" then
+                local ok, res = Island.UpgradeVehicle()
+                if ok then
+                    Audio.Play("levelup")
+                    Toast("载具升级：" .. res.name, "success")
+                    RefreshBuild()
+                elseif res == "level" then
+                    Toast(string.format(TX.needLevel, cur.def.level), "warning")
+                else
+                    Toast(TX.lack, "warning")
+                end
             else
-                Toast(TX.buildWip)
+                local b = cur.def
+                if State.data.level < b.level then
+                    Toast(string.format(TX.needLevel, b.level), "warning")
+                elseif not State.HasCost(b.cost) then
+                    Toast(TX.lack, "warning")
+                else
+                    ClosePopup()
+                    Build.EnterMode(b.id)
+                    buildBarLbl_:SetText("放置：" .. b.name)
+                    buildBar_:Show()
+                end
             end
         end,
     })
-    local detail = UI.Panel({
-        width = "100%", height = 92,
-        backgroundColor = CELL_BG, borderRadius = 12, padding = 10,
+
+    local artStage = UI.Panel({
+        width = 72, height = 72, flexShrink = 0,
+        alignItems = "center", justifyContent = "center",
+        children = { UIKit.GlowStage({ position = "absolute", left = 0, top = 0, width = 72, height = 72 }), build_.dIcon },
+    })
+
+    local detailDock = UI.Panel({
+        width = "100%", height = 82, flexShrink = 0, overflow = "hidden",
         flexDirection = "row", alignItems = "center", gap = 10,
         children = {
-            build_.dIcon,
+            artStage,
             UI.Panel({
-                flexGrow = 1, flexShrink = 1, flexDirection = "column", gap = 3,
-                children = {
-                    build_.dName, build_.dDesc,
-                    UI.Panel({ flexDirection = "row", alignItems = "center", gap = 10, children = costChildren }),
-                },
+                flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4,
+                children = { build_.dName, build_.dDesc },
             }),
-            buildBtn,
+            build_.actBtn,
         },
     })
-    local grid = Grid(gridChildren, 3, 8)
-    MakePopup("build", "建造", { grid, detail }, { onOpen = RefreshBuild })
+
+    MakePopup("build", "建造", { build_.tabBar, build_.infoLbl, gridPanel, build_.pageBar, UIKit.Divider(), detailDock }, {
+        height = 492,
+        gap = 6,
+        onOpen = RefreshBuild,
+    })
 end
 
 -- ---------------------------------------------------------------------------
--- 设置 / 昏迷
+-- 3. 设施操作弹窗（净水器 / 烤架 / 种植箱 / 熔炉 / 织布机 / 床 / 锚）
 -- ---------------------------------------------------------------------------
-local function SettingRow(kind, label, key)
-    return UI.Panel({
-        width = "100%", height = 48,
-        backgroundColor = CELL_BG, borderRadius = 12, paddingHorizontal = 12,
-        flexDirection = "row", alignItems = "center", gap = 10,
+local fac_ = {}
+
+local function RefreshFacilityPopup()
+    local f = activeFac_
+    if not f then return end
+    local def = Build.FindDef(f.id)
+    fac_.icon:SetKind(def and def.icon or "purifier")
+    fac_.title:SetText(def and def.name or "设施")
+    fac_.subBtn:SetVisible(false)
+    fac_.adBtn:SetVisible(false)
+
+    if f.id == "planter" or f.id == "greenhouse" then
+        if not f.crop then
+            fac_.status:SetText("空种植箱 · 可播撒土豆或蔬菜种子")
+            fac_.mainBtn:SetText("种土豆")
+            fac_.mainBtn:SetDisabled(State.Count("seed_potato") <= 0)
+        else
+            local p = Facilities.GetCropProgress(f)
+            local crop = Config.Crops[f.crop]
+            local cname = crop and crop.name or "作物"
+            if p >= 1 then
+                fac_.status:SetText(cname .. "已成熟 · 点击收获！")
+                fac_.mainBtn:SetText("收获")
+                fac_.mainBtn:SetDisabled(false)
+            else
+                fac_.status:SetText(string.format("%s 生长中 %d%%%s", cname, math.floor(p * 100), f.watered and "" or " (需浇水)"))
+                fac_.mainBtn:SetText(f.watered and "等待中" or "浇水")
+                fac_.mainBtn:SetDisabled(f.watered)
+                fac_.adBtn:SetVisible(true)
+            end
+        end
+    elseif f.state == "ready" then
+        local outDef = f.output and Config.Items[f.output]
+        fac_.status:SetText("已完成：" .. (outDef and outDef.name or "产出"))
+        fac_.mainBtn:SetText("收取")
+        fac_.mainBtn:SetDisabled(false)
+    elseif f.state == "working" then
+        local k = math.floor(math.min(1, (f.timer or 0) / math.max(1, f.duration or 1)) * 100)
+        fac_.status:SetText(string.format("运转中…… %d%%", k))
+        fac_.mainBtn:SetText("加工中")
+        fac_.mainBtn:SetDisabled(true)
+    elseif f.id == "purifier" then
+        fac_.status:SetText("需 海水杯×1 + 木材×1")
+        fac_.mainBtn:SetText("蒸馏")
+        fac_.mainBtn:SetDisabled(State.Count("cup_seawater") <= 0 or State.Count("wood") <= 0)
+        fac_.subBtn:SetVisible(true)
+        fac_.subBtn:SetText("舀水")
+    elseif f.id == "grill" then
+        fac_.status:SetText("烤鱼或烤土豆（需木材×1）")
+        fac_.mainBtn:SetText("烤制")
+        fac_.mainBtn:SetDisabled(State.Count("wood") <= 0)
+    elseif f.id == "smelter" then
+        fac_.status:SetText("废料×3 炼金属，或沙×4 炼玻璃")
+        fac_.mainBtn:SetText("炼金属")
+        fac_.mainBtn:SetDisabled(State.Count("scrap") < 3 or State.Count("wood") < 1)
+        fac_.subBtn:SetVisible(true)
+        fac_.subBtn:SetText("炼玻璃")
+    elseif f.id == "loom" then
+        fac_.status:SetText("棕榈叶×4 编织布料×1")
+        fac_.mainBtn:SetText("编织")
+        fac_.mainBtn:SetDisabled(State.Count("leaf") < 4)
+    elseif f.id == "bed" then
+        fac_.status:SetText("夜晚休息可跳过黑夜并回满体力")
+        fac_.mainBtn:SetText("睡觉")
+        local ph = DayNight.GetPhase()
+        fac_.mainBtn:SetDisabled(ph ~= "night" and ph ~= "dusk")
+    elseif f.id == "anchor" then
+        local on = State.data.raft.anchored
+        fac_.status:SetText(on and "船锚已放下，木筏稳固停泊" or "船锚已收起，可自由航行")
+        fac_.mainBtn:SetText(on and "起锚" or "抛锚")
+        fac_.mainBtn:SetDisabled(false)
+    elseif f.id == "workbench" then
+        local lv = f.level or 1
+        fac_.status:SetText(string.format("工作台 Lv.%d（在背包制作页使用）", lv))
+        fac_.mainBtn:SetText(lv >= 3 and "已满级" or "升级")
+        fac_.mainBtn:SetDisabled(lv >= 3)
+    else
+        fac_.status:SetText(def and def.desc or "运行正常")
+        fac_.mainBtn:SetText("关闭")
+        fac_.mainBtn:SetDisabled(false)
+    end
+end
+
+local function SortedFacilities()
+    local list = {}
+    for _, f in pairs(State.data.raft.facilities) do
+        list[#list + 1] = f
+    end
+    table.sort(list, function(a, b)
+        if a.gy ~= b.gy then return a.gy > b.gy end
+        return a.gx < b.gx
+    end)
+    return list
+end
+
+local function CycleFacility(delta)
+    local list = SortedFacilities()
+    if #list == 0 then return end
+    local idx = 1
+    for i, f in ipairs(list) do
+        if f == activeFac_ then idx = i; break end
+    end
+    idx = ((idx - 1 + delta) % #list) + 1
+    activeFac_ = list[idx]
+    RefreshFacilityPopup()
+end
+
+local function BuildFacilityPopup()
+    fac_.icon = Widgets.Icon({ kind = "purifier", size = 84 })
+    local prevFacBtn = UIKit.Button({ text = "<", width = 38, height = 34, variant = "wood", onClick = function() Audio.Play("click"); CycleFacility(-1) end })
+    local nextFacBtn = UIKit.Button({ text = ">", width = 38, height = 34, variant = "wood", onClick = function() Audio.Play("click"); CycleFacility(1) end })
+    local stage = UI.Panel({
+        width = "100%", height = 96, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", justifyContent = "space-between",
         children = {
-            Widgets.Icon({ kind = kind, size = 22 }),
-            Text(label, 15, UC.text, true, false, { flexGrow = 1 }),
-            UI.Toggle({
-                checked = Prefs.data[key],
-                onChange = function(_, checked)
-                    Prefs.Set(key, checked)
-                    Audio.ApplyPrefs()
+            prevFacBtn,
+            UI.Panel({
+                width = 100, height = 96, alignItems = "center", justifyContent = "center",
+                children = { UIKit.GlowStage({ position = "absolute", width = 100, height = 96 }), fac_.icon },
+            }),
+            nextFacBtn,
+        },
+    })
+    fac_.title = Text("设施", 16, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center", overflow = "hidden" })
+    fac_.status = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 24, textAlign = "center", overflow = "hidden" })
+
+    fac_.subBtn = UIKit.Button({
+        text = "舀水", variant = "wood", flexGrow = 1, flexBasis = 0, height = 38,
+        onClick = function()
+            local f = activeFac_
+            if not f then return end
+            if f.id == "purifier" then
+                if Facilities.ScoopSeawater() then Audio.Play("splash"); Toast("已舀海水", "success") else Toast("需要空水杯") end
+            elseif f.id == "smelter" then
+                if Facilities.StartSmelter(f, "glass") then Audio.Play("build"); Toast("开始烧制玻璃", "success") else Toast(TX.lack, "warning") end
+            end
+            RefreshFacilityPopup()
+        end,
+    })
+
+    local ripenIdle = "看视频催熟"
+    fac_.adBtn = UIKit.Button({
+        text = ripenIdle, variant = "wood", flexGrow = 1, flexBasis = 0, height = 38,
+        onClick = function()
+            local f = activeFac_
+            if not f or AdService.inFlight then return end
+            fac_.adBtn:SetDisabled(true)
+            fac_.adBtn:SetText(TX.adLoading)
+            AdService.ShowRewarded({
+                placement = "ripenCrop",
+                onRestore = function()
+                    fac_.adBtn:SetText(ripenIdle)
+                    fac_.adBtn:SetDisabled(false)
                 end,
+                onReward = function()
+                    if activeFac_ then
+                        Facilities.RipenInstant(activeFac_)
+                        Audio.Play("harvest")
+                        Toast("作物已催熟！", "success")
+                        RefreshFacilityPopup()
+                    end
+                end,
+                onLimit = function() Toast(TX.adLimit, "warning") end,
+                onFail = function() Toast(TX.adFail, "warning") end,
+            })
+        end,
+    })
+
+    fac_.mainBtn = UIKit.Button({
+        text = "确定", variant = "gold", flexGrow = 1, flexBasis = 0, height = 38,
+        onClick = function()
+            local f = activeFac_
+            if not f then ClosePopup(); return end
+            if f.id == "planter" or f.id == "greenhouse" then
+                if not f.crop then
+                    local seed = (State.Count("seed_potato") > 0 and "seed_potato")
+                        or (State.Count("seed_carrot") > 0 and "seed_carrot")
+                        or (State.Count("seed_tomato") > 0 and "seed_tomato")
+                    if seed and Facilities.Plant(f, seed) then
+                        Audio.Play("build"); Toast("已播下种子", "success")
+                    else
+                        Toast("没有可用种子", "warning")
+                    end
+                else
+                    local ok, cid, qty = Facilities.Harvest(f)
+                    if ok then
+                        Audio.Play("harvest")
+                        Toast("收获 " .. Config.Items[cid].name .. "×" .. qty, "success")
+                    elseif Facilities.Water(f) then
+                        Audio.Play("splash"); Toast("已浇水", "success")
+                    end
+                end
+            elseif f.state == "ready" then
+                local ok, out = Facilities.Collect(f)
+                if ok then Audio.Play("pickup"); Toast("收取 " .. Config.Items[out].name, "success") end
+            elseif f.id == "purifier" then
+                if Facilities.StartPurifier(f) then Audio.Play("splash"); Toast("开始蒸馏淡水", "success") else Toast(TX.lack, "warning") end
+            elseif f.id == "grill" then
+                if Facilities.StartGrill(f) then Audio.Play("build"); Toast("开始烤制", "success") else Toast("缺生鱼/土豆或木材", "warning") end
+            elseif f.id == "smelter" then
+                if Facilities.StartSmelter(f, "metal") then Audio.Play("build"); Toast("开始熔炼", "success") else Toast(TX.lack, "warning") end
+            elseif f.id == "loom" then
+                if Facilities.StartLoom(f) then Audio.Play("build"); Toast("开始织布", "success") else Toast(TX.lack, "warning") end
+            elseif f.id == "bed" then
+                if Facilities.UseBed(f) then Audio.Play("quest"); Toast("一觉睡到天亮", "success") else Toast("夜晚才可入睡") end
+            elseif f.id == "anchor" then
+                local _, on = Facilities.ToggleAnchor()
+                Audio.Play("click"); Toast(on and "已抛锚停泊" or "已起锚启航")
+            elseif f.id == "workbench" then
+                local ok, lv = Craft.UpgradeWorkbench()
+                if ok then Audio.Play("levelup"); Toast("工作台升至 Lv." .. lv, "success") else Toast(TX.lack, "warning") end
+            else
+                ClosePopup()
+                return
+            end
+            RefreshFacilityPopup()
+        end,
+    })
+
+    local demBtn = UIKit.Button({
+        text = "拆除", variant = "red", width = 72, height = 38,
+        onClick = function()
+            if activeFac_ then
+                Build.Demolish(activeFac_.gx, activeFac_.gy)
+                Audio.Play("build")
+                Toast("已拆除并返还一半材料")
+                ClosePopup()
+            end
+        end,
+    })
+
+    local btnRow = UI.Panel({
+        width = "100%", height = 40, flexShrink = 0,
+        flexDirection = "row", gap = 8,
+        children = { demBtn, fac_.subBtn, fac_.adBtn, fac_.mainBtn },
+    })
+
+    MakePopup("facility", "设施操作", { stage, fac_.title, fac_.status, UIKit.Divider(), btnRow }, {
+        height = 316,
+        onOpen = RefreshFacilityPopup,
+        onClose = function() AdService.CancelActive("popup_close") end,
+    })
+end
+
+-- ---------------------------------------------------------------------------
+-- 4. 海图 / 图鉴 / 订单（4 选项卡，0px 跳变）
+-- ---------------------------------------------------------------------------
+local J_TABS = { "海图", "鱼鉴", "作物", "订单" }
+local jrn_ = { tab = 1, cells = {}, orderRows = {}, selIdx = 1, entries = {} }
+
+local function RefreshJournal()
+    local isCodex = (jrn_.tab == 2 or jrn_.tab == 3)
+    jrn_.mapBox:SetVisible(jrn_.tab == 1)
+    jrn_.gridBox:SetVisible(isCodex)
+    jrn_.orderBox:SetVisible(jrn_.tab == 4)
+
+    if jrn_.tab == 1 then
+        local pieces = State.Count("chart_piece")
+        local zone = World.GetSeaZone()
+        local zName = (zone == "far" and "远海") or (zone == "mid" and "中海") or "近海"
+        jrn_.mapInfo:SetText(string.format("海域：%s · 旧航海图 %d/3", zName, pieces))
+        local lines = {}
+        for _, I in ipairs(Config.World.islands) do
+            local d = math.floor(math.sqrt((World.raft.x - I.x) ^ 2 + (World.raft.y - I.y) ^ 2))
+            local disc = State.data.island.discovered[I.id]
+            lines[#lines + 1] = string.format("%s（%dm %s）", I.name, d, disc and "已发现" or "未知")
+        end
+        jrn_.mapList:SetText(table.concat(lines, "\n"))
+    elseif isCodex then
+        local list = {}
+        if jrn_.tab == 2 then
+            for _, f in ipairs(Config.Fish) do
+                list[#list + 1] = { id = f.id, name = f.name, desc = f.rarity .. " · 售价" .. f.sell .. "金", got = State.data.codex.fish[f.id] == true }
+            end
+        else
+            for _, c in pairs(Config.Crops) do
+                list[#list + 1] = { id = c.id, name = c.name, desc = "成长" .. math.floor(c.growSec / 60) .. "分", got = State.data.codex.crops[c.id] == true }
+            end
+        end
+        jrn_.entries = list
+        if jrn_.selIdx > #list then jrn_.selIdx = 1 end
+        for i = 1, 8 do
+            local c = jrn_.cells[i]
+            local ent = list[i]
+            if ent then
+                c.icon:SetVisible(true)
+                c.icon:SetKind(ent.id)
+                c.icon:SetIconAlpha(ent.got and 1 or 0.28)
+                c.bg:SetPreset((i == jrn_.selIdx) and "cell_sel" or "cell")
+                c.bg:SetSliceAlpha(1)
+                c.lockWrap:SetVisible(not ent.got)
+            else
+                c.icon:SetVisible(false)
+                c.bg:SetPreset("cell")
+                c.bg:SetSliceAlpha(0.35)
+                c.lockWrap:SetVisible(false)
+            end
+        end
+        local cur = list[jrn_.selIdx]
+        if cur then
+            jrn_.dIcon:SetKind(cur.id)
+            jrn_.dName:SetText(cur.got and cur.name or "未解锁图鉴")
+            jrn_.dDesc:SetText(cur.desc)
+        end
+    else
+        Island.EnsureOrders()
+        for i = 1, 3 do
+            local row = jrn_.orderRows[i]
+            local s = State.data.orders.slots[i]
+            local tpl = s and Config.Orders[s.tplIdx]
+            if tpl then
+                local reqParts = {}
+                for _, rq in ipairs(tpl.req) do
+                    reqParts[#reqParts + 1] = Config.Items[rq[1]].name .. State.Count(rq[1]) .. "/" .. rq[2]
+                end
+                row.icon:SetKind(tpl.req[1][1])
+                row.title:SetText(table.concat(reqParts, " · "))
+                row.reward:SetText("报酬 " .. tpl.coin .. "金 +" .. tpl.xp .. "经验")
+                row.btn:SetText(s.done and "已完成" or "交付")
+                row.btn:SetDisabled(s.done or not State.HasCost(tpl.req))
+            end
+        end
+    end
+end
+
+local function BuildJournal()
+    jrn_.tabBar = UIKit.TabBar(J_TABS, function(idx)
+        jrn_.tab = idx
+        jrn_.selIdx = 1
+        jrn_.tabBar:SetActive(idx)
+        Audio.Play("click")
+        RefreshJournal()
+    end, 32)
+
+    -- 1. 海图内容
+    jrn_.mapArt = Widgets.Icon({ kind = "compass", size = 96 })
+    jrn_.mapInfo = Text("", 15, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center", overflow = "hidden" })
+    jrn_.mapList = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 90, whiteSpace = "normal", textAlign = "center", lineHeight = 1.45, overflow = "hidden" })
+    jrn_.mapBox = UI.Panel({
+        width = "100%", height = 280, flexShrink = 0,
+        flexDirection = "column", alignItems = "center", justifyContent = "center", gap = 12,
+        children = {
+            UI.Panel({
+                width = 110, height = 110, alignItems = "center", justifyContent = "center",
+                children = { UIKit.GlowStage({ position = "absolute", width = 110, height = 110 }), jrn_.mapArt },
+            }),
+            jrn_.mapInfo,
+            jrn_.mapList,
+        },
+    })
+
+    -- 2/3. 图鉴纯图网格
+    local gridPanel, cells = MakePureGrid(4, 2, function(slotIdx)
+        if jrn_.entries[slotIdx] then
+            jrn_.selIdx = slotIdx
+            Audio.Play("click")
+            RefreshJournal()
+        end
+    end)
+    jrn_.cells = cells
+    jrn_.dIcon = Widgets.Icon({ kind = "fish_sardine", size = 60 })
+    jrn_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+    jrn_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", height = 34, whiteSpace = "normal", overflow = "hidden" })
+    jrn_.gridBox = UI.Panel({
+        width = "100%", height = 280, flexShrink = 0, visible = false,
+        flexDirection = "column", justifyContent = "space-between", gap = 10,
+        children = {
+            gridPanel,
+            UIKit.Divider(),
+            UI.Panel({
+                width = "100%", height = 84, flexShrink = 0,
+                flexDirection = "row", alignItems = "center", gap = 10,
+                children = {
+                    UI.Panel({
+                        width = 72, height = 72, flexShrink = 0, alignItems = "center", justifyContent = "center",
+                        children = { UIKit.GlowStage({ position = "absolute", width = 72, height = 72 }), jrn_.dIcon },
+                    }),
+                    UI.Panel({
+                        flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4,
+                        children = { jrn_.dName, jrn_.dDesc },
+                    }),
+                },
             }),
         },
     })
+
+    -- 4. 订单列表（含封面图标缩略图）
+    local ordKids = {}
+    for i = 1, 3 do
+        local icon = Widgets.Icon({ kind = "fish_cooked", size = 48 })
+        local title = Text("", 14, UC.ink, true, false, { width = "100%", height = 20, overflow = "hidden" })
+        local reward = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
+        local btn = UIKit.Button({
+            text = "交付", variant = "gold", width = 70, height = 34, fontSize = 14,
+            onClick = function()
+                local ok, coin = Island.CompleteOrder(i)
+                if ok then
+                    Audio.Play("quest")
+                    Toast("交付成功 +" .. coin .. "金币", "success")
+                else
+                    Toast(TX.lack, "warning")
+                end
+                RefreshJournal()
+            end,
+        })
+        jrn_.orderRows[i] = { icon = icon, title = title, reward = reward, btn = btn }
+        ordKids[#ordKids + 1] = UI.Panel({
+            width = "100%", height = 76, flexShrink = 0, paddingHorizontal = 6,
+            flexDirection = "row", alignItems = "center", gap = 10,
+            children = {
+                UI.Panel({
+                    width = 56, height = 56, flexShrink = 0, alignItems = "center", justifyContent = "center",
+                    children = { UIKit.NineSlice({ preset = "cell" }), icon },
+                }),
+                UI.Panel({
+                    flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 3,
+                    children = { title, reward },
+                }),
+                btn,
+            },
+        })
+        if i < 3 then ordKids[#ordKids + 1] = UIKit.Divider() end
+    end
+    jrn_.orderBox = UI.Panel({
+        width = "100%", height = 280, flexShrink = 0, visible = false,
+        flexDirection = "column", justifyContent = "center", gap = 6,
+        children = ordKids,
+    })
+
+    MakePopup("journal", "航海志", { jrn_.tabBar, jrn_.mapBox, jrn_.gridBox, jrn_.orderBox }, {
+        height = 412,
+        onOpen = RefreshJournal,
+    })
+end
+
+-- ---------------------------------------------------------------------------
+-- 5. 海上商人 & 沉船潜水弹窗
+-- ---------------------------------------------------------------------------
+local shop_ = { tab = 1, selIdx = 1, cells = {}, entries = {} }
+
+local function RefreshMerchant()
+    local list = {}
+    if shop_.tab == 1 then
+        for i, s in ipairs(State.data.merchant.stock or {}) do
+            list[#list + 1] = { idx = i, id = s.id, price = s.price, n = s.n, sold = s.sold }
+        end
+    else
+        for _, id in ipairs(Config.ItemOrder) do
+            local def = Config.Items[id]
+            local cnt = State.Count(id)
+            if def and (def.sell or 0) > 0 and id ~= "coin" and cnt > 0 then
+                list[#list + 1] = { id = id, price = def.sell, n = cnt }
+            end
+        end
+    end
+    shop_.entries = list
+    if shop_.selIdx > #list then shop_.selIdx = math.max(1, #list) end
+    shop_.coinLbl:SetText("持有金币：" .. State.Count("coin"))
+    for i = 1, 8 do
+        local c = shop_.cells[i]
+        local ent = list[i]
+        if ent then
+            c.icon:SetVisible(true)
+            c.icon:SetKind(ent.id)
+            c.icon:SetIconAlpha(ent.sold and 0.3 or 1)
+            c.bg:SetPreset((i == shop_.selIdx) and "cell_sel" or "cell")
+            c.bg:SetSliceAlpha(1)
+            c.count:SetText(ent.sold and "售罄" or ("×" .. ent.n))
+            c.lockWrap:SetVisible(ent.sold == true)
+        else
+            c.icon:SetVisible(false)
+            c.bg:SetPreset("cell")
+            c.bg:SetSliceAlpha(0.35)
+            c.count:SetText("")
+            c.lockWrap:SetVisible(false)
+        end
+    end
+    local cur = list[shop_.selIdx]
+    if cur then
+        local def = Config.Items[cur.id]
+        shop_.dIcon:SetKind(cur.id)
+        shop_.dName:SetText((def and def.name or cur.id) .. " ×" .. cur.n)
+        shop_.dDesc:SetText((shop_.tab == 1 and "售价 " or "回收 ") .. cur.price .. " 金币")
+        shop_.actBtn:SetVisible(true)
+        shop_.actBtn:SetText(shop_.tab == 1 and "购买" or "出售")
+        shop_.actBtn:SetDisabled(cur.sold == true or (shop_.tab == 1 and State.Count("coin") < cur.price))
+    else
+        shop_.dName:SetText("暂无货物")
+        shop_.dDesc:SetText("可点击刷新货架或稍后再来")
+        shop_.actBtn:SetVisible(false)
+    end
+end
+
+local function BuildMerchant()
+    shop_.tabBar = UIKit.TabBar({ "购买货物", "出售物资" }, function(idx)
+        shop_.tab = idx; shop_.selIdx = 1; shop_.tabBar:SetActive(idx)
+        Audio.Play("click"); RefreshMerchant()
+    end, 32)
+    shop_.coinLbl = Text("持有金币：0", 13, UC.ink, true, false, { width = "100%", height = 18, textAlign = "right" })
+    local gridPanel, cells = MakePureGrid(4, 2, function(slotIdx)
+        if shop_.entries[slotIdx] then shop_.selIdx = slotIdx; Audio.Play("click"); RefreshMerchant() end
+    end)
+    shop_.cells = cells
+    shop_.dIcon = Widgets.Icon({ kind = "coin", size = 60 })
+    shop_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+    shop_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", height = 20, overflow = "hidden" })
+    shop_.actBtn = UIKit.Button({
+        text = "购买", variant = "gold", width = 76, height = 36,
+        onClick = function()
+            local cur = shop_.entries[shop_.selIdx]
+            if not cur then return end
+            if shop_.tab == 1 then
+                if Island.BuyMerchant(cur.idx) then Audio.Play("pickup"); Toast("购买成功", "success") else Toast("金币不足", "warning") end
+            else
+                local ok, earn = Island.SellItem(cur.id, 1)
+                if ok then Audio.Play("pickup"); Toast("出售 +" .. earn .. "金", "success") end
+            end
+            RefreshMerchant()
+        end,
+    })
+    local refreshIdle = "刷新货架"
+    shop_.refBtn = UIKit.Button({
+        text = refreshIdle, variant = "wood", width = 92, height = 36,
+        onClick = function()
+            if AdService.inFlight then return end
+            shop_.refBtn:SetDisabled(true)
+            shop_.refBtn:SetText(TX.adLoading)
+            AdService.ShowRewarded({
+                placement = "refreshShop",
+                onRestore = function()
+                    shop_.refBtn:SetText(refreshIdle)
+                    shop_.refBtn:SetDisabled(false)
+                end,
+                onReward = function()
+                    Island.RefreshMerchantStock()
+                    Audio.Play("quest")
+                    Toast("货架已刷新", "success")
+                    RefreshMerchant()
+                end,
+                onLimit = function() Toast(TX.adLimit, "warning") end,
+                onFail = function() Toast(TX.adFail, "warning") end,
+            })
+        end,
+    })
+    local dock = UI.Panel({
+        width = "100%", height = 78, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 10,
+        children = {
+            UI.Panel({
+                width = 68, height = 68, flexShrink = 0, alignItems = "center", justifyContent = "center",
+                children = { UIKit.GlowStage({ position = "absolute", width = 68, height = 68 }), shop_.dIcon },
+            }),
+            UI.Panel({
+                flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4,
+                children = { shop_.dName, shop_.dDesc },
+            }),
+            shop_.actBtn,
+        },
+    })
+    MakePopup("merchant", "海上商人", { shop_.tabBar, shop_.coinLbl, gridPanel, UIKit.Divider(), dock, shop_.refBtn }, {
+        height = 428,
+        onOpen = RefreshMerchant,
+        onClose = function() AdService.CancelActive("popup_close") end,
+    })
+end
+
+local dive_ = { cells = {} }
+local function RefreshDive()
+    dive_.timerLbl:SetText(string.format("氧气剩余：%d 秒", math.max(0, math.ceil(Island.dive.timer or 0))))
+    for i = 1, 6 do
+        local c = dive_.cells[i]
+        local sp = Island.dive.spots[i]
+        if sp and not sp.taken then
+            c.icon:SetVisible(true); c.icon:SetKind(sp.item); c.bg:SetPreset("cell_sel")
+        else
+            c.icon:SetVisible(false); c.bg:SetPreset("cell")
+        end
+    end
+end
+
+local function BuildDive()
+    dive_.timerLbl = Text("氧气剩余：20 秒", 15, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center" })
+    local gridPanel, cells = MakePureGrid(3, 2, function(idx)
+        local ok, id, qty = Island.PickDiveSpot(idx)
+        if ok then
+            Audio.Play("pickup")
+            Toast("打捞到 " .. Config.Items[id].name .. "×" .. qty, "success")
+            if not Island.dive.active then ClosePopup() else RefreshDive() end
+        end
+    end)
+    dive_.cells = cells
+    local upBtn = UIKit.Button({
+        text = "上浮", variant = "gold", width = 120, height = 38, alignSelf = "center",
+        onClick = function() Island.FinishDive(); ClosePopup() end,
+    })
+    MakePopup("dive", "沉船潜水", { dive_.timerLbl, gridPanel, upBtn }, {
+        height = 310,
+        onOpen = RefreshDive,
+        onClose = function() Island.FinishDive() end,
+    })
+end
+
+-- ---------------------------------------------------------------------------
+-- 6. 设置 / 更新公告 / 兑换码 / 2次红字重置 / 云存档失败 / 昏迷弹窗
+-- ---------------------------------------------------------------------------
+local set_ = {}
+
+local function SettingRow(kind, label, key, onToggle)
+    local tgl = UIKit.Toggle({
+        checked = Prefs.data[key],
+        onChange = function(_, checked)
+            Prefs.Set(key, checked)
+            Audio.Play("click")
+            if onToggle then onToggle(checked) end
+        end,
+    })
+    set_.toggles[key] = tgl
+    return UI.Panel({
+        width = "100%", height = 40, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 10, paddingHorizontal = 6,
+        children = {
+            Widgets.Icon({ kind = kind, size = 22 }),
+            Text(label, 15, UC.ink, true, false, { flexGrow = 1 }),
+            tgl,
+        },
+    })
+end
+
+local function RefreshSettings()
+    for k, tgl in pairs(set_.toggles) do tgl:SetChecked(Prefs.data[k]) end
+    local lStr = Save.status.localFailed and TX.saveFail or Save.FormatTime(Save.status.localSavedAt)
+    local cStr = Save.status.cloudFailed and TX.saveFail or Save.FormatTime(Save.status.cloudSavedAt)
+    set_.saveLbl:SetText("本地：" .. lStr .. " · 云端：" .. cStr)
+    set_.saveLbl:SetFontColor((Save.status.localFailed or Save.status.cloudFailed) and UC.bad or UC.inkDim)
+    RefreshUpdateDots()
 end
 
 local function BuildSettings()
-    MakePopup("settings", "设置", {
-        SettingRow("note", "音乐", "music"),
-        SettingRow("speaker", "音效", "sfx"),
-        Text(Config.VERSION, 12, UC.textDim, false, false, { textAlign = "center", width = "100%" }),
-        UI.Panel({
-            width = "100%", flexDirection = "row", justifyContent = "center",
-            children = {
-                UI.Button({ text = "确定", variant = "primary", width = "50%", height = 40, fontSize = 16, onClick = ClosePopup }),
-            },
-        }),
+    set_.toggles = {}
+    set_.saveLbl = Text("本地：未保存 · 云端：未保存", 12, UC.inkDim, false, false, {
+        width = "100%", height = 20, textAlign = "center", overflow = "hidden",
     })
+    local saveBtn = UIKit.Button({
+        text = "保存", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 14,
+        onClick = function(w)
+            w:SetDisabled(true)
+            Save.ManualSave(function(okL)
+                w:SetDisabled(false)
+                Toast(okL and TX.saveOk or TX.saveFail, okL and "success" or "warning")
+                RefreshSettings()
+            end)
+        end,
+    })
+    local noteBtn = UIKit.Button({
+        text = "公告", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 14, redDot = true,
+        onClick = function()
+            if UpdateNotes.MarkRead(Prefs.data) then Prefs.Save() end
+            RefreshUpdateDots()
+            OpenPopup("updateNotes")
+        end,
+    })
+    local codeBtn = UIKit.Button({
+        text = "兑换", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 14,
+        onClick = function() OpenPopup("redeem") end,
+    })
+    local resetBtn = UIKit.Button({
+        text = "重置", variant = "red", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 14,
+        onClick = function() OpenPopup("reset1") end,
+    })
+    local actionRow = UI.Panel({
+        width = "100%", height = 38, flexShrink = 0, overflow = "visible",
+        flexDirection = "row", gap = 6,
+        children = { saveBtn, noteBtn, codeBtn, resetBtn },
+    })
+    local okBtn = UIKit.Button({
+        text = "确定", variant = "gold", width = 148, height = 40, fontSize = 16, alignSelf = "center",
+        onClick = function() Audio.Play("click"); ClosePopup() end,
+    })
+
+    local p = MakePopup("settings", "设置", {
+        SettingRow("note", "音乐", "music", function() Audio.ApplyPrefs() end),
+        UIKit.Divider(),
+        SettingRow("speaker", "音效", "sfx", function() Audio.ApplyPrefs() end),
+        UIKit.Divider(),
+        SettingRow("heart", "悠闲模式", "casualMode", function(on) Toast(on and "生存消耗减半" or "标准生存模式") end),
+        UIKit.Divider(),
+        actionRow,
+        set_.saveLbl,
+        Text(Config.VERSION, 11, UC.inkDim, false, false, { width = "100%", height = 16, textAlign = "center" }),
+        okBtn,
+    }, { height = 376, gap = 6, onOpen = RefreshSettings })
+    p.noteBtn = noteBtn
 end
 
-local function BuildDeath()
-    MakePopup("dead", TX.deadTitle, {
-        Text(TX.deadDesc, 14, UC.textDim, false, false, { whiteSpace = "normal", textAlign = "center", width = "100%" }),
-        UI.Panel({
-            width = "100%", flexDirection = "row", justifyContent = "center",
+local function BuildUpdateNotes()
+    local cards = {}
+    for idx, entry in ipairs(UpdateNotes.entries) do
+        local itemRows = {}
+        for _, line in ipairs(entry.items) do
+            itemRows[#itemRows + 1] = UI.Panel({
+                width = "100%", flexDirection = "row", alignItems = "flex-start", gap = 6,
+                children = {
+                    Text("•", 13, UC.ink, true, false, { flexShrink = 0 }),
+                    UI.Panel({
+                        flexGrow = 1, flexBasis = 0, flexShrink = 1, minWidth = 0,
+                        children = { Text(line, 13, UC.inkDim, false, false, { width = "100%", whiteSpace = "normal", lineHeight = 1.3 }) },
+                    }),
+                },
+            })
+        end
+        local hdrKids = {
+            Text(entry.date, 12, UC.inkDim, true, false),
+            Text(entry.title, 15, UC.ink, true, false, { flexGrow = 1 }),
+        }
+        if idx == 1 then
+            hdrKids[#hdrKids + 1] = Text("最新", 12, UC.bad, true, false)
+        end
+        cards[#cards + 1] = UI.Panel({
+            width = "100%", flexDirection = "column", gap = 4, paddingVertical = 6,
             children = {
-                UI.Button({
-                    text = TX.revive, variant = "primary", width = "60%", height = 44, fontSize = 17,
+                UI.Panel({ width = "100%", flexDirection = "row", alignItems = "center", gap = 8, children = hdrKids }),
+                UI.Panel({ width = "100%", flexDirection = "column", gap = 3, children = itemRows }),
+                UIKit.Divider(),
+            },
+        })
+    end
+    local latest = UpdateNotes.Latest()
+    local sumTxt = latest and ("最新 · " .. latest.date .. "（共 " .. #UpdateNotes.entries .. " 期）") or "暂无更新记录"
+    local scroll = UI.ScrollView({
+        width = "100%", flexGrow = 1, flexBasis = 0, minHeight = 0, scrollY = true, overflow = "hidden",
+        children = cards,
+    })
+    local okBtn = UIKit.Button({
+        text = "知道了", variant = "gold", width = 136, height = 38, alignSelf = "center",
+        onClick = ClosePopup,
+    })
+    MakePopup("updateNotes", "更新公告", {
+        Text(sumTxt, 13, UC.ink, true, false, { width = "100%", height = 20, textAlign = "center" }),
+        UIKit.Divider(),
+        scroll,
+        okBtn,
+    }, { height = 410 })
+end
+
+local function BuildRedeem()
+    local inputBox = UI.TextField({
+        width = "100%", height = 38, placeholder = "输入礼包兑换码",
+        backgroundColor = UC.parchmentDeep, fontColor = UC.ink, borderRadius = 8, paddingHorizontal = 10,
+    })
+    local statusLbl = Text("区分字母无效，可领漂流礼包", 13, UC.inkDim, false, false, {
+        width = "100%", height = 22, textAlign = "center", overflow = "hidden",
+    })
+    local goBtn = UIKit.Button({
+        text = "兑换", variant = "gold", flexGrow = 1, flexBasis = 0, height = 38,
+        onClick = function()
+            local raw = (inputBox.GetText and inputBox:GetText()) or inputBox.props.text or ""
+            local code = string.upper((raw:gsub("%s+", "")))
+            local cfg = Config.RedeemCodes[code]
+            if not cfg then
+                statusLbl:SetText("兑换码无效")
+                statusLbl:SetFontColor(UC.bad)
+                return
+            end
+            if State.data.redeemedCodes[code] then
+                statusLbl:SetText("该兑换码已领取")
+                statusLbl:SetFontColor(UC.bad)
+                return
+            end
+            State.data.redeemedCodes[code] = true
+            for _, it in ipairs(cfg.items) do State.AddItem(it[1], it[2]) end
+            Audio.Play("quest")
+            statusLbl:SetText("领取成功：" .. cfg.desc)
+            statusLbl:SetFontColor(UC.good)
+            Save.SaveLocal()
+        end,
+    })
+    local backBtn = UIKit.Button({
+        text = "返回", variant = "wood", flexGrow = 1, flexBasis = 0, height = 38,
+        onClick = function() OpenPopup("settings") end,
+    })
+    MakePopup("redeem", "礼包兑换", {
+        inputBox,
+        statusLbl,
+        UI.Panel({ width = "100%", height = 40, flexShrink = 0, flexDirection = "row", gap = 10, children = { backBtn, goBtn } }),
+    }, { height = 224 })
+end
+
+local function BuildResetModals()
+    MakePopup("reset1", "重置确认", {
+        Text("危险警告（1/2）", 17, UC.bad, true, false, { width = "100%", height = 24, textAlign = "center" }),
+        Text("此操作将清除本地与云端存档，且无法恢复", 13, UC.bad, false, false, { width = "100%", height = 40, whiteSpace = "normal", textAlign = "center" }),
+        UI.Panel({
+            width = "100%", height = 40, flexShrink = 0, flexDirection = "row", gap = 10,
+            children = {
+                UIKit.Button({ text = "取消", variant = "wood", flexGrow = 1, flexBasis = 0, height = 38, onClick = function() OpenPopup("settings") end }),
+                UIKit.Button({ text = "继续重置", variant = "red", flexGrow = 1, flexBasis = 0, height = 38, onClick = function() OpenPopup("reset2") end }),
+            },
+        }),
+    }, { height = 220, noClose = true })
+
+    MakePopup("reset2", "最后确认", {
+        Text("最终红色警告（2/2）", 17, UC.bad, true, false, { width = "100%", height = 24, textAlign = "center" }),
+        Text("点击彻底清空后将立即从零开始，绝无撤销机会", 13, UC.bad, true, false, { width = "100%", height = 40, whiteSpace = "normal", textAlign = "center" }),
+        UI.Panel({
+            width = "100%", height = 40, flexShrink = 0, flexDirection = "row", gap = 10,
+            children = {
+                UIKit.Button({ text = "取消保留", variant = "wood", flexGrow = 1, flexBasis = 0, height = 38, onClick = ClosePopup }),
+                UIKit.Button({
+                    text = "彻底清空", variant = "red", flexGrow = 1, flexBasis = 0, height = 38,
                     onClick = function()
-                        State.Revive()
+                        Save.ResetAll()
                         ClosePopup()
+                        Toast("已重置存档", "success")
                     end,
                 }),
             },
         }),
-    }, { noClose = true })
+    }, { height = 220, noClose = true })
+end
+
+local function BuildCloudFail()
+    MakePopup("cloudFail", TX.cloudFailTitle, {
+        Text(TX.cloudFailDesc, 14, UC.inkDim, false, false, { width = "100%", height = 44, whiteSpace = "normal", textAlign = "center" }),
+        UI.Panel({
+            width = "100%", height = 40, flexShrink = 0, flexDirection = "row", gap = 10,
+            children = {
+                UIKit.Button({
+                    text = "开始新档", variant = "wood", flexGrow = 1, flexBasis = 0, height = 38,
+                    onClick = function() ClosePopup() end,
+                }),
+                UIKit.Button({
+                    text = "重试读取", variant = "gold", flexGrow = 1, flexBasis = 0, height = 38,
+                    onClick = function()
+                        ClosePopup()
+                        Save.StartupSync()
+                    end,
+                }),
+            },
+        }),
+    }, { height = 216, noClose = true })
+end
+
+local function BuildDeath()
+    local adBtn
+    local adIdle = "满血复活"
+    adBtn = UIKit.Button({
+        text = adIdle, variant = "gold", flexGrow = 1, flexBasis = 0, height = 40,
+        onClick = function()
+            if AdService.inFlight then return end
+            adBtn:SetDisabled(true)
+            adBtn:SetText(TX.adLoading)
+            AdService.ShowRewarded({
+                placement = "revive",
+                onRestore = function()
+                    adBtn:SetText(adIdle)
+                    adBtn:SetDisabled(false)
+                end,
+                onReward = function()
+                    State.Revive(true)
+                    ClosePopup()
+                end,
+                onFail = function() Toast(TX.adFail, "warning") end,
+            })
+        end,
+    })
+    local freeBtn = UIKit.Button({
+        text = TX.revive, variant = "wood", flexGrow = 1, flexBasis = 0, height = 40,
+        onClick = function()
+            AdService.CancelActive("free_revive")
+            State.Revive(false)
+            ClosePopup()
+        end,
+    })
+    MakePopup("dead", TX.deadTitle, {
+        Text(TX.deadDesc, 14, UC.inkDim, false, false, { width = "100%", height = 44, whiteSpace = "normal", textAlign = "center" }),
+        UI.Panel({
+            width = "100%", height = 42, flexShrink = 0, flexDirection = "row", gap = 10,
+            children = { freeBtn, adBtn },
+        }),
+    }, { height = 216, noClose = true })
 end
 
 -- ---------------------------------------------------------------------------
--- HUD 主体
+-- HUD 主体（像素航海暖木风控件全面升级）
 -- ---------------------------------------------------------------------------
 local function BuildTopLeft()
     local avatarRing = UI.Panel({
-        width = U.avatar, height = U.avatar, borderRadius = U.avatar / 2,
-        backgroundColor = UC.panel, borderWidth = 3, borderColor = UC.gold,
+        width = U.avatar, height = U.avatar,
         flexDirection = "column", alignItems = "center", justifyContent = "center",
-        children = { Widgets.Icon({ kind = "heroine", size = U.avatar - 6 }) },
+        children = {
+            Widgets.Icon({ kind = "heroine", size = U.avatar - 12 }),
+            UIKit.NineSlice({ preset = "avatar_frame", fit = true }),
+        },
     })
-    lvLabel_ = Text("Lv.1", 10, DARK_TEXT, true, false)
+    lvLabel_ = Text("Lv.1", 11, UC.ink, true, false)
     local lvBadge = UI.Panel({
-        position = "absolute", bottom = -6, left = (U.avatar - 38) / 2,
-        width = 38, height = 16, borderRadius = 8,
-        backgroundColor = UC.gold, borderWidth = 1.5, borderColor = WHITE_EDGE,
+        position = "absolute", bottom = -6, left = (U.avatar - 42) / 2,
+        width = 42, height = 18,
         flexDirection = "row", alignItems = "center", justifyContent = "center",
-        children = { lvLabel_ },
+        children = { UIKit.NineSlice({ preset = "btn_gold" }), lvLabel_ },
     })
     avatarBox_ = UI.Panel({
         width = U.avatar, height = U.avatar, flexDirection = "column",
@@ -480,10 +1547,10 @@ local function BuildTopLeft()
         })
     end
     local plate = UI.Panel({
-        backgroundColor = UC.panel, borderRadius = 12,
-        paddingVertical = 6, paddingLeft = 7, paddingRight = 9,
-        flexDirection = "column", gap = 5,
+        paddingVertical = 6, paddingLeft = 8, paddingRight = 8,
+        flexDirection = "column", gap = 4,
         children = {
+            UIKit.NineSlice({ preset = "hud_pill" }),
             StatRow("hp", "heart", UC.hp, UC.hp2),
             StatRow("water", "drop", UC.water, UC.water2),
             StatRow("food", "food", UC.food, UC.food2),
@@ -497,10 +1564,10 @@ local function BuildTopLeft()
 end
 
 local function BuildTopRight()
-    local children = {}
+    local children = { UIKit.NineSlice({ preset = "hud_pill" }) }
     for _, id in ipairs(Config.HudResources) do
-        local icon = Widgets.Icon({ kind = Config.Items[id].icon, size = 17 })
-        local label = Text("0", 13, UC.text, true, true, { minWidth = 20 })
+        local icon = Widgets.Icon({ kind = Config.Items[id].icon, size = 16 })
+        local label = Text("0", 13, UC.text, true, true, { minWidth = 16 })
         resIcons_[id], resLabels_[id] = icon, label
         children[#children + 1] = UI.Panel({
             flexDirection = "row", alignItems = "center", gap = 3,
@@ -508,74 +1575,223 @@ local function BuildTopRight()
         })
     end
     local pill = UI.Panel({
-        height = 32, borderRadius = 16,
-        backgroundColor = UC.panel, borderWidth = 1, borderColor = UC.panelEdge,
-        paddingHorizontal = 9,
-        flexDirection = "row", alignItems = "center", gap = 8,
+        height = 34, paddingHorizontal = 10,
+        flexDirection = "row", alignItems = "center", gap = 6,
         onClick = function() OpenPopup("bag") end,
         children = children,
     })
-    local gear = Widgets.RoundButton({ kind = "gear", size = 36, onClick = function() OpenPopup("settings") end })
-    -- 资源栏独占一行（避免与左上头像块在窄屏上重叠），设置齿轮放在其下方右对齐
+    btnGear_ = Widgets.RoundButton({ kind = "gear", size = 38, redDot = true, onClick = function() OpenPopup("settings") end })
+    btnMap_ = Widgets.RoundButton({ kind = "compass", size = 36, onClick = function() OpenPopup("journal") end })
     return UI.Panel({
         position = "absolute", top = U.edge + U.capsuleReserve, right = U.edge,
         flexDirection = "column", alignItems = "flex-end", gap = 8,
-        children = { pill, gear },
+        children = {
+            pill,
+            UI.Panel({ flexDirection = "row", gap = 8, children = { btnMap_, btnGear_ } }),
+        },
     })
 end
 
 local function BuildQuest()
-    questTitle_ = Text("", 14, UC.gold, true, true)
-    questDesc_ = Text("", 13, UC.text, false, true)
-    questCheck_ = Widgets.Icon({ kind = "check", size = 18 })
+    questTitle_ = Text("", 13, UC.ink, true, false)
+    questDesc_ = Text("", 12, UC.inkDim, false, false)
+    questCheck_ = Widgets.Icon({ kind = "check", size = 16 })
     questCheck_:Hide()
+    dayLabel_ = Text("第1天 · 昼 · 晴", 11, UC.text, true, true)
+    local dayPill = UI.Panel({
+        height = 22, paddingHorizontal = 10, alignSelf = "flex-start",
+        flexDirection = "row", alignItems = "center", justifyContent = "center",
+        children = { UIKit.NineSlice({ preset = "hud_pill" }), dayLabel_ },
+    })
     questPanel_ = UI.Panel({
-        position = "absolute", top = U.edge + U.avatar + 14, left = U.edge,
-        minWidth = 170,
-        backgroundColor = UC.panel, borderRadius = 12, borderWidth = 1, borderColor = UC.panelEdge,
-        paddingVertical = 8, paddingHorizontal = 10,
-        flexDirection = "column", gap = 4,
+        minWidth = 174, paddingVertical = 8, paddingHorizontal = 16,
+        flexDirection = "column", gap = 3,
+        onClick = function() OpenPopup("journal") end,
         children = {
+            UIKit.NineSlice({ preset = "quest_scroll" }),
             UI.Panel({
                 flexDirection = "row", alignItems = "center", gap = 5,
-                children = { Widgets.Icon({ kind = "alert", size = 18 }), questTitle_ },
+                children = { Widgets.Icon({ kind = "alert", size = 16 }), questTitle_ },
             }),
             UI.Panel({
-                flexDirection = "row", alignItems = "center", gap = 5, paddingLeft = 3,
-                children = { Widgets.Icon({ kind = "diamond", size = 12 }), questDesc_, questCheck_ },
+                flexDirection = "row", alignItems = "center", gap = 5, paddingLeft = 2,
+                children = { Widgets.Icon({ kind = "diamond", size = 11 }), questDesc_, questCheck_ },
             }),
         },
     })
-    return questPanel_
+    return UI.Panel({
+        position = "absolute", top = U.edge + U.avatar + 26, left = U.edge,
+        flexDirection = "column", gap = 5,
+        children = { dayPill, questPanel_ },
+    })
+end
+
+local function ActionButton(kind, label, size, big, onClick)
+    local btn = Widgets.RoundButton({ kind = kind, size = size, big = big, onClick = onClick })
+    local lbl = Text(label, big and 15 or 12, UC.text, true, true, { marginTop = big and -10 or -6 })
+    local col = UI.Panel({
+        flexDirection = "column", alignItems = "center",
+        children = { btn, lbl },
+    })
+    return col, btn, lbl
 end
 
 local function BuildBottomRight()
     local bagCol, bag = ActionButton("bag", "背包", U.smallBtn, false, function() OpenPopup("bag") end)
     local buildCol, build = ActionButton("hammer", "建造", U.smallBtn, false, function() OpenPopup("build") end)
-    local salCol, sal = ActionButton("hand", "打捞", U.bigBtn, true, function()
-        Audio.Play("click", 0.5)
-        local ok, reason = false, "far"
-        if cb_.onSalvage then ok, reason = cb_.onSalvage() end
-        if not ok and reason == "far" then Toast(TX.noTarget) end
+    local fishCol, fish = ActionButton("rod", "钓鱼", U.smallBtn, false, function()
+        if World.mode ~= "ocean" then return end
+        local ok, reason = World.StartFishing()
+        if ok then
+            fishBarTitle_:SetText("等待鱼儿上钩……")
+            fishBar_:Show()
+        elseif reason == "no_rod" then
+            Toast("请先在背包制作页打造鱼竿")
+        else
+            Toast(TX.busy)
+        end
     end)
-    btnBag_, btnBuild_, btnSalvage_ = bag, build, sal
+    local salCol, sal, salLbl = ActionButton("hand", "打捞", U.bigBtn, true, function()
+        Audio.Play("click", 0.5)
+        local kind = World.GetContextAction()
+        if kind == "gather" then
+            local ok, loot = Island.GatherNearest()
+            if ok and loot and loot[1] then
+                Audio.Play("harvest")
+                Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
+            end
+        elseif kind == "leave_island" then
+            World.LeaveIsland()
+            Toast("已返回木筏")
+        elseif kind == "shark" then
+            local ok, res = Shark.Hit()
+            if ok then
+                Audio.Play("hit")
+                Toast(res == "repelled" and "成功击退鲨鱼！" or "击中鲨鱼！", "success")
+            end
+        elseif kind == "island" then
+            local isl = World.NearIsland()
+            World.EnterIsland(isl and isl.id or "near_1")
+            Toast("登上 " .. (isl and isl.name or "小岛"), "success")
+        elseif kind == "dive" then
+            local idx = World.NearWreck()
+            if idx and Island.StartDive(idx) then
+                OpenPopup("dive")
+            else
+                Toast("沉船近期已搜刮")
+            end
+        elseif kind == "merchant" then
+            OpenPopup("merchant")
+        elseif kind == "collect" or kind == "facility" then
+            local fac = World.GetActiveFacility()
+            if fac then
+                activeFac_ = fac
+                OpenPopup("facility")
+            end
+        elseif kind == "fish" then
+            local ok = World.StartFishing()
+            if ok then fishBarTitle_:SetText("等待鱼儿上钩……"); fishBar_:Show() end
+        else
+            local ok, reason = false, "far"
+            if cb_.onSalvage then ok, reason = cb_.onSalvage() end
+            if not ok and reason == "far" then Toast(TX.noTarget) end
+        end
+    end)
+    btnBag_, btnBuild_, btnFish_, btnMain_, btnMainLbl_ = bag, build, fish, sal, salLbl
     return UI.Panel({
         position = "absolute", right = U.edge + 2, bottom = U.edge + 14,
-        flexDirection = "row", alignItems = "flex-end", gap = 10,
+        flexDirection = "row", alignItems = "flex-end", gap = 8,
         children = {
-            UI.Panel({ flexDirection = "column", alignItems = "center", gap = 8, marginBottom = 6, children = { buildCol, bagCol } }),
+            UI.Panel({ flexDirection = "column", alignItems = "center", gap = 6, marginBottom = 6, children = { buildCol, bagCol, fishCol } }),
             salCol,
         },
     })
 end
 
 -- ---------------------------------------------------------------------------
--- 标题页
+-- 建造放置浮动条 & 钓鱼拉扯条（一次创建，按需 Show/Hide）
+-- ---------------------------------------------------------------------------
+local function BuildPlacementAndFishingBars()
+    buildBarLbl_ = Text("放置：木筏地基", 14, UC.ink, true, false, { width = "100%", height = 20, textAlign = "center" })
+    buildBar_ = UI.Panel({
+        position = "absolute", bottom = 22, left = "5%", width = "90%", height = 104,
+        paddingHorizontal = 16, paddingVertical = 12,
+        flexDirection = "column", justifyContent = "space-between",
+        children = {
+            UIKit.NineSlice({ preset = "panel_bamboo" }),
+            buildBarLbl_,
+            UI.Panel({
+                width = "100%", height = 38, flexDirection = "row", gap = 6,
+                children = {
+                    UIKit.Button({ text = "<", width = 36, height = 36, variant = "wood", onClick = function() Build.MoveCursor(-1, 0) end }),
+                    UIKit.Button({ text = "^", width = 36, height = 36, variant = "wood", onClick = function() Build.MoveCursor(0, 1) end }),
+                    UIKit.Button({ text = "v", width = 36, height = 36, variant = "wood", onClick = function() Build.MoveCursor(0, -1) end }),
+                    UIKit.Button({ text = ">", width = 36, height = 36, variant = "wood", onClick = function() Build.MoveCursor(1, 0) end }),
+                    UIKit.Button({
+                        text = "取消", flexGrow = 1, flexBasis = 0, height = 36, variant = "red",
+                        onClick = function() Build.ExitMode(); buildBar_:Hide() end,
+                    }),
+                    UIKit.Button({
+                        text = "放置", flexGrow = 1, flexBasis = 0, height = 36, variant = "gold",
+                        onClick = function()
+                            local ok, reason = Build.Confirm()
+                            if ok then
+                                Audio.Play("build")
+                                Toast("建造完成！", "success")
+                                buildBar_:Hide()
+                            else
+                                Toast(reason == "need_edge" and "需贴木筏边缘放置" or "此处无法放置", "warning")
+                            end
+                        end,
+                    }),
+                },
+            }),
+        },
+    })
+    buildBar_:Hide()
+
+    fishBarTitle_ = Text("等待鱼儿上钩……", 14, UC.ink, true, false, { width = "100%", height = 20, textAlign = "center" })
+    tensionBar_ = Widgets.TensionBar({ width = 260, height = 48 })
+    fishHoldBtn_ = UIKit.Button({
+        text = "按住收线", flexGrow = 1, flexBasis = 0, height = 38, variant = "gold",
+        onClick = function()
+            if Fishing.state == "bite" then Fishing.HookOrHold(true) end
+        end,
+    })
+    fishHoldBtn_:SetStyle({
+        onPointerDown = function(_, w) w:SetStyle({ scale = 0.94 }); Fishing.HookOrHold(true) end,
+        onPointerUp = function(_, w) w:SetStyle({ scale = 1.0 }); Fishing.HookOrHold(false) end,
+        onPointerLeave = function(_, w) w:SetStyle({ scale = 1.0 }); Fishing.HookOrHold(false) end,
+    })
+    fishBar_ = UI.Panel({
+        position = "absolute", bottom = 22, left = "8%", width = "84%", height = 136,
+        paddingHorizontal = 18, paddingVertical = 14,
+        flexDirection = "column", alignItems = "center", justifyContent = "space-between",
+        children = {
+            UIKit.NineSlice({ preset = "panel_bamboo" }),
+            fishBarTitle_,
+            tensionBar_,
+            UI.Panel({
+                width = "100%", height = 38, flexDirection = "row", gap = 10,
+                children = {
+                    UIKit.Button({
+                        text = "收竿", width = 80, height = 38, variant = "wood",
+                        onClick = function() Fishing.Cancel(); fishBar_:Hide() end,
+                    }),
+                    fishHoldBtn_,
+                },
+            }),
+        },
+    })
+    fishBar_:Hide()
+end
+
+-- ---------------------------------------------------------------------------
+-- 标题页（透出大海与竹筏 + 暖木金按钮 + 快捷设置）
 -- ---------------------------------------------------------------------------
 local function BuildTitle()
-    local startBtn = UI.Button({
-        text = TX.start, variant = "primary",
-        width = "58%", height = 52, fontSize = 20, borderRadius = 26,
+    titleStartBtn_ = UIKit.Button({
+        text = TX.start, variant = "gold", width = 220, height = 52, fontSize = 20,
         onClick = function()
             if not titleOpen_ then return end
             titleOpen_ = false
@@ -595,13 +1811,16 @@ local function BuildTitle()
             print("[Hud] start drifting")
         end,
     })
-    -- 标题页：不用插图，直接透出后面实时运行的海面（木筏、小猫、海鸥），上下两条渐变压字
+    titleGearBtn_ = Widgets.RoundButton({
+        kind = "gear", size = 42, redDot = true,
+        onClick = function() OpenPopup("settings") end,
+    })
     title_ = UI.Panel({
         position = "absolute", left = 0, top = 0, width = "100%", height = "100%",
         flexDirection = "column", alignItems = "center", justifyContent = "space-between",
         children = {
             UI.Panel({
-                width = "100%", paddingTop = 96, paddingBottom = 70,
+                width = "100%", paddingTop = 86, paddingBottom = 64,
                 flexDirection = "column", alignItems = "center", gap = 8,
                 backgroundGradient = { type = "linear", direction = "to-bottom", from = TITLE_BG, to = TITLE_BG0 },
                 children = {
@@ -610,12 +1829,12 @@ local function BuildTitle()
                 },
             }),
             UI.Panel({
-                width = "100%", paddingTop = 80, paddingBottom = 44,
-                flexDirection = "column", alignItems = "center", gap = 10,
+                width = "100%", paddingTop = 76, paddingBottom = 40,
+                flexDirection = "column", alignItems = "center", gap = 12,
                 backgroundGradient = { type = "linear", direction = "to-bottom", from = TITLE_BG0, to = TITLE_BG },
                 children = {
-                    startBtn,
-                    Text(Config.VERSION, 11, UC.textDim, false, false, { marginTop = 6 }),
+                    UI.Panel({ flexDirection = "row", alignItems = "center", gap = 12, children = { titleStartBtn_, titleGearBtn_ } }),
+                    Text(Config.VERSION, 11, UC.textDim, false, false, { marginTop = 2 }),
                 },
             }),
         },
@@ -658,25 +1877,26 @@ function Hud.OnSalvaged(debrisType, sx, sy)
     for i, l in ipairs(loot) do
         local id, n = l[1], l[2]
         local def = Config.Items[id]
-        local tx, ty = FlyTarget(id)
-        fx_:SpawnFly(def.icon, sx, sy, tx, ty, (i - 1) * 0.12, OnFlyArrive, id)
-        fx_:SpawnText("+" .. n .. " " .. def.name, sx, sy - 18 - (i - 1) * 24, UC.gold, 17)
+        if def then
+            local tx, ty = FlyTarget(id)
+            fx_:SpawnFly(def.icon, sx, sy, tx, ty, (i - 1) * 0.12, OnFlyArrive, id)
+            fx_:SpawnText("+" .. n .. " " .. def.name, sx, sy - 18 - (i - 1) * 24, UC.gold, 17)
+        end
     end
 end
 
 local function Subscribe()
-    State.On("inv", function(id, delta)
+    State.On("inv", function(id)
         if not suppressInv_ then RefreshRes(id) end
         if openPopup_ == popups_.bag then RefreshBag() end
     end)
     State.On("level", function(lv)
         lvLabel_:SetText("Lv." .. lv)
         Bounce(avatarBox_, 1.15)
+        Audio.Play("levelup")
         Toast(TX.levelUp .. " Lv." .. lv, "success")
     end)
-    State.On("quest", function()
-        RefreshQuest()
-    end)
+    State.On("quest", function() RefreshQuest() end)
     State.On("questDone", function()
         questCheck_:Show()
         Bounce(questPanel_, 1.08)
@@ -684,9 +1904,34 @@ local function Subscribe()
         Toast(TX.questDone, "success")
         questTimer_ = 1.3
     end)
-    State.On("dead", function()
-        OpenPopup("dead")
+    State.On("dead", function() OpenPopup("dead") end)
+    State.On("cloudFail", function() OpenPopup("cloudFail") end)
+    State.On("saveStatus", function()
+        if openPopup_ == popups_.settings then RefreshSettings() end
     end)
+    State.On("sharkAttack", function()
+        Audio.Play("shark")
+        Toast("鲨鱼靠近木筏！点击击退", "warning")
+    end)
+    State.On("toast", function(msg) Toast(msg, "info") end)
+    State.On("reset", function()
+        lvLabel_:SetText("Lv." .. State.data.level)
+        for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
+        RefreshQuest()
+    end)
+    Fishing.onBite = function()
+        Audio.Play("bite")
+        fishBarTitle_:SetText("咬钩了！按住收线！")
+    end
+    Fishing.onCatch = function(caught, isNew)
+        fishBar_:Hide()
+        Audio.Play("pickup")
+        Toast((isNew and "新图鉴！" or "钓到 ") .. caught.name, "success")
+    end
+    Fishing.onEscape = function()
+        fishBar_:Hide()
+        Toast("鱼儿脱钩溜走了", "warning")
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -700,35 +1945,50 @@ function Hud.Init(cb, worldView)
     end)
     BuildBag()
     BuildBuild()
+    BuildFacilityPopup()
+    BuildJournal()
+    BuildMerchant()
+    BuildDive()
     BuildSettings()
+    BuildUpdateNotes()
+    BuildRedeem()
+    BuildResetModals()
+    BuildCloudFail()
     BuildDeath()
+    BuildPlacementAndFishingBars()
+
     joy_ = Widgets.Joystick({
         position = "absolute", left = 0, bottom = 0, width = "54%", height = "40%",
     })
     joy_:SetInputEnabled(false)
     fx_ = Widgets.FxLayer({})
-    -- SafeAreaView 负责刘海/底部手势区内边距；HUD 元素绝对定位在内层无 padding 的容器里，
-    -- 这样 top/left/right/bottom 一律相对“安全区”计算，不依赖 Yoga 对绝对定位 + padding 的处理细节
+
     local inner = UI.Panel({
         flexGrow = 1,
         pointerEvents = "box-none",
         flexDirection = "column",
-        children = { joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildBottomRight() },
+        children = {
+            joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildBottomRight(),
+            buildBar_, fishBar_,
+        },
     })
     local hud = UI.SafeAreaView({
         position = "absolute", left = 0, top = 0, width = "100%", height = "100%",
+        nativeMenuInset = false,
         pointerEvents = "box-none",
         flexDirection = "column",
         children = { inner },
     })
+
     local children = {}
     if worldView then children[#children + 1] = worldView end
     children[#children + 1] = hud
     children[#children + 1] = fx_
-    for _, name in ipairs({ "bag", "build", "settings", "dead" }) do
+    for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "dive", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead" }) do
         children[#children + 1] = popups_[name].overlay
     end
     children[#children + 1] = BuildTitle()
+
     root_ = UI.Panel({
         width = "100%", height = "100%",
         flexDirection = "column",
@@ -738,6 +1998,7 @@ function Hud.Init(cb, worldView)
     Subscribe()
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
     RefreshQuest()
+    RefreshUpdateDots()
     print("[Hud] Init done")
 end
 
@@ -748,8 +2009,12 @@ function Hud.IsBlocking()
     return titleOpen_ or openPopup_ ~= nil
 end
 
+function Hud._GetRoot()
+    return root_
+end
+
 function Hud.SetSalvageReady(on)
-    if btnSalvage_ then btnSalvage_:SetGlow(on) end
+    if btnMain_ then btnMain_:SetGlow(on) end
 end
 
 local function KeyDown(k)
@@ -783,10 +2048,11 @@ end
 
 local function HandleKeys()
     if not input then return end
-    if KeyPress(KEY_ESCAPE) and openPopup_ and openPopup_.name ~= "dead" then ClosePopup() return end
-    if titleOpen_ then
+    if KeyPress(KEY_ESCAPE) and openPopup_ and openPopup_.name ~= "dead" and openPopup_.name ~= "reset1" and openPopup_.name ~= "reset2" then
+        ClosePopup()
         return
     end
+    if titleOpen_ then return end
     if openPopup_ == nil and (KeyPress(KEY_SPACE) or KeyPress(KEY_E)) and cb_.onSalvage then
         local ok, reason = cb_.onSalvage()
         if not ok and reason == "far" then Toast(TX.noTarget) end
@@ -800,17 +2066,54 @@ function Hud.Update(dt)
     clock_ = clock_ + dt
     HandleKeys()
     local d = State.data
-    local max = Config.Survival.max
-    bars_.hp:SetValue(d.hp / max)
-    bars_.water:SetValue(d.water / max)
-    bars_.food:SetValue(d.food / max)
+    local mx = Config.Survival.max
+    bars_.hp:SetValue(d.hp / mx)
+    bars_.water:SetValue(d.water / mx)
+    bars_.food:SetValue(d.food / mx)
     for _, b in pairs(bars_) do b:Step(dt) end
+    for _, tgl in pairs(set_.toggles or {}) do tgl:Step(dt) end
     joy_:Step(dt)
-    btnSalvage_:Step(dt)
+    btnMain_:Step(dt)
     btnBag_:Step(dt)
     btnBuild_:Step(dt)
+    if btnFish_ then btnFish_:Step(dt) end
+    if btnGear_ then btnGear_:Step(dt) end
+    if btnMap_ then btnMap_:Step(dt) end
+    if titleGearBtn_ then titleGearBtn_:Step(dt) end
     fx_:Step(dt)
-    -- “驶向小岛”的距离实时变化：只在文本变化时刷新
+
+    -- 昼夜/天气标签按变化刷新
+    local dtStr = string.format("第%d天 · %s · %s", d.dayNight.day or 1, DayNight.GetPhaseName(), DayNight.GetWeatherName())
+    if dtStr ~= dayText_ then
+        dayText_ = dtStr
+        dayLabel_:SetText(dtStr)
+    end
+
+    -- 右下主按钮随情境切换图标与文字
+    local actKind, actTxt = World.GetContextAction()
+    if actKind ~= mainActionKind_ or actTxt ~= mainActionText_ then
+        mainActionKind_, mainActionText_ = actKind, actTxt
+        local iconMap = {
+            salvage = "hand", fish = "rod", island = "island", dive = "dive",
+            shark = "spear", merchant = "merchant", collect = "chest",
+            facility = "purifier", gather = "gather", leave_island = "sail",
+        }
+        btnMain_:SetKind(iconMap[actKind] or "hand")
+        btnMainLbl_:SetText(actTxt)
+    end
+
+    -- 钓鱼拉扯条实时同步
+    if Fishing.IsActive() then
+        tensionBar_:SetStateValues(Fishing.fishX, Fishing.zoneX, Fishing.zoneW, Fishing.prog)
+        if Fishing.state == "reel" then
+            fishBarTitle_:SetText("保持绿区罩住鱼！")
+        end
+    end
+
+    if openPopup_ == popups_.dive and Island.dive.active then
+        dive_.timerLbl:SetText(string.format("氧气剩余：%d 秒", math.max(0, math.ceil(Island.dive.timer or 0))))
+    end
+
     local q = Config.Quests[d.quest]
     if q and q.type == "reach" and not d.questFinished then
         local s = State.QuestText()

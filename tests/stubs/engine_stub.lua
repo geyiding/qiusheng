@@ -106,6 +106,17 @@ Gradient("nvgBoxGradient", 6)
 NVG_ROUND, NVG_CW, NVG_CCW = 1, 2, 1
 NVG_ALIGN_LEFT, NVG_ALIGN_CENTER, NVG_ALIGN_RIGHT = 1, 2, 4
 NVG_ALIGN_TOP, NVG_ALIGN_MIDDLE, NVG_ALIGN_BOTTOM = 8, 16, 32
+NVG_IMAGE_NEAREST = 32
+
+function nvgCreateImage(vg, path, flags)
+    Stub.nvgCalls = Stub.nvgCalls + 1
+    return 0
+end
+
+function nvgImagePattern(vg, ox, oy, ex, ey, angle, img, alpha)
+    Stub.nvgCalls = Stub.nvgCalls + 1
+    return { __tag = PAINT, kind = "nvgImagePattern", args = { ox, oy, ex, ey, angle, img, alpha } }
+end
 
 -- 任何未定义的 nvgXxx 调用都应直接报错（防止拼错函数名）
 setmetatable(_G, {
@@ -170,6 +181,7 @@ end
 FILE_READ, FILE_WRITE = 1, 2
 fileSystem = {}
 function fileSystem:FileExists(name) return Stub.files[name] ~= nil end
+function fileSystem:Delete(name) Stub.files[name] = nil end
 
 function File(name, mode)
     local f = { name = name, mode = mode }
@@ -203,21 +215,89 @@ function Stub.EventData(dt)
     return { TimeStep = { GetFloat = function() return dt end } }
 end
 
--- cjson（最小实现：只覆盖 Prefs 需要的扁平 table）
+-- cjson（支持嵌套 table / 数组，供 Save 与 Prefs 单测使用）
 package.preload["cjson"] = function()
     local cjson = {}
-    function cjson.encode(t)
-        local parts = {}
-        for k, v in pairs(t) do parts[#parts + 1] = string.format("%q:%s", k, tostring(v)) end
-        table.sort(parts)
-        return "{" .. table.concat(parts, ",") .. "}"
+    local function encodeVal(v)
+        local tp = type(v)
+        if tp == "string" then
+            return string.format("%q", v)
+        elseif tp == "number" or tp == "boolean" then
+            return tostring(v)
+        elseif tp == "table" then
+            local isArr = v[1] ~= nil
+            if isArr then
+                local parts = {}
+                for i = 1, #v do parts[i] = encodeVal(v[i]) end
+                return "[" .. table.concat(parts, ",") .. "]"
+            else
+                local keys, parts = {}, {}
+                for k in pairs(v) do keys[#keys + 1] = tostring(k) end
+                table.sort(keys)
+                for _, k in ipairs(keys) do
+                    local val = v[k]
+                    if val ~= nil then parts[#parts + 1] = string.format("%q:%s", k, encodeVal(val)) end
+                end
+                return "{" .. table.concat(parts, ",") .. "}"
+            end
+        end
+        return "null"
+    end
+    function cjson.encode(t) return encodeVal(t) end
+    local function parseVal(s, pos)
+        pos = s:match("^%s*()", pos)
+        local ch = s:sub(pos, pos)
+        if ch == "{" then
+            local obj = {}
+            pos = s:match("^%s*()", pos + 1)
+            if s:sub(pos, pos) == "}" then return obj, pos + 1 end
+            while true do
+                local k
+                k, pos = parseVal(s, pos)
+                pos = s:match("^%s*:%s*()", pos)
+                local v
+                v, pos = parseVal(s, pos)
+                obj[k] = v
+                pos = s:match("^%s*()", pos)
+                local sep = s:sub(pos, pos)
+                if sep == "}" then return obj, pos + 1 end
+                pos = s:match("^%s*,%s*()", pos)
+            end
+        elseif ch == "[" then
+            local arr = {}
+            pos = s:match("^%s*()", pos + 1)
+            if s:sub(pos, pos) == "]" then return arr, pos + 1 end
+            while true do
+                local v
+                v, pos = parseVal(s, pos)
+                arr[#arr + 1] = v
+                pos = s:match("^%s*()", pos)
+                local sep = s:sub(pos, pos)
+                if sep == "]" then return arr, pos + 1 end
+                pos = s:match("^%s*,%s*()", pos)
+            end
+        elseif ch == '"' then
+            local e = pos + 1
+            while true do
+                local c = s:sub(e, e)
+                if c == "\\" then e = e + 2
+                elseif c == '"' then break
+                else e = e + 1 end
+            end
+            local raw = s:sub(pos + 1, e - 1):gsub('\\"', '"'):gsub("\\n", "\n"):gsub("\\\\", "\\")
+            return raw, e + 1
+        elseif s:sub(pos, pos + 3) == "true" then return true, pos + 4
+        elseif s:sub(pos, pos + 4) == "false" then return false, pos + 5
+        elseif s:sub(pos, pos + 3) == "null" then return nil, pos + 4
+        else
+            local num, np = s:match("^([%-0-9%.eE%+]+)()", pos)
+            return tonumber(num), np
+        end
     end
     function cjson.decode(s)
-        local t = {}
-        for k, v in s:gmatch('"([%w_]+)":(%w+)') do
-            if v == "true" then t[k] = true elseif v == "false" then t[k] = false else t[k] = tonumber(v) end
-        end
-        return t
+        if type(s) ~= "string" or s == "" then error("empty json") end
+        local v = parseVal(s, 1)
+        return v
     end
     return cjson
 end

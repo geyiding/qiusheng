@@ -134,6 +134,7 @@ UI.Toggle = Simple("Toggle")
 UI.SimpleGrid = Simple("SimpleGrid")
 UI.SafeAreaView = Simple("SafeAreaView")
 UI.ScrollView = Simple("ScrollView")
+UI.TextField = Simple("TextField")
 UI.Avatar = Simple("Avatar")
 
 UI.Scale = { DEFAULT = "DEFAULT", DPR = "DPR" }

@@ -68,3 +68,7 @@ CLAUDE.md
 /.opencode
 **/.pack-write-*
 /.cache/
+
+# Python cache
+__pycache__/
+*.pyc

@@ -20,8 +20,15 @@
 
 local UI = require("urhox-libs/UI")
 local Config = require("Game/Config")
+local State = require("Game/State")
 local World = require("Game/World")
 local Sprites = require("Game/Sprites")
+local Build = require("Game/Build")
+local DayNight = require("Game/DayNight")
+local Fishing = require("Game/Fishing")
+local Facilities = require("Game/Facilities")
+local Shark = require("Game/Shark")
+local Island = require("Game/Island")
 
 local WR = {}
 
@@ -38,7 +45,10 @@ WR.canvas = nil               -- main 创建 PixelCanvas 成功后赋值；为 n
 WR.hint = nil                 -- 小岛徽标位置（画布像素），供 UI 层画距离文字
 
 -- 浮在水面上的物体“半径”（米）：白沫圈 / 目标标记共用
-local FLOAT_R = { plank = 0.8, crate = 0.5, barrel = 0.42, coconut = 0.42, leaves = 0.7 }
+local FLOAT_R = {
+    plank = 0.8, crate = 0.5, barrel = 0.42, coconut = 0.42, leaves = 0.7,
+    bottle = 0.36, message = 0.38, supply = 0.55, seeds = 0.40,
+}
 
 -- 每帧状态
 local cw_, ch_, ppm_, hk_, t_ = 0, 0, 29, 22, 0
@@ -926,6 +936,21 @@ local function DrawDebris(vg)
                     DrawBarrel(vg)
                 elseif tp == "coconut" then
                     DrawCoconuts(vg)
+                elseif tp == "bottle" or tp == "message" then
+                    local c = (tp == "message") and P.gold or P.glass
+                    Rect(vg, -4, -3, 8, 5, P.outline)
+                    Rect(vg, -3, -2, 6, 3, c)
+                    Rect(vg, 3, -1, 2, 2, P.wood)
+                    if tp == "message" and floor(t_ * 4) % 2 == 0 then
+                        Rect(vg, -1, -2, 2, 1, P.foam)
+                    end
+                elseif tp == "supply" then
+                    DrawCrate(vg)
+                    Rect(vg, -4, -6, 8, 2, P.stripe)
+                elseif tp == "seeds" then
+                    Ell(vg, 0, 0, 5, 4, P.outline)
+                    Ell(vg, 0, 0, 4, 3, P.canvasShade)
+                    Rect(vg, -1, -4, 3, 2, P.leafGreen)
                 else
                     nvgRotate(vg, s.rot)
                     DrawLeaves(vg)
@@ -1275,6 +1300,233 @@ local function DrawRaft(vg)
 end
 
 -- ===========================================================================
+-- 9b. 扩建地基 + 甲板设施 + 建造幽灵网格 + 钓鱼 / 鲨鱼 / 商船 / 昼夜天气
+-- ===========================================================================
+local function DrawExtraTiles(vg)
+    local r = World.raft
+    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local cell = floor(Config.Raft.gridSize * ppm_ + 0.5)
+    local half = floor(cell * 0.5)
+    for _, tile in pairs(State.data.raft.tiles) do
+        if not Build.IsCoreTile(tile.gx, tile.gy) then
+            local lx, ly = Build.GridToLocal(tile.gx, tile.gy)
+            local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
+            sy = sy + bob
+            local x0, y0 = sx - half, sy - half
+            Rect(vg, x0 - 1, y0 - 1, cell + 2, cell + 4, P.outline)
+            Rect(vg, x0, y0 + cell, cell, 2, P.bambooSide)
+            Rect(vg, x0, y0, cell, cell, P.bamboo)
+            for cx = x0 + 4, x0 + cell - 4, 6 do
+                Rect(vg, cx, y0, 1, cell, P.bambooDark)
+                Rect(vg, cx + 1, y0, 1, cell, P.bambooHi)
+            end
+            Rect(vg, x0, y0 + 2, cell, 3, P.wood)
+            Rect(vg, x0, y0 + cell - 5, cell, 3, P.wood)
+            -- 血量受损提示
+            if (tile.hp or 100) < 100 then
+                local kw = floor((cell - 4) * max(0.1, (tile.hp or 100) / 100))
+                Rect(vg, x0 + 2, y0 + cell - 3, kw, 2, P.stripe)
+            end
+        end
+    end
+end
+
+local function DrawFacilitySprite(vg, f, sx, sy)
+    local id = f.id
+    local s = max(10, floor(0.68 * ppm_))
+    local hs = floor(s * 0.5)
+    if id == "chest" then
+        DrawDeckCrate(vg, sx, sy)
+    elseif id == "sail" then
+        DrawSail(vg, sx, sy)
+    elseif id == "purifier" or id == "rain_catcher" then
+        DrawBucket(vg, sx, sy)
+        Rect(vg, sx - 5, sy - 11, 10, 2, P.glass)
+        if id == "rain_catcher" then Rect(vg, sx - 6, sy - 13, 12, 2, P.metal) end
+    elseif id == "grill" or id == "smelter" or id == "stew_pot" then
+        Rect(vg, sx - hs - 1, sy - hs - 1, s + 2, s + 2, P.outline)
+        Rect(vg, sx - hs, sy - hs, s, s, P.rockDark)
+        Rect(vg, sx - hs + 2, sy - hs + 2, s - 4, s - 4, (f.state == "working") and P.flame or P.rock)
+        if id == "stew_pot" then Ell(vg, sx, sy - 2, 5, 4, P.metalDark) end
+    elseif id == "planter" or id == "greenhouse" then
+        Rect(vg, sx - hs - 1, sy - hs - 1, s + 2, s + 2, P.outline)
+        Rect(vg, sx - hs, sy - hs, s, s, P.wood)
+        Rect(vg, sx - hs + 2, sy - hs + 2, s - 4, s - 4, f.watered and P.soilWet or P.soil)
+        if f.crop then
+            local _, st = Facilities.GetCropProgress(f)
+            local col = (st >= 4) and P.gold or ((st >= 3) and P.grassHi or P.leafGreen)
+            local sz = st + 1
+            Rect(vg, sx - sz, sy - sz - 2, sz * 2, sz * 2, col)
+        end
+        if id == "greenhouse" then
+            Rect(vg, sx - hs, sy - hs - 4, s, 4, P.glass, 165)
+        end
+    elseif id == "lantern" then
+        Rect(vg, sx - 2, sy - 10, 4, 10, P.outline)
+        Rect(vg, sx - 1, sy - 9, 2, 8, P.wood)
+        Rect(vg, sx - 3, sy - 12, 6, 5, P.gold)
+    elseif id == "workbench" or id == "loom" then
+        Rect(vg, sx - hs - 1, sy - hs, s + 2, s, P.outline)
+        Rect(vg, sx - hs, sy - hs + 1, s, s - 2, P.woodHi)
+        Rect(vg, sx - hs + 2, sy - hs + 3, 4, 3, P.metal)
+    elseif id == "bed" or id == "hammock" then
+        Rect(vg, sx - hs - 1, sy - hs, s + 2, s, P.outline)
+        Rect(vg, sx - hs, sy - hs + 1, s, s - 2, P.canvas)
+        Rect(vg, sx - hs + 1, sy - hs + 2, s - 2, 4, P.stripe)
+    elseif id == "coop" or id == "beehive" then
+        Rect(vg, sx - hs - 1, sy - hs - 2, s + 2, s + 2, P.outline)
+        Rect(vg, sx - hs, sy - hs - 1, s, s, (id == "beehive") and P.gold or P.wood)
+        Rect(vg, sx - hs - 1, sy - hs - 4, s + 2, 4, P.woodDark)
+    else
+        -- net / anchor / shark_fence / sprinkler / parasol
+        Rect(vg, sx - 5, sy - 5, 10, 10, P.outline)
+        Rect(vg, sx - 4, sy - 4, 8, 8, (id == "parasol") and P.stripe or P.rope)
+        Rect(vg, sx - 2, sy - 2, 4, 4, P.metalHi)
+    end
+    -- 工作/成熟头顶像素进度条
+    if f.state == "working" then
+        local k = min(1, (f.timer or 0) / max(1, f.duration or 1))
+        Rect(vg, sx - 8, sy - 16, 16, 3, P.outline)
+        Rect(vg, sx - 7, sy - 15, floor(14 * k), 1, P.gold)
+    elseif f.state == "ready" then
+        local bob = floor(sin(t_ * 5) + 0.5)
+        Rect(vg, sx - 3, sy - 18 + bob, 6, 6, P.outline)
+        Rect(vg, sx - 2, sy - 17 + bob, 4, 4, P.gold)
+    end
+end
+
+local facDrawBuf_ = {}
+local function DrawBuiltFacilities(vg)
+    local r = World.raft
+    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local n = 0
+    for _, f in pairs(State.data.raft.facilities) do
+        n = n + 1
+        facDrawBuf_[n] = f
+    end
+    for i = n + 1, #facDrawBuf_ do facDrawBuf_[i] = nil end
+    if n > 1 then
+        table.sort(facDrawBuf_, function(a, b) return a.gy > b.gy end)
+    end
+    for i = 1, n do
+        local f = facDrawBuf_[i]
+        local lx, ly = Build.GridToLocal(f.gx, f.gy)
+        local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
+        DrawFacilitySprite(vg, f, sx, sy + bob)
+    end
+end
+
+local function DrawBuildGhost(vg)
+    if not Build.mode.active then return end
+    local r = World.raft
+    local lx, ly = Build.GridToLocal(Build.mode.gx, Build.mode.gy)
+    local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
+    local cell = floor(Config.Raft.gridSize * ppm_ + 0.5)
+    local half = floor(cell * 0.5)
+    local ok = Build.CanPlace(Build.mode.buildId, Build.mode.gx, Build.mode.gy)
+    local col = ok and P.grassHi or P.stripe
+    Rect(vg, sx - half, sy - half, cell, cell, col, 115)
+    nvgBeginPath(vg)
+    nvgRect(vg, sx - half, sy - half, cell, cell)
+    nvgStrokeColor(vg, RGBA(col, 240))
+    nvgStrokeWidth(vg, 2)
+    nvgStroke(vg)
+end
+
+local function DrawFishing(vg)
+    if not Fishing.IsActive() then return end
+    local hx, hy = WR.handX, WR.handY
+    if not hx then return end
+    local bx, by = World.ToScreen(Fishing.bobberX, Fishing.bobberY)
+    local bob = (Fishing.state == "bite") and floor(sin(t_ * 18) * 2) or floor(sin(t_ * 3))
+    nvgBeginPath(vg)
+    nvgMoveTo(vg, hx, hy - 8)
+    nvgLineTo(vg, bx, by + bob)
+    nvgStrokeColor(vg, RGBA(P.foam, 210))
+    nvgStrokeWidth(vg, 1)
+    nvgStroke(vg)
+    StrokeEll(vg, bx, by, 5 + (t_ * 4 % 5), 3 + (t_ * 2.5 % 3), P.foam, 160)
+    Rect(vg, bx - 2, by - 3 + bob, 4, 4, P.outline)
+    Rect(vg, bx - 1, by - 2 + bob, 2, 2, P.stripe)
+end
+
+local function DrawShark(vg)
+    if Shark.state == "dormant" then return end
+    local sx, sy = World.ToScreen(Shark.x, Shark.y)
+    if OnScreen(sx, sy, 24) then
+        Ell(vg, sx, sy, 10, 5, P.under, 150)
+        -- 背鳍
+        nvgBeginPath(vg)
+        nvgMoveTo(vg, sx - 3, sy); nvgLineTo(vg, sx, sy - 8); nvgLineTo(vg, sx + 4, sy)
+        nvgClosePath(vg)
+        nvgFillColor(vg, RGBA(P.outline)); nvgFill(vg)
+        nvgBeginPath(vg)
+        nvgMoveTo(vg, sx - 2, sy); nvgLineTo(vg, sx, sy - 7); nvgLineTo(vg, sx + 3, sy)
+        nvgClosePath(vg)
+        nvgFillColor(vg, RGBA(P.sharkFin)); nvgFill(vg)
+        StrokeEll(vg, sx, sy, 8, 4, P.foam, 120)
+    end
+end
+
+local function DrawMerchantBoat(vg)
+    if not State.data.merchant.active then return end
+    local sx, sy = World.ToScreen(World.merchantPos.x, World.merchantPos.y)
+    if not OnScreen(sx, sy, 40) then return end
+    local bob = floor(sin(t_ * 1.5 + 1) * 1.2 + 0.5)
+    sy = sy + bob
+    Ell(vg, sx + 2, sy + 4, 22, 10, P.shadow, 90)
+    Rect(vg, sx - 20, sy - 8, 40, 16, P.outline)
+    Rect(vg, sx - 19, sy - 7, 38, 14, P.wood)
+    Rect(vg, sx - 17, sy - 5, 34, 10, P.woodHi)
+    -- 货篷 + 灯笼
+    Rect(vg, sx - 12, sy - 14, 24, 6, P.stripe)
+    Rect(vg, sx - 12, sy - 11, 24, 2, P.canvas)
+    Glow(vg, sx + 14, sy - 8, 2, 14, P.lantern, 140)
+    Rect(vg, sx + 12, sy - 10, 4, 4, P.gold)
+end
+
+local function DrawDayNightWeather(vg)
+    local r, g, b, a = DayNight.GetTint()
+    if a > 0 then
+        nvgBeginPath(vg)
+        nvgRect(vg, 0, 0, cw_, ch_)
+        nvgFillColor(vg, nvgRGBA(r, g, b, a))
+        nvgFill(vg)
+    end
+    local phase = DayNight.GetPhase()
+    if phase == "night" or phase == "dusk" then
+        local raft = World.raft
+        for _, f in pairs(State.data.raft.facilities) do
+            if f.id == "lantern" then
+                local lx, ly = Build.GridToLocal(f.gx, f.gy)
+                local sx, sy = World.ToScreen(raft.x + lx, raft.y + ly)
+                Glow(vg, sx, sy - 6, 6, 46, P.lantern, 120)
+            end
+        end
+    end
+    local w = State.data.dayNight.weather
+    if w == "rain" or w == "storm" then
+        local cnt = (w == "storm") and 28 or 16
+        nvgBeginPath(vg)
+        for i = 1, cnt do
+            local rx = floor(((Hash(i, 1, 201) * cw_ + t_ * 90) % cw_))
+            local ry = floor(((Hash(i, 2, 202) * ch_ + t_ * 260) % ch_))
+            nvgMoveTo(vg, rx, ry)
+            nvgLineTo(vg, rx - 3, ry + 8)
+        end
+        nvgStrokeColor(vg, RGBA(P.crest, 130))
+        nvgStrokeWidth(vg, 1)
+        nvgStroke(vg)
+    end
+    if DayNight.lightningAlpha > 1 then
+        nvgBeginPath(vg); nvgRect(vg, 0, 0, cw_, ch_)
+        nvgFillColor(vg, nvgRGBA(255, 255, 255, floor(DayNight.lightningAlpha)))
+        nvgFill(vg)
+    end
+end
+
+
+-- ===========================================================================
 -- 10. 绳钩 + 目标标记
 -- ===========================================================================
 local function DrawHook(vg)
@@ -1441,6 +1693,43 @@ local function DrawIslandHint(vg)
     WR.hint = { x = px, y = (dy > 0.5) and (py - R - 8) or (py + R + 8), dist = dist }
 end
 
+local function DrawIslandScene(vg)
+    DrawOcean(vg)
+    local cx, cy = World.ToScreen(0, 0)
+    local R = 9 * ppm_
+    Glow(vg, cx, cy, R * 0.9, R * 1.5, P.shallow, 200)
+    Poly(vg, cx, cy, ISL_SHALLOW, ppm_, 0, 0, P.shallow, 210)
+    Surf(vg, cx, cy, ISL_SAND, ppm_, 240, 3, 6)
+    Poly(vg, cx, cy, ISL_SAND, ppm_, 0, 0, P.sandWet)
+    Poly(vg, cx, cy, ISL_SAND, ppm_ * 0.94, -1, -1, P.sand)
+    Poly(vg, cx, cy, ISL_GRASS, ppm_, 0, 0, P.grassDark)
+    Poly(vg, cx, cy, ISL_GRASS, ppm_ * 0.9, -1, -1, P.grass)
+    Island.EnsureNodes()
+    for _, n in ipairs(State.data.island.nodes) do
+        if not n.taken then
+            local nx, ny = World.ToScreen(n.x, n.y)
+            if n.kind == "palm" then
+                Palm(vg, nx, ny, 3.2, 0.15, n.id)
+            elseif n.kind == "chest" then
+                DrawDeckCrate(vg, nx, ny)
+                Rect(vg, nx - 3, ny - 14, 6, 3, P.gold)
+            elseif n.kind == "rock" then
+                Ell(vg, nx, ny, 8, 6, P.outline); Ell(vg, nx, ny, 7, 5, P.rock)
+            elseif n.kind == "bush" then
+                Ell(vg, nx, ny, 7, 6, P.outline); Ell(vg, nx, ny, 6, 5, P.grassDark); Rect(vg, nx - 1, ny - 1, 2, 2, P.coral)
+            else
+                Ell(vg, nx, ny, 7, 4, P.sandWet); Ell(vg, nx - 1, ny - 1, 5, 3, P.sandHi)
+            end
+        end
+    end
+    local p = Island.player
+    local px, py = World.ToScreen(p.x, p.y)
+    local view = (math.sin(p.face) > 0.55) and "back" or "front"
+    local dir = (math.cos(p.face) < -0.05) and -1 or 1
+    DrawHeroine(vg, px, py, view, dir, "idle")
+    DrawLight(vg)
+end
+
 -- ---------------------------------------------------------------------------
 -- 总入口：在像素画布上画整个世界（w×h 画布像素，原点 0,0）
 -- ---------------------------------------------------------------------------
@@ -1451,6 +1740,10 @@ function WR.DrawWorld(vg, w, h)
     hk_ = Config.View.heightK * ppm_
     t_ = World.time
     WR.handX, WR.handY = nil, nil
+    if World.mode == "island" then
+        DrawIslandScene(vg)
+        return
+    end
     DrawOcean(vg)
     DrawSeaLife(vg)
     DrawIsland(vg)
@@ -1459,12 +1752,19 @@ function WR.DrawWorld(vg, w, h)
     for i, wk in ipairs(Config.World.wrecks) do DrawWreck(vg, wk, i) end
     DrawWakeAndSplash(vg)
     DrawDebris(vg)
+    DrawExtraTiles(vg)
     DrawRaft(vg)
+    DrawBuiltFacilities(vg)
+    DrawBuildGhost(vg)
+    DrawShark(vg)
+    DrawMerchantBoat(vg)
+    DrawFishing(vg)
     DrawHook(vg)
     DrawMarker(vg)
     DrawGulls(vg)
     DrawCloudShadows(vg)
     DrawLight(vg)
+    DrawDayNightWeather(vg)
     DrawIslandHint(vg)
 end
 

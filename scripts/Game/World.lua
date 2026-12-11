@@ -1,35 +1,22 @@
 -- ============================================================================
--- Game/World.lua · 2D 俯视海面世界：纯逻辑（无引擎调用、无绘制，可单测）
---
--- 坐标系：世界单位 = 米，x 向右、y 向上（北）。屏幕换算见 World.ToScreen。
--- 绘制全部在 Game/WorldRender.lua（NanoVG），本模块只维护状态。
---
--- 对外接口：
---   World.Init()                    重置世界
---   World.Update(dt, mx, my)        mx/my ∈ [-1,1] 世界方向输入（my>0 = 向北/屏幕上方）
---   World.TrySalvage()              -> ok, reason   （reason: "busy" / "far"）
---   World.HasTargetInRange()        打捞按钮是否发光
---   World.IsBusy()                  是否正在抛钩
---   World.SetView(x, y, w, h)       渲染层每帧告知视口（像素画布的像素）
---   World.ToScreen(wx, wy, h)       世界坐标（+高度）→ 画布像素（整数）
---   World.ToUI(wx, wy, h)           世界坐标 → UI 基准像素（HUD 飞入动效用）
---   World.EnsureDebrisType(t)       保证附近有某类漂流物（任务引导用）
--- 回调（由 main 赋值）：
---   World.onThrow()                 抛出钩子
---   World.onSplash(wx, wy)          钩子落水
---   World.onSalvaged(type, sx, sy)  收回到木筏（UI 基准像素，用于资源飞入动效）
+-- Game/World.lua · 2D 俯视海面与登岛世界逻辑（纯 Lua）
 -- ============================================================================
 
 local Config = require("Game/Config")
+local State = require("Game/State")
+local Build = require("Game/Build")
+local DayNight = require("Game/DayNight")
+local Fishing = require("Game/Fishing")
+local Facilities = require("Game/Facilities")
+local Shark = require("Game/Shark")
+local Island = require("Game/Island")
 
 local World = {}
 
 local rand = math.random
 
--- ---------------------------------------------------------------------------
--- 状态
--- ---------------------------------------------------------------------------
 World.time = 0
+World.mode = "ocean" -- ocean | island
 World.raft = { x = 0, y = 0, vx = 0, vy = 0, speed = 0, face = math.pi * 0.5, throwFace = nil }
 World.cam = { x = 0, y = 0 }
 World.view = { x = 0, y = 0, w = 390, h = 844, ppm = 39 }
@@ -40,17 +27,13 @@ World.wake = {}
 World.splash = {}
 World.islandDist = 999
 World.boostType = nil
+World.merchantPos = { x = 5.5, y = -3.8 }
 
 local WAKE_N = 22
 local SPLASH_N = 6
-
--- 角色站位（相对木筏中心，米）
 local CHAR_X, CHAR_Y = 0.55, -0.35
 World.CHAR_X, World.CHAR_Y = CHAR_X, CHAR_Y
 
--- ---------------------------------------------------------------------------
--- 工具
--- ---------------------------------------------------------------------------
 local function Dist2(ax, ay, bx, by)
     local dx, dy = ax - bx, ay - by
     return dx * dx + dy * dy
@@ -61,13 +44,14 @@ local function AngleLerp(a, b, k)
     return a + d * k
 end
 
---- 圆形障碍：小岛、礁石、沉船（米）
 local obstacles_ = {}
 
 local function BuildObstacles()
     obstacles_ = {}
-    local I = Config.World.island
-    obstacles_[#obstacles_ + 1] = { x = I.x, y = I.y, r = I.radius + 1.2 }
+    local isls = Config.World.islands or { Config.World.island }
+    for _, I in ipairs(isls) do
+        obstacles_[#obstacles_ + 1] = { x = I.x, y = I.y, r = I.radius + 1.2 }
+    end
     for _, r in ipairs(Config.World.rocks) do
         obstacles_[#obstacles_ + 1] = { x = r.x, y = r.y, r = 1.0 * r.s + 0.6 }
     end
@@ -84,19 +68,27 @@ local function InsideObstacle(x, y, pad)
     return false
 end
 
--- ---------------------------------------------------------------------------
--- 漂流物
--- ---------------------------------------------------------------------------
+local function SalvageRange()
+    local S = Config.Salvage
+    local r = S.range + (State.HookLevel() - 1) * S.rangePerHook
+    local eff = State.GetEffects()
+    if eff.darkNight then r = r * 0.8 end
+    return r
+end
+
 local function PickType()
+    local lv = State.data.level or 1
     local total = 0
     for _, t in ipairs(Config.DebrisOrder) do
-        local w = Config.DebrisTypes[t].weight
+        local dt = Config.DebrisTypes[t]
+        local w = (lv >= 5 and dt.w3) or (lv >= 2 and dt.w2) or dt.weight
         if t == World.boostType then w = w * 4 end
         total = total + w
     end
     local r = rand() * total
     for _, t in ipairs(Config.DebrisOrder) do
-        local w = Config.DebrisTypes[t].weight
+        local dt = Config.DebrisTypes[t]
+        local w = (lv >= 5 and dt.w3) or (lv >= 2 and dt.w2) or dt.weight
         if t == World.boostType then w = w * 4 end
         r = r - w
         if r <= 0 then return t end
@@ -117,7 +109,6 @@ local function PlaceSlot(slot, t, x, y)
     slot.age = 0
 end
 
---- 在木筏“上游”（迎着洋流；移动时偏向前进方向）的视野外扇区生成
 local function RespawnSlot(slot, t, minD, maxD)
     local D = Config.Debris
     local raft = World.raft
@@ -144,7 +135,6 @@ local function InitDebris()
     for i = 1, D.poolSize do
         World.debris[i] = { active = false, pulled = false, type = "plank", x = 0, y = 0, rot = 0, spin = 0, phase = 0, scale = 1, age = 0 }
     end
-    -- 开局布置：保证首屏就有“可打捞的木箱 + 几件漂流物”，定调画面
     local preset = {
         { "crate", D.firstSpawn.x, D.firstSpawn.y },
         { "plank", -2.6, 6.4 },
@@ -175,9 +165,6 @@ local function NearestSlot(maxDist)
     return best
 end
 
--- ---------------------------------------------------------------------------
--- 泡沫尾迹 / 水花（对象池）
--- ---------------------------------------------------------------------------
 local wakeNext_, splashNext_ = 1, 1
 local wakeTimer_ = 0
 
@@ -216,12 +203,10 @@ local function UpdateFx(dt)
     end
 end
 
--- ---------------------------------------------------------------------------
--- 初始化
--- ---------------------------------------------------------------------------
 function World.Init()
     print("[World] Init (2D top-down)")
     World.time = 0
+    World.mode = "ocean"
     local r = World.raft
     r.x, r.y, r.vx, r.vy, r.speed, r.face, r.throwFace = 0, 0, 0, 0, 0, math.pi * 0.5, nil
     World.cam.x, World.cam.y = 0, 0
@@ -232,13 +217,12 @@ function World.Init()
     BuildObstacles()
     InitFx()
     InitDebris()
+    Shark.Init()
+    Fishing.Cancel()
     World.islandDist = math.sqrt(Dist2(0, 0, Config.World.island.x, Config.World.island.y))
     print("[World] debris=" .. #World.debris .. " obstacles=" .. #obstacles_)
 end
 
--- ---------------------------------------------------------------------------
--- 打捞：抛钩 → 落水 → 拉回 → 结算
--- ---------------------------------------------------------------------------
 function World.HandPos()
     local r = World.raft
     return r.x + CHAR_X + math.cos(r.face) * 0.25, r.y + CHAR_Y + math.sin(r.face) * 0.25
@@ -246,8 +230,8 @@ end
 
 function World.TrySalvage()
     local h = World.hook
-    if h.state ~= "idle" or h.cooldown > 0 then return false, "busy" end
-    local slot = NearestSlot(Config.Salvage.range)
+    if h.state ~= "idle" or h.cooldown > 0 or Fishing.IsActive() then return false, "busy" end
+    local slot = NearestSlot(SalvageRange())
     if not slot then return false, "far" end
     slot.pulled = true
     h.slot = slot
@@ -259,6 +243,101 @@ function World.TrySalvage()
     print("[World] salvage start: " .. slot.type)
     if World.onThrow then World.onThrow() end
     return true
+end
+
+function World.GetSeaZone()
+    local d = math.sqrt(World.raft.x * World.raft.x + World.raft.y * World.raft.y)
+    if d >= 900 then return "far" end
+    if d >= 300 then return "mid" end
+    return "near"
+end
+
+function World.NearReef()
+    for _, rk in ipairs(Config.World.rocks) do
+        if Dist2(World.raft.x, World.raft.y, rk.x, rk.y) <= 10 * 10 then return true end
+    end
+    return false
+end
+
+function World.NearIsland()
+    local isls = Config.World.islands or { Config.World.island }
+    for _, I in ipairs(isls) do
+        if Dist2(World.raft.x, World.raft.y, I.x, I.y) <= (Config.World.reachDist ^ 2) then
+            return I
+        end
+    end
+    return nil
+end
+
+function World.NearWreck()
+    for i, w in ipairs(Config.World.wrecks) do
+        if Dist2(World.raft.x, World.raft.y, w.x, w.y) <= (5.5 * 5.5) then
+            return i, w
+        end
+    end
+    return nil
+end
+
+function World.NearMerchant()
+    if not State.data.merchant.active then return false end
+    return Dist2(World.raft.x, World.raft.y, World.merchantPos.x, World.merchantPos.y) <= 8 * 8
+end
+
+function World.GetActiveFacility()
+    local best, bestPri = nil, 0
+    for _, f in pairs(State.data.raft.facilities) do
+        local pri = 0
+        if f.state == "ready" then pri = 3
+        elseif (f.id == "planter" or f.id == "greenhouse") and (not f.crop or not f.watered) then pri = 2
+        elseif f.id == "purifier" or f.id == "grill" or f.id == "smelter" or f.id == "loom" or f.id == "bed" or f.id == "anchor" or f.id == "stew_pot" then
+            pri = 1
+        end
+        if pri > bestPri then best, bestPri = f, pri end
+    end
+    return best
+end
+
+function World.StartFishing()
+    if World.mode ~= "ocean" or World.hook.state ~= "idle" then return false, "busy" end
+    local r = World.raft
+    local fx = r.x + math.cos(r.face) * 2.8
+    local fy = r.y + math.sin(r.face) * 2.8
+    local ok, reason = Fishing.Start(fx, fy, World.GetSeaZone(), World.NearReef())
+    if ok then
+        SpawnSplash(fx, fy, 0.8)
+        if World.onThrow then World.onThrow() end
+    end
+    return ok, reason
+end
+
+function World.EnterIsland(id)
+    World.mode = "island"
+    Island.Enter(id)
+end
+
+function World.LeaveIsland()
+    World.mode = "ocean"
+end
+
+function World.GetContextAction()
+    if World.mode == "island" then
+        if Island.NearestNode() then return "gather", "采集" end
+        return "leave_island", "返航"
+    end
+    if Shark.IsThreat() then return "shark", "赶鲨" end
+    if World.HasTargetInRange() then return "salvage", "打捞" end
+    local isl = World.NearIsland()
+    if isl and (State.data.level >= 2 or State.data.quest >= 10) then return "island", "登岛" end
+    local wk = World.NearWreck()
+    if wk and State.data.level >= 3 then return "dive", "潜水" end
+    if World.NearMerchant() then return "merchant", "交易" end
+    local fac = World.GetActiveFacility()
+    if fac then
+        if fac.state == "ready" then return "collect", "收取" end
+        return "facility", "设施"
+    end
+    if State.RodLevel() > 0 then return "fish", "钓鱼" end
+    return "salvage", "打捞"
 end
 
 local function UpdateHook(dt)
@@ -274,7 +353,7 @@ local function UpdateHook(dt)
         h.k = k
         h.x = hx + (slot.x - hx) * k
         h.y = hy + (slot.y - hy) * k
-        h.h = 1.0 * (1 - k) + 4 * k * (1 - k) * 1.4     -- 抛物线高度（米）
+        h.h = 1.0 * (1 - k) + 4 * k * (1 - k) * 1.4
         if k >= 1 then
             h.state, h.t, h.h = "pull", 0, 0
             SpawnSplash(slot.x, slot.y, 1.0)
@@ -295,7 +374,8 @@ local function UpdateHook(dt)
             local t = slot.type
             local sx, sy = World.ToUI(slot.x, slot.y, 0.3)
             SpawnSplash(slot.x, slot.y, 0.6)
-            h.state, h.slot, h.cooldown = "idle", nil, S.cooldown
+            local cd = S.cooldown * (State.GetEffects().hungry and 1.5 or 1.0)
+            h.state, h.slot, h.cooldown = "idle", nil, cd
             World.raft.throwFace = nil
             slot.active = false
             if World.onSalvaged then World.onSalvaged(t, sx, sy) end
@@ -304,22 +384,21 @@ local function UpdateHook(dt)
     end
 end
 
--- ---------------------------------------------------------------------------
--- 每帧
--- ---------------------------------------------------------------------------
 local function UpdateRaft(dt, mx, my)
     local R = Config.Raft
     local r = World.raft
+    local eff = State.GetEffects()
+    local maxSpd = Build.GetSpeedBonus() * (eff.thirsty and 0.85 or 1.0)
     local len = math.sqrt(mx * mx + my * my)
     if len > 1 then mx, my, len = mx / len, my / len, 1 end
-    local tvx, tvy = mx * R.maxSpeed, my * R.maxSpeed
+    if Build.HasAnchor() then mx, my, len = 0, 0, 0 end
+    local tvx, tvy = mx * maxSpd, my * maxSpd
     local rate = (len > 0.01) and (R.accel / R.maxSpeed * 2) or (R.drag / R.maxSpeed * 2)
     local k = math.min(1, rate * dt)
     r.vx = r.vx + (tvx - r.vx) * k
     r.vy = r.vy + (tvy - r.vy) * k
     r.x = r.x + r.vx * dt
     r.y = r.y + r.vy * dt
-    -- 圆形障碍推出
     for i = 1, #obstacles_ do
         local o = obstacles_[i]
         local minD = o.r + R.radius
@@ -329,7 +408,6 @@ local function UpdateRaft(dt, mx, my)
             local d = math.sqrt(d2)
             local nx, ny = dx / d, dy / d
             r.x, r.y = o.x + nx * minD, o.y + ny * minD
-            -- 去掉朝向障碍的速度分量
             local vn = r.vx * nx + r.vy * ny
             if vn < 0 then r.vx, r.vy = r.vx - vn * nx, r.vy - vn * ny end
         end
@@ -338,7 +416,6 @@ local function UpdateRaft(dt, mx, my)
     local target = r.throwFace
     if not target and r.speed > 0.3 then target = math.atan(r.vy, r.vx) end
     if target then r.face = AngleLerp(r.face, target, math.min(1, R.turnRate * dt)) end
-    -- 尾迹：船尾两侧
     if r.speed > 0.5 then
         wakeTimer_ = wakeTimer_ - dt
         if wakeTimer_ <= 0 then
@@ -352,6 +429,24 @@ local function UpdateRaft(dt, mx, my)
     end
     local I = Config.World.island
     World.islandDist = math.sqrt(Dist2(r.x, r.y, I.x, I.y))
+    -- 商人小船停靠位置随木筏相对偏移更新
+    if not State.data.merchant.active then
+        World.merchantPos.x = r.x + 5.6
+        World.merchantPos.y = r.y - 2.6
+    end
+end
+
+local function UpdateIslandWalk(dt, mx, my)
+    local p = Island.player
+    local spd = 3.2
+    local len = math.sqrt(mx * mx + my * my)
+    if len > 1 then mx, my = mx / len, my / len end
+    p.x = p.x + mx * spd * dt
+    p.y = p.y + my * spd * dt
+    local lim = 7.2
+    local d = math.sqrt(p.x * p.x + p.y * p.y)
+    if d > lim then p.x, p.y = p.x / d * lim, p.y / d * lim end
+    if len > 0.1 then p.face = math.atan(my, mx) end
 end
 
 local function UpdateDebris(dt)
@@ -380,13 +475,17 @@ local function UpdateMarker(dt)
     m.slot = slot
     if slot then
         local r = World.raft
-        m.inRange = Dist2(slot.x, slot.y, r.x, r.y) <= Config.Salvage.range ^ 2
+        m.inRange = Dist2(slot.x, slot.y, r.x, r.y) <= SalvageRange() ^ 2
     else
         m.inRange = false
     end
 end
 
 local function UpdateCamera(dt)
+    if World.mode == "island" then
+        World.cam.x, World.cam.y = Island.player.x, Island.player.y
+        return
+    end
     local V = Config.View
     local r = World.raft
     local maxS = Config.Raft.maxSpeed
@@ -397,28 +496,36 @@ local function UpdateCamera(dt)
     World.cam.y = World.cam.y + (ty - World.cam.y) * k
 end
 
-function World.Update(dt, mx, my)
+function World.Update(dt, mx, my, playing)
     World.time = World.time + dt
+    if World.mode == "island" then
+        UpdateIslandWalk(dt, mx or 0, my or 0)
+        UpdateCamera(dt)
+        return
+    end
     UpdateRaft(dt, mx or 0, my or 0)
     UpdateDebris(dt)
     UpdateHook(dt)
     UpdateMarker(dt)
     UpdateFx(dt)
     UpdateCamera(dt)
+    if playing then
+        DayNight.Update(dt)
+        Fishing.Update(dt)
+        Facilities.Update(dt, os.time())
+        Shark.Update(dt, World.raft.x, World.raft.y)
+        Island.UpdateCatAndMerchant(dt)
+        Island.UpdateDive(dt)
+    end
 end
 
--- ---------------------------------------------------------------------------
--- 视口 / 坐标换算
--- ---------------------------------------------------------------------------
 function World.SetView(x, y, w, h)
     local v = World.view
     v.x, v.y, v.w, v.h = x, y, w, h
-    -- 像素画布：每米取整数像素，静物之间的相对位置逐帧不抖
-    v.ppm = math.max(1, math.floor(math.max(1, math.min(w, h)) / Config.View.metersAcross + 0.5))
+    local meters = Build.mode.active and Config.View.buildMeters or Config.View.metersAcross
+    v.ppm = math.max(1, math.floor(math.max(1, math.min(w, h)) / meters + 0.5))
 end
 
---- 世界坐标 → 画布像素（整数；h = 离水面高度，米；2.5D 向上偏移）
---- 镜头先吸附到整像素再相减：镜头平滑移动时整片世界一起按整像素平移，不会各自抖动
 function World.ToScreen(wx, wy, h)
     local v = World.view
     local ppm = v.ppm
@@ -429,7 +536,6 @@ function World.ToScreen(wx, wy, h)
     return sx, sy
 end
 
---- 画布像素 → UI 基准像素的映射（由 WorldRender 每帧设置）：ui = ox + px × s
 World.ui = { ox = 0, oy = 0, s = 1 }
 
 function World.ToUI(wx, wy, h)
@@ -438,7 +544,6 @@ function World.ToUI(wx, wy, h)
     return u.ox + sx * u.s, u.oy + sy * u.s
 end
 
---- 屏幕可见的世界范围（米），供渲染裁剪：left, right, bottom, top
 function World.VisibleBounds(margin)
     local v = World.view
     margin = margin or 0
@@ -449,9 +554,6 @@ function World.VisibleBounds(margin)
     return left, right, bottom, top
 end
 
--- ---------------------------------------------------------------------------
--- 查询
--- ---------------------------------------------------------------------------
 function World.HasTargetInRange()
     return World.marker.inRange == true and World.hook.state == "idle"
 end
@@ -460,7 +562,6 @@ function World.IsBusy()
     return World.hook.state ~= "idle"
 end
 
---- 任务引导：保证附近存在某类漂流物（把最远的一件换成该类型，放到视野外上游 12~15m）
 function World.EnsureDebrisType(t)
     World.boostType = t
     local r = World.raft

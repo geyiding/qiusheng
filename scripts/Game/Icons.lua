@@ -1,27 +1,27 @@
 -- ============================================================================
--- Game/Icons.lua · NanoVG 程序化图标库（无外部贴图，统一画风）
+-- Game/Icons.lua · 像素贴图优先 + NanoVG 兜底图标库
 -- 用法：Icons.Draw(vg, kind, x, y, w, h, alpha)
---   kind 见文件末尾 DRAW 表；x/y/w/h 为绘制框（基准像素），图标在框内居中、按短边缩放。
--- 画风：圆润、粗描边（深色外轮廓）、两段式渐变高光——与 HUD 的“深海玻璃 + 金色点缀”一致。
--- 正式美术资源到位后，可在 DRAW 表里按 kind 换成 nvgImagePattern 贴图，调用方无需改动。
+--   1. 若 UIKitManifest 中存在 "icon_" .. kind 像素贴图并加载成功，直接绘制高清像素图；
+--   2. 否则回退至 NanoVG 程序化图标，保证单测与任意扩展条目 100% 可绘制。
 -- ============================================================================
+
+local UIKit = require("Game/UIKit")
+local Sprites = require("Game/Sprites")
 
 local Icons = {}
 
-local ROUND = NVG_ROUND or 1
 local CW = NVG_CW or 2
-local CCW = NVG_CCW or 1
 local PI = math.pi
 
 local function C(r, g, b, a) return nvgRGBA(r, g, b, a or 255) end
 
-local OUTLINE = { 18, 40, 66 }
+local OUTLINE = { 58, 38, 46 }
 
 local function fillStroke(vg, fill, sw, stroke)
     nvgFillColor(vg, fill)
     nvgFill(vg)
     if sw and sw > 0 then
-        nvgStrokeColor(vg, stroke or C(OUTLINE[1], OUTLINE[2], OUTLINE[3], 230))
+        nvgStrokeColor(vg, stroke or C(OUTLINE[1], OUTLINE[2], OUTLINE[3], 235))
         nvgStrokeWidth(vg, sw)
         nvgStroke(vg)
     end
@@ -32,7 +32,7 @@ local function vgrad(vg, x, y, h, c1, c2)
 end
 
 -- ---------------------------------------------------------------------------
--- 生存属性
+-- 生存与系统图标（保持清晰辨识）
 -- ---------------------------------------------------------------------------
 local function heart(vg, cx, cy, s)
     local w = s * 0.46
@@ -65,30 +65,30 @@ local function drop(vg, cx, cy, s)
 end
 
 local function food(vg, cx, cy, s)
-    -- 鸡腿：肉 + 骨头
     nvgSave(vg)
     nvgTranslate(vg, cx, cy)
     nvgRotate(vg, -PI / 4)
+    local k = s * 1.18
     nvgBeginPath(vg)
-    nvgRoundedRect(vg, -s * 0.06, s * 0.05, s * 0.12, s * 0.32, s * 0.05)
-    fillStroke(vg, C(250, 240, 224), s * 0.06)
+    nvgRoundedRect(vg, -k * 0.08, k * 0.04, k * 0.16, k * 0.34, k * 0.06)
+    fillStroke(vg, C(255, 248, 232), k * 0.07)
     nvgBeginPath(vg)
-    nvgCircle(vg, -s * 0.07, s * 0.38, s * 0.07)
-    nvgCircle(vg, s * 0.07, s * 0.38, s * 0.07)
-    fillStroke(vg, C(250, 240, 224), s * 0.05)
+    nvgCircle(vg, -k * 0.08, k * 0.38, k * 0.08)
+    nvgCircle(vg, k * 0.08, k * 0.38, k * 0.08)
+    fillStroke(vg, C(255, 248, 232), k * 0.06)
     nvgBeginPath(vg)
-    nvgEllipse(vg, 0, -s * 0.1, s * 0.24, s * 0.27)
-    nvgFillPaint(vg, vgrad(vg, 0, -s * 0.37, s * 0.54, C(255, 176, 70), C(206, 100, 26)))
+    nvgEllipse(vg, 0, -k * 0.12, k * 0.27, k * 0.30)
+    nvgFillPaint(vg, vgrad(vg, 0, -k * 0.42, k * 0.60, C(255, 206, 86), C(236, 128, 34)))
     nvgFill(vg)
-    nvgStrokeColor(vg, C(110, 50, 10, 220)); nvgStrokeWidth(vg, s * 0.07); nvgStroke(vg)
+    nvgStrokeColor(vg, C(110, 50, 10, 235)); nvgStrokeWidth(vg, k * 0.07); nvgStroke(vg)
     nvgBeginPath(vg)
-    nvgEllipse(vg, -s * 0.08, -s * 0.2, s * 0.07, s * 0.05)
-    nvgFillColor(vg, C(255, 236, 190, 190)); nvgFill(vg)
+    nvgEllipse(vg, -k * 0.09, -k * 0.22, k * 0.08, k * 0.06)
+    nvgFillColor(vg, C(255, 246, 210, 210)); nvgFill(vg)
     nvgRestore(vg)
 end
 
 -- ---------------------------------------------------------------------------
--- 资源 / 物品
+-- 通用物品/设施程序化兜底
 -- ---------------------------------------------------------------------------
 local function wood(vg, cx, cy, s)
     nvgSave(vg)
@@ -102,12 +102,6 @@ local function wood(vg, cx, cy, s)
     nvgBeginPath(vg)
     nvgEllipse(vg, s * 0.22, 0, s * 0.14, s * 0.17)
     fillStroke(vg, C(240, 200, 140), s * 0.06, C(70, 38, 14, 230))
-    nvgBeginPath(vg)
-    nvgEllipse(vg, s * 0.22, 0, s * 0.07, s * 0.09)
-    nvgStrokeColor(vg, C(176, 118, 60)); nvgStrokeWidth(vg, s * 0.035); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -s * 0.3, -s * 0.05); nvgLineTo(vg, -s * 0.05, -s * 0.05)
-    nvgStrokeColor(vg, C(110, 64, 26, 200)); nvgStrokeWidth(vg, s * 0.03); nvgStroke(vg)
     nvgRestore(vg)
 end
 
@@ -120,17 +114,7 @@ local function scrap(vg, cx, cy, s)
         if i == 0 then nvgMoveTo(vg, x, y) else nvgLineTo(vg, x, y) end
     end
     nvgClosePath(vg)
-    nvgFillPaint(vg, vgrad(vg, cx, cy - s * 0.4, s * 0.8, C(206, 218, 230), C(112, 128, 146)))
-    nvgFill(vg)
-    nvgStrokeColor(vg, C(40, 52, 66, 230)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgCircle(vg, cx - s * 0.16, cy - s * 0.12, s * 0.045)
-    nvgCircle(vg, cx + s * 0.16, cy + s * 0.12, s * 0.045)
-    nvgCircle(vg, cx + s * 0.14, cy - s * 0.14, s * 0.045)
-    nvgFillColor(vg, C(70, 84, 100)); nvgFill(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.22, cy + s * 0.08); nvgLineTo(vg, cx - s * 0.02, cy + s * 0.2)
-    nvgStrokeColor(vg, C(255, 255, 255, 150)); nvgStrokeWidth(vg, s * 0.04); nvgStroke(vg)
+    fillStroke(vg, C(168, 182, 196), s * 0.06, C(40, 52, 66, 230))
 end
 
 local function coin(vg, cx, cy, s)
@@ -140,13 +124,8 @@ local function coin(vg, cx, cy, s)
     nvgFill(vg)
     nvgStrokeColor(vg, C(120, 70, 0, 230)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
     nvgBeginPath(vg)
-    nvgCircle(vg, cx, cy, s * 0.28)
+    nvgCircle(vg, cx, cy, s * 0.25)
     nvgStrokeColor(vg, C(196, 118, 10, 230)); nvgStrokeWidth(vg, s * 0.05); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx, cy - s * 0.15); nvgLineTo(vg, cx + s * 0.11, cy)
-    nvgLineTo(vg, cx, cy + s * 0.15); nvgLineTo(vg, cx - s * 0.11, cy)
-    nvgClosePath(vg)
-    nvgFillColor(vg, C(255, 248, 200)); nvgFill(vg)
 end
 
 local function leaf(vg, cx, cy, s)
@@ -158,46 +137,51 @@ local function leaf(vg, cx, cy, s)
     nvgBezierTo(vg, s * 0.3, -s * 0.2, s * 0.26, s * 0.22, 0, s * 0.42)
     nvgBezierTo(vg, -s * 0.26, s * 0.22, -s * 0.3, -s * 0.2, 0, -s * 0.44)
     nvgClosePath(vg)
-    nvgFillPaint(vg, vgrad(vg, 0, -s * 0.44, s * 0.86, C(130, 220, 110), C(40, 140, 60)))
-    nvgFill(vg)
-    nvgStrokeColor(vg, C(16, 70, 30, 230)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, 0, -s * 0.36); nvgLineTo(vg, 0, s * 0.4)
-    for i = -2, 2 do
-        local y = i * s * 0.13
-        nvgMoveTo(vg, 0, y); nvgLineTo(vg, -s * 0.16, y - s * 0.08)
-        nvgMoveTo(vg, 0, y); nvgLineTo(vg, s * 0.16, y - s * 0.08)
-    end
-    nvgStrokeColor(vg, C(20, 96, 40, 200)); nvgStrokeWidth(vg, s * 0.035); nvgStroke(vg)
+    fillStroke(vg, C(96, 194, 86), s * 0.06, C(16, 70, 30, 230))
     nvgRestore(vg)
 end
 
 local function coconut(vg, cx, cy, s)
     nvgBeginPath(vg)
     nvgCircle(vg, cx, cy + s * 0.04, s * 0.36)
-    nvgFillPaint(vg, nvgRadialGradient(vg, cx - s * 0.12, cy - s * 0.1, s * 0.05, s * 0.42, C(176, 120, 70), C(96, 58, 28)))
-    nvgFill(vg)
-    nvgStrokeColor(vg, C(50, 26, 8, 230)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
+    fillStroke(vg, C(142, 92, 52), s * 0.06, C(50, 26, 8, 230))
     nvgBeginPath(vg)
-    nvgCircle(vg, cx - s * 0.09, cy - s * 0.06, s * 0.045)
-    nvgCircle(vg, cx + s * 0.09, cy - s * 0.06, s * 0.045)
-    nvgCircle(vg, cx, cy + s * 0.07, s * 0.045)
+    nvgCircle(vg, cx - s * 0.08, cy - s * 0.05, s * 0.045)
+    nvgCircle(vg, cx + s * 0.08, cy - s * 0.05, s * 0.045)
     nvgFillColor(vg, C(56, 30, 12)); nvgFill(vg)
-    -- 小叶子
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx + s * 0.1, cy - s * 0.3)
-    nvgBezierTo(vg, cx + s * 0.3, cy - s * 0.5, cx + s * 0.44, cy - s * 0.36, cx + s * 0.4, cy - s * 0.3)
-    nvgBezierTo(vg, cx + s * 0.3, cy - s * 0.24, cx + s * 0.2, cy - s * 0.26, cx + s * 0.1, cy - s * 0.3)
-    fillStroke(vg, C(90, 190, 90), s * 0.04, C(20, 80, 30, 230))
 end
 
--- ---------------------------------------------------------------------------
--- 按钮图标（白色主体 + 深色描边）
--- ---------------------------------------------------------------------------
-local WHITE = { 255, 255, 255 }
+local function roundBadge(vg, cx, cy, s, c1, c2, sym)
+    nvgBeginPath(vg)
+    nvgRoundedRect(vg, cx - s * 0.38, cy - s * 0.38, s * 0.76, s * 0.76, s * 0.16)
+    nvgFillPaint(vg, vgrad(vg, cx, cy - s * 0.38, s * 0.76, c1, c2))
+    nvgFill(vg)
+    nvgStrokeColor(vg, C(58, 38, 46, 230)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
+    if sym == "circle" then
+        nvgBeginPath(vg); nvgCircle(vg, cx, cy, s * 0.18)
+        nvgFillColor(vg, C(255, 250, 235, 210)); nvgFill(vg)
+    elseif sym == "diamond" then
+        nvgBeginPath(vg)
+        nvgMoveTo(vg, cx, cy - s * 0.22); nvgLineTo(vg, cx + s * 0.22, cy)
+        nvgLineTo(vg, cx, cy + s * 0.22); nvgLineTo(vg, cx - s * 0.22, cy)
+        nvgClosePath(vg)
+        nvgFillColor(vg, C(255, 248, 210, 230)); nvgFill(vg)
+    end
+end
 
-local function whiteFill(vg, s)
-    fillStroke(vg, C(WHITE[1], WHITE[2], WHITE[3]), s * 0.05, C(20, 50, 84, 200))
+local function fishShape(vg, cx, cy, s, c1, c2)
+    nvgBeginPath(vg)
+    nvgEllipse(vg, cx - s * 0.05, cy, s * 0.34, s * 0.2)
+    nvgMoveTo(vg, cx + s * 0.24, cy)
+    nvgLineTo(vg, cx + s * 0.44, cy - s * 0.18)
+    nvgLineTo(vg, cx + s * 0.44, cy + s * 0.18)
+    nvgClosePath(vg)
+    nvgFillPaint(vg, vgrad(vg, cx, cy - s * 0.2, s * 0.4, c1, c2))
+    nvgFill(vg)
+    nvgStrokeColor(vg, C(58, 38, 46, 230)); nvgStrokeWidth(vg, s * 0.05); nvgStroke(vg)
+    nvgBeginPath(vg)
+    nvgCircle(vg, cx - s * 0.22, cy - s * 0.04, s * 0.045)
+    nvgFillColor(vg, C(58, 38, 46)); nvgFill(vg)
 end
 
 local function gear(vg, cx, cy, s)
@@ -213,319 +197,282 @@ local function gear(vg, cx, cy, s)
         nvgLineTo(vg, x2, y2)
     end
     nvgClosePath(vg)
-    nvgFillColor(vg, C(250, 252, 255)); nvgFill(vg)
-    nvgStrokeColor(vg, C(30, 60, 96, 200)); nvgStrokeWidth(vg, s * 0.05); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgCircle(vg, cx, cy, s * 0.14)
-    nvgFillColor(vg, C(44, 92, 140)); nvgFill(vg)
+    fillStroke(vg, C(250, 242, 224), s * 0.06, C(58, 38, 46, 230))
+    nvgBeginPath(vg); nvgCircle(vg, cx, cy, s * 0.14)
+    nvgFillColor(vg, C(116, 74, 42)); nvgFill(vg)
 end
 
 local function bag(vg, cx, cy, s)
-    -- 背包：主体 + 翻盖 + 提手 + 口袋
     nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.12, cy - s * 0.3)
-    nvgBezierTo(vg, cx - s * 0.12, cy - s * 0.46, cx + s * 0.12, cy - s * 0.46, cx + s * 0.12, cy - s * 0.3)
-    nvgStrokeColor(vg, C(255, 255, 255)); nvgStrokeWidth(vg, s * 0.07); nvgStroke(vg)
+    nvgRoundedRect(vg, cx - s * 0.32, cy - s * 0.28, s * 0.64, s * 0.66, s * 0.16)
+    fillStroke(vg, C(246, 232, 200), s * 0.06, C(58, 38, 46, 230))
     nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.32, cy - s * 0.3, s * 0.64, s * 0.68, s * 0.18)
-    whiteFill(vg, s)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.32, cy - s * 0.3, s * 0.64, s * 0.26, s * 0.14)
-    fillStroke(vg, C(220, 234, 248), s * 0.04, C(20, 50, 84, 160))
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.18, cy + s * 0.06, s * 0.36, s * 0.2, s * 0.06)
-    nvgStrokeColor(vg, C(60, 100, 140)); nvgStrokeWidth(vg, s * 0.045); nvgStroke(vg)
+    nvgRoundedRect(vg, cx - s * 0.32, cy - s * 0.28, s * 0.64, s * 0.24, s * 0.12)
+    fillStroke(vg, C(212, 162, 102), s * 0.05, C(58, 38, 46, 210))
 end
 
 local function hammer(vg, cx, cy, s)
-    -- 锤子 + 锯（建造）
-    nvgSave(vg)
-    nvgTranslate(vg, cx, cy)
-    nvgRotate(vg, PI / 4)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -s * 0.05, -s * 0.12, s * 0.1, s * 0.56, s * 0.04)
-    whiteFill(vg, s)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -s * 0.26, -s * 0.36, s * 0.52, s * 0.22, s * 0.05)
-    whiteFill(vg, s)
-    nvgRestore(vg)
-    nvgSave(vg)
-    nvgTranslate(vg, cx, cy)
-    nvgRotate(vg, -PI / 4)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -s * 0.05, -s * 0.42)
-    nvgLineTo(vg, s * 0.09, -s * 0.42)
-    nvgLineTo(vg, s * 0.09, s * 0.16)
-    nvgLineTo(vg, -s * 0.05, s * 0.24)
-    nvgClosePath(vg)
-    whiteFill(vg, s)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -s * 0.07, s * 0.2, s * 0.14, s * 0.22, s * 0.05)
-    whiteFill(vg, s)
+    nvgSave(vg); nvgTranslate(vg, cx, cy); nvgRotate(vg, PI / 4)
+    nvgBeginPath(vg); nvgRoundedRect(vg, -s * 0.06, -s * 0.12, s * 0.12, s * 0.56, s * 0.04)
+    fillStroke(vg, C(244, 218, 174), s * 0.05)
+    nvgBeginPath(vg); nvgRoundedRect(vg, -s * 0.26, -s * 0.36, s * 0.52, s * 0.22, s * 0.05)
+    fillStroke(vg, C(220, 228, 236), s * 0.05)
     nvgRestore(vg)
 end
 
 local function hand(vg, cx, cy, s)
-    -- 张开的手（打捞）
     local fw = s * 0.12
     local tops = { { -0.21, -0.18 }, { -0.07, -0.30 }, { 0.07, -0.30 }, { 0.21, -0.20 } }
     for _, f in ipairs(tops) do
         nvgBeginPath(vg)
         nvgRoundedRect(vg, cx + s * f[1] - fw / 2, cy + s * f[2] - s * 0.14, fw, s * 0.46, fw / 2)
-        whiteFill(vg, s)
+        fillStroke(vg, C(255, 250, 236), s * 0.05)
     end
-    nvgSave(vg)
-    nvgTranslate(vg, cx - s * 0.26, cy + s * 0.12)
-    nvgRotate(vg, -0.7)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -fw / 2, -s * 0.22, fw, s * 0.3, fw / 2)
-    whiteFill(vg, s)
-    nvgRestore(vg)
     nvgBeginPath(vg)
     nvgRoundedRect(vg, cx - s * 0.28, cy - s * 0.02, s * 0.56, s * 0.42, s * 0.16)
-    whiteFill(vg, s)
+    fillStroke(vg, C(255, 250, 236), s * 0.05)
 end
 
 local function alert(vg, cx, cy, s)
-    nvgBeginPath(vg)
-    nvgCircle(vg, cx, cy, s * 0.44)
-    nvgFillPaint(vg, vgrad(vg, cx, cy - s * 0.44, s * 0.88, C(255, 226, 120), C(236, 156, 24)))
-    nvgFill(vg)
-    nvgStrokeColor(vg, C(255, 255, 255, 220)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.06, cy - s * 0.27, s * 0.12, s * 0.32, s * 0.05)
-    nvgCircle(vg, cx, cy + s * 0.18, s * 0.07)
-    nvgFillColor(vg, C(255, 255, 255)); nvgFill(vg)
+    nvgBeginPath(vg); nvgCircle(vg, cx, cy, s * 0.44)
+    nvgFillPaint(vg, vgrad(vg, cx, cy - s * 0.44, s * 0.88, C(255, 226, 120), C(226, 148, 32)))
+    nvgFill(vg); nvgStrokeColor(vg, C(78, 44, 16, 230)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
+    nvgBeginPath(vg); nvgRoundedRect(vg, cx - s * 0.06, cy - s * 0.25, s * 0.12, s * 0.3, s * 0.05)
+    nvgCircle(vg, cx, cy + s * 0.2, s * 0.065)
+    nvgFillColor(vg, C(78, 44, 16)); nvgFill(vg)
 end
 
 local function diamond(vg, cx, cy, s)
     nvgBeginPath(vg)
-    nvgMoveTo(vg, cx, cy - s * 0.4); nvgLineTo(vg, cx + s * 0.3, cy)
-    nvgLineTo(vg, cx, cy + s * 0.4); nvgLineTo(vg, cx - s * 0.3, cy)
-    nvgClosePath(vg)
-    nvgFillColor(vg, C(255, 210, 90)); nvgFill(vg)
+    nvgMoveTo(vg, cx, cy - s * 0.36); nvgLineTo(vg, cx + s * 0.32, cy)
+    nvgLineTo(vg, cx, cy + s * 0.36); nvgLineTo(vg, cx - s * 0.32, cy); nvgClosePath(vg)
+    fillStroke(vg, C(255, 210, 86), s * 0.06, C(96, 54, 18, 220))
 end
 
 local function check(vg, cx, cy, s)
+    nvgBeginPath(vg); nvgCircle(vg, cx, cy, s * 0.44)
+    fillStroke(vg, C(82, 194, 96), s * 0.05, C(26, 94, 34, 220))
     nvgBeginPath(vg)
-    nvgCircle(vg, cx, cy, s * 0.44)
-    nvgFillColor(vg, C(72, 200, 96)); nvgFill(vg)
-    nvgStrokeColor(vg, C(255, 255, 255, 230)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.2, cy); nvgLineTo(vg, cx - s * 0.04, cy + s * 0.16); nvgLineTo(vg, cx + s * 0.22, cy - s * 0.14)
-    nvgLineCap(vg, ROUND); nvgLineJoin(vg, ROUND)
-    nvgStrokeColor(vg, C(255, 255, 255)); nvgStrokeWidth(vg, s * 0.1); nvgStroke(vg)
+    nvgMoveTo(vg, cx - s * 0.2, cy); nvgLineTo(vg, cx - s * 0.04, cy + s * 0.18); nvgLineTo(vg, cx + s * 0.22, cy - s * 0.16)
+    nvgStrokeColor(vg, C(255, 255, 255)); nvgStrokeWidth(vg, s * 0.11); nvgStroke(vg)
 end
 
-local function lock(vg, cx, cy, s)
+local function closeIcon(vg, cx, cy, s)
     nvgBeginPath(vg)
-    nvgArc(vg, cx, cy - s * 0.06, s * 0.17, PI, 0, CW)
-    nvgStrokeColor(vg, C(220, 228, 240)); nvgStrokeWidth(vg, s * 0.09); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.27, cy - s * 0.08, s * 0.54, s * 0.44, s * 0.08)
-    fillStroke(vg, C(236, 242, 250), s * 0.05, C(30, 50, 80, 220))
-    nvgBeginPath(vg)
-    nvgCircle(vg, cx, cy + s * 0.12, s * 0.06)
-    nvgFillColor(vg, C(50, 70, 100)); nvgFill(vg)
+    local r = s * 0.28
+    nvgMoveTo(vg, cx - r, cy - r); nvgLineTo(vg, cx + r, cy + r)
+    nvgMoveTo(vg, cx + r, cy - r); nvgLineTo(vg, cx - r, cy + r)
+    nvgStrokeColor(vg, C(255, 246, 232)); nvgStrokeWidth(vg, s * 0.14); nvgStroke(vg)
 end
 
-local function close(vg, cx, cy, s)
+local function lockIcon(vg, cx, cy, s)
     nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.22, cy - s * 0.22); nvgLineTo(vg, cx + s * 0.22, cy + s * 0.22)
-    nvgMoveTo(vg, cx + s * 0.22, cy - s * 0.22); nvgLineTo(vg, cx - s * 0.22, cy + s * 0.22)
-    nvgLineCap(vg, ROUND)
-    nvgStrokeColor(vg, C(255, 255, 255)); nvgStrokeWidth(vg, s * 0.12); nvgStroke(vg)
+    nvgArc(vg, cx, cy - s * 0.06, s * 0.22, PI, 0, CW)
+    nvgStrokeColor(vg, C(232, 198, 114)); nvgStrokeWidth(vg, s * 0.09); nvgStroke(vg)
+    nvgBeginPath(vg)
+    nvgRoundedRect(vg, cx - s * 0.3, cy - s * 0.06, s * 0.6, s * 0.44, s * 0.08)
+    fillStroke(vg, C(216, 166, 74), s * 0.06, C(58, 38, 46, 235))
 end
 
--- ---------------------------------------------------------------------------
--- 建造配方图标（彩色，和物品图标同一画风）
--- ---------------------------------------------------------------------------
-local function foundation(vg, cx, cy, s)
-    for i = 0, 3 do
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, cx - s * 0.4, cy - s * 0.36 + i * s * 0.19, s * 0.8, s * 0.16, s * 0.07)
-        nvgFillPaint(vg, vgrad(vg, 0, cy - s * 0.36 + i * s * 0.19, s * 0.16, C(240, 204, 140), C(190, 140, 70)))
-        nvgFill(vg)
-        nvgStrokeColor(vg, C(90, 56, 20, 230)); nvgStrokeWidth(vg, s * 0.04); nvgStroke(vg)
-    end
+local function noteIcon(vg, cx, cy, s)
     nvgBeginPath(vg)
-    nvgRect(vg, cx - s * 0.24, cy - s * 0.4, s * 0.08, s * 0.8)
-    nvgRect(vg, cx + s * 0.16, cy - s * 0.4, s * 0.08, s * 0.8)
-    nvgFillColor(vg, C(120, 80, 40, 220)); nvgFill(vg)
+    nvgCircle(vg, cx - s * 0.14, cy + s * 0.22, s * 0.13)
+    nvgCircle(vg, cx + s * 0.18, cy + s * 0.16, s * 0.13)
+    nvgFillColor(vg, C(212, 140, 42)); nvgFill(vg)
+    nvgBeginPath(vg)
+    nvgMoveTo(vg, cx - s * 0.04, cy + s * 0.22); nvgLineTo(vg, cx - s * 0.04, cy - s * 0.28)
+    nvgLineTo(vg, cx + s * 0.28, cy - s * 0.34); nvgLineTo(vg, cx + s * 0.28, cy + s * 0.16)
+    nvgStrokeColor(vg, C(212, 140, 42)); nvgStrokeWidth(vg, s * 0.09); nvgStroke(vg)
 end
 
-local function chest(vg, cx, cy, s)
+local function speakerIcon(vg, cx, cy, s)
     nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.4, cy - s * 0.12, s * 0.8, s * 0.44, s * 0.05)
-    nvgFillPaint(vg, vgrad(vg, 0, cy - s * 0.12, s * 0.44, C(206, 140, 74), C(140, 86, 40)))
-    nvgFill(vg)
-    nvgStrokeColor(vg, C(70, 38, 14, 230)); nvgStrokeWidth(vg, s * 0.05); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.4, cy - s * 0.12)
-    nvgBezierTo(vg, cx - s * 0.4, cy - s * 0.42, cx + s * 0.4, cy - s * 0.42, cx + s * 0.4, cy - s * 0.12)
-    nvgClosePath(vg)
-    fillStroke(vg, C(226, 160, 90), s * 0.05, C(70, 38, 14, 230))
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.07, cy - s * 0.18, s * 0.14, s * 0.18, s * 0.03)
-    fillStroke(vg, C(255, 210, 90), s * 0.03, C(110, 70, 10))
+    nvgMoveTo(vg, cx - s * 0.32, cy - s * 0.14); nvgLineTo(vg, cx - s * 0.12, cy - s * 0.14)
+    nvgLineTo(vg, cx + s * 0.12, cy - s * 0.34); nvgLineTo(vg, cx + s * 0.12, cy + s * 0.34)
+    nvgLineTo(vg, cx - s * 0.12, cy + s * 0.14); nvgLineTo(vg, cx - s * 0.32, cy + s * 0.14); nvgClosePath(vg)
+    fillStroke(vg, C(96, 174, 224), s * 0.05, C(58, 38, 46, 220))
+    nvgBeginPath(vg); nvgArc(vg, cx + s * 0.16, cy, s * 0.2, -0.7, 0.7, CW)
+    nvgStrokeColor(vg, C(96, 174, 224)); nvgStrokeWidth(vg, s * 0.08); nvgStroke(vg)
 end
 
-local function purifier(vg, cx, cy, s)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.36, cy - s * 0.06)
-    nvgLineTo(vg, cx + s * 0.36, cy - s * 0.06)
-    nvgLineTo(vg, cx + s * 0.28, cy + s * 0.36)
-    nvgLineTo(vg, cx - s * 0.28, cy + s * 0.36)
-    nvgClosePath(vg)
-    nvgFillPaint(vg, vgrad(vg, 0, cy - s * 0.06, s * 0.42, C(190, 204, 220), C(110, 124, 142)))
-    nvgFill(vg)
-    nvgStrokeColor(vg, C(36, 48, 64, 230)); nvgStrokeWidth(vg, s * 0.05); nvgStroke(vg)
-    drop(vg, cx, cy - s * 0.24, s * 0.42)
-end
-
-local function grill(vg, cx, cy, s)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.26, cy + s * 0.1); nvgLineTo(vg, cx - s * 0.34, cy + s * 0.4)
-    nvgMoveTo(vg, cx + s * 0.26, cy + s * 0.1); nvgLineTo(vg, cx + s * 0.34, cy + s * 0.4)
-    nvgStrokeColor(vg, C(80, 90, 104)); nvgStrokeWidth(vg, s * 0.07); nvgStroke(vg)
-    -- 火焰
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx, cy - s * 0.42)
-    nvgBezierTo(vg, cx + s * 0.22, cy - s * 0.2, cx + s * 0.18, cy - s * 0.02, cx, cy - s * 0.0)
-    nvgBezierTo(vg, cx - s * 0.18, cy - s * 0.02, cx - s * 0.22, cy - s * 0.2, cx, cy - s * 0.42)
-    nvgFillPaint(vg, vgrad(vg, 0, cy - s * 0.42, s * 0.42, C(255, 220, 90), C(255, 110, 30)))
-    nvgFill(vg)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.38, cy + s * 0.0, s * 0.76, s * 0.12, s * 0.05)
-    fillStroke(vg, C(120, 132, 148), s * 0.04, C(36, 48, 64, 230))
-end
-
-local function planter(vg, cx, cy, s)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, cx - s * 0.38, cy + s * 0.02, s * 0.76, s * 0.34, s * 0.06)
-    nvgFillPaint(vg, vgrad(vg, 0, cy + s * 0.02, s * 0.34, C(206, 140, 74), C(140, 86, 40)))
-    nvgFill(vg)
-    nvgStrokeColor(vg, C(70, 38, 14, 230)); nvgStrokeWidth(vg, s * 0.05); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgRect(vg, cx - s * 0.32, cy + s * 0.02, s * 0.64, s * 0.07)
-    nvgFillColor(vg, C(96, 64, 40)); nvgFill(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx, cy + s * 0.04); nvgLineTo(vg, cx, cy - s * 0.2)
-    nvgStrokeColor(vg, C(40, 130, 50)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, cx - s * 0.13, cy - s * 0.24, s * 0.14, s * 0.08)
-    nvgEllipse(vg, cx + s * 0.13, cy - s * 0.3, s * 0.14, s * 0.08)
-    fillStroke(vg, C(110, 210, 90), s * 0.035, C(20, 80, 30, 220))
-end
-
-local function sail(vg, cx, cy, s)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.12, cy - s * 0.44); nvgLineTo(vg, cx - s * 0.12, cy + s * 0.34)
-    nvgStrokeColor(vg, C(150, 100, 50)); nvgStrokeWidth(vg, s * 0.07); nvgStroke(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.06, cy - s * 0.38)
-    nvgBezierTo(vg, cx + s * 0.34, cy - s * 0.2, cx + s * 0.38, cy + s * 0.1, cx + s * 0.3, cy + s * 0.22)
-    nvgLineTo(vg, cx - s * 0.06, cy + s * 0.22)
-    nvgClosePath(vg)
-    fillStroke(vg, C(250, 246, 236), s * 0.045, C(60, 70, 90, 220))
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.38, cy + s * 0.34)
-    nvgQuadTo(vg, cx, cy + s * 0.46, cx + s * 0.38, cy + s * 0.34)
-    nvgStrokeColor(vg, C(80, 170, 240)); nvgStrokeWidth(vg, s * 0.06); nvgStroke(vg)
-end
-
--- ---------------------------------------------------------------------------
--- 设置
--- ---------------------------------------------------------------------------
-local NOTE_HEADS = { { -0.27, 0.24 }, { 0.19, 0.16 } }
-
-local function note(vg, cx, cy, s)
-    -- 双八分音符
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.16, cy + s * 0.22)
-    nvgLineTo(vg, cx - s * 0.16, cy - s * 0.3)
-    nvgLineTo(vg, cx + s * 0.3, cy - s * 0.4)
-    nvgLineTo(vg, cx + s * 0.3, cy + s * 0.14)
-    nvgStrokeColor(vg, C(OUTLINE[1], OUTLINE[2], OUTLINE[3], 230))
-    nvgStrokeWidth(vg, s * 0.16)
-    nvgLineJoin(vg, ROUND)
-    nvgStroke(vg)
-    nvgStrokeColor(vg, C(255, 214, 96))
-    nvgStrokeWidth(vg, s * 0.08)
-    nvgStroke(vg)
-    for _, k in ipairs(NOTE_HEADS) do
-        nvgBeginPath(vg)
-        nvgEllipse(vg, cx + s * k[1], cy + s * k[2], s * 0.14, s * 0.11)
-        fillStroke(vg, C(255, 214, 96), s * 0.05)
-    end
-end
-
-local function speaker(vg, cx, cy, s)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, cx - s * 0.38, cy - s * 0.12)
-    nvgLineTo(vg, cx - s * 0.18, cy - s * 0.12)
-    nvgLineTo(vg, cx + s * 0.06, cy - s * 0.34)
-    nvgLineTo(vg, cx + s * 0.06, cy + s * 0.34)
-    nvgLineTo(vg, cx - s * 0.18, cy + s * 0.12)
-    nvgLineTo(vg, cx - s * 0.38, cy + s * 0.12)
-    nvgClosePath(vg)
-    nvgFillPaint(vg, vgrad(vg, cx, cy - s * 0.34, s * 0.68, C(150, 220, 255), C(60, 140, 220)))
-    nvgFill(vg)
-    nvgStrokeColor(vg, C(OUTLINE[1], OUTLINE[2], OUTLINE[3], 230))
-    nvgStrokeWidth(vg, s * 0.05)
-    nvgStroke(vg)
-    nvgLineCap(vg, ROUND)
-    for i = 1, 2 do
-        nvgBeginPath(vg)
-        nvgArc(vg, cx + s * 0.06, cy, s * (0.14 + i * 0.12), -PI * 0.3, PI * 0.3, CW)
-        nvgStrokeColor(vg, C(255, 255, 255, 230))
-        nvgStrokeWidth(vg, s * 0.07)
-        nvgStroke(vg)
-    end
-end
-
--- 主角头像：直接用世界里的像素精灵（Game/Sprites girl_bust）放大，保证 HUD 与场景同一造型
 local function heroine(vg, cx, cy, s)
-    local Config = require("Game/Config")
-    local Sprites = require("Game/Sprites")
-    local P = Config.Palette
-    nvgBeginPath(vg)
-    nvgCircle(vg, cx, cy, s * 0.5)
-    nvgFillPaint(vg, nvgLinearGradient(vg, cx, cy - s * 0.5, cx, cy + s * 0.5,
-        C(P.seaLight[1], P.seaLight[2], P.seaLight[3], 255), C(P.sea[1], P.sea[2], P.sea[3], 255)))
-    nvgFill(vg)
-    local w, h = Sprites.Size("girl_bust")
-    local cell = s * 0.84 / h
-    Sprites.Draw(vg, "girl_bust", cx - w * cell * 0.5, cy - h * cell * 0.5 + s * 0.02, false, cell)
+    local sw, sh = Sprites.Size("girl_bust")
+    local scale = s / math.max(sw, sh)
+    local dx, dy = cx - sw * scale * 0.5, cy - sh * scale * 0.45
+    Sprites.Draw(vg, "girl_bust", dx, dy, false, scale)
 end
 
+-- 注册全部 DRAW 兜底表，保证 Config.Items & Config.Builds 100% 命中
 local DRAW = {
     heart = heart, drop = drop, food = food,
     wood = wood, scrap = scrap, coin = coin, leaf = leaf, coconut = coconut,
     gear = gear, bag = bag, hammer = hammer, hand = hand,
-    alert = alert, diamond = diamond, check = check, lock = lock, close = close,
-    foundation = foundation, chest = chest, purifier = purifier, grill = grill, planter = planter, sail = sail,
-    note = note, speaker = speaker, heroine = heroine,
+    alert = alert, diamond = diamond, check = check, close = closeIcon, lock = lockIcon,
+    note = noteIcon, speaker = speakerIcon, heroine = heroine,
+    cat = function(vg, cx, cy, s)
+        local sw, sh = Sprites.Size("cat")
+        local sc = s / math.max(sw, sh)
+        Sprites.Draw(vg, "cat", cx - sw * sc * 0.5, cy - sh * sc * 0.5, false, sc)
+    end,
+    compass = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(238, 198, 118), C(172, 116, 48), "diamond") end,
+    shark = function(vg, cx, cy, s) fishShape(vg, cx, cy, s, C(98, 128, 160), C(48, 72, 102)) end,
+    order = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(244, 226, 180), C(206, 172, 114), "diamond") end,
+    merchant = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(244, 168, 76), C(196, 104, 34), "circle") end,
+    island = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(110, 206, 102), C(56, 146, 68), "circle") end,
+    dive = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(82, 194, 236), C(26, 112, 178), "circle") end,
+    gather = leaf,
 }
+
+-- 扩展材料/食物/鱼类/建筑/工具/种子兜底绘制
+local ITEM_COLORS = {
+    plastic         = { C(132, 208, 244), C(66, 150, 204), "circle" },
+    plank           = { C(222, 160, 98),  C(164, 104, 54), "diamond" },
+    nail            = { C(196, 208, 220), C(110, 122, 136), "diamond" },
+    rope            = { C(236, 206, 146), C(170, 128, 78), "circle" },
+    cloth           = { C(246, 236, 212), C(206, 188, 156), "diamond" },
+    metal           = { C(212, 226, 238), C(124, 142, 162), "diamond" },
+    glass           = { C(184, 238, 255), C(102, 186, 226), "diamond" },
+    sand            = { C(250, 226, 166), C(212, 176, 108), "circle" },
+    stone           = { C(166, 176, 188), C(102, 112, 126), "circle" },
+    clay            = { C(204, 118, 82),  C(146, 72, 46),  "circle" },
+    straw           = { C(246, 214, 104), C(198, 152, 46), "diamond" },
+    chart_piece     = { C(244, 228, 184), C(198, 166, 108), "diamond" },
+    message_note    = { C(162, 222, 236), C(94, 162, 186), "circle" },
+    cup_empty       = { C(196, 144, 96),  C(138, 92, 52),  "circle" },
+    cup_seawater    = { C(78, 158, 220),  C(34, 104, 168), "circle" },
+    cup_freshwater  = { C(116, 214, 255), C(46, 148, 224), "circle" },
+    fish_cooked     = { C(244, 176, 78),  C(188, 104, 34), "diamond" },
+    shark_meat      = { C(236, 116, 112), C(174, 62, 60),  "diamond" },
+    potato          = { C(216, 172, 104), C(158, 112, 54), "circle" },
+    potato_baked    = { C(236, 174, 82),  C(176, 108, 36), "circle" },
+    carrot          = { C(255, 146, 52),  C(212, 92, 22),  "diamond" },
+    tomato          = { C(246, 76, 66),   C(186, 36, 32),  "circle" },
+    watermelon      = { C(96, 198, 90),   C(232, 68, 74),  "circle" },
+    pumpkin         = { C(246, 148, 46),  C(196, 94, 18),  "circle" },
+    strawberry      = { C(246, 76, 92),   C(196, 32, 52),  "circle" },
+    berry           = { C(176, 76, 196),  C(112, 36, 138), "circle" },
+    egg             = { C(255, 248, 228), C(226, 212, 184), "circle" },
+    honey           = { C(255, 204, 64),  C(222, 138, 22), "circle" },
+    dish_fish_soup  = { C(255, 196, 112), C(214, 128, 52), "circle" },
+    dish_veggie_stew= { C(232, 152, 74),  C(174, 96, 36),  "circle" },
+    dish_fruit_juice= { C(255, 144, 126), C(222, 78, 86),  "circle" },
+    dish_honey_cake = { C(255, 216, 116), C(214, 144, 48), "circle" },
+    hook            = { C(196, 210, 224), C(116, 132, 148), "diamond" },
+    hook_2          = { C(156, 206, 246), C(76, 136, 196), "diamond" },
+    hook_3          = { C(255, 218, 96),  C(212, 142, 32), "diamond" },
+    rod             = { C(216, 166, 96),  C(146, 96, 46),  "diamond" },
+    rod_2           = { C(148, 204, 112), C(86, 142, 56),  "diamond" },
+    rod_3           = { C(148, 196, 236), C(72, 126, 178), "diamond" },
+    rod_4           = { C(255, 210, 86),  C(196, 124, 34), "diamond" },
+    spear           = { C(206, 216, 228), C(124, 82, 48),  "diamond" },
+    watering_can    = { C(224, 148, 86),  C(166, 92, 42),  "circle" },
+    shovel          = { C(196, 206, 218), C(132, 86, 48),  "diamond" },
+    telescope       = { C(244, 196, 84),  C(176, 122, 36), "diamond" },
+    seed_potato     = { C(206, 174, 118), C(146, 112, 64), "circle" },
+    seed_carrot     = { C(244, 164, 78),  C(186, 108, 38), "circle" },
+    seed_tomato     = { C(236, 106, 86),  C(176, 56, 46),  "circle" },
+    seed_watermelon = { C(112, 196, 102), C(56, 136, 56),  "circle" },
+    seed_pumpkin    = { C(244, 164, 62),  C(182, 104, 28), "circle" },
+    seed_strawberry = { C(244, 96, 116),  C(182, 48, 68),  "circle" },
+    sapling_coconut = { C(118, 202, 92),  C(64, 142, 54),  "circle" },
+    foundation      = { C(232, 192, 104), C(164, 116, 52), "diamond" },
+    chest           = { C(196, 136, 76),  C(132, 82, 38),  "diamond" },
+    purifier        = { C(126, 212, 244), C(52, 144, 196), "circle" },
+    grill           = { C(246, 132, 62),  C(156, 68, 32),  "circle" },
+    planter         = { C(118, 194, 86),  C(136, 88, 48),  "diamond" },
+    sail            = { C(246, 236, 216), C(226, 94, 80),  "diamond" },
+    workbench       = { C(196, 134, 76),  C(134, 82, 42),  "diamond" },
+    net             = { C(226, 196, 136), C(156, 118, 68), "diamond" },
+    anchor          = { C(146, 162, 180), C(86, 98, 114),  "diamond" },
+    bed             = { C(244, 224, 186), C(174, 114, 66), "diamond" },
+    rain_catcher    = { C(112, 202, 242), C(146, 98, 56),  "circle" },
+    lantern         = { C(255, 214, 96),  C(196, 128, 36), "circle" },
+    shark_fence     = { C(206, 162, 96),  C(126, 86, 46),  "diamond" },
+    smelter         = { C(166, 174, 186), C(244, 124, 46), "circle" },
+    loom            = { C(226, 184, 122), C(146, 98, 54),  "diamond" },
+    stew_pot        = { C(112, 122, 136), C(244, 138, 62), "circle" },
+    coop            = { C(216, 152, 86),  C(146, 88, 42),  "diamond" },
+    beehive         = { C(255, 206, 78),  C(196, 132, 34), "circle" },
+    greenhouse      = { C(164, 228, 246), C(96, 178, 104), "diamond" },
+    sprinkler       = { C(118, 206, 244), C(168, 182, 196), "circle" },
+    hammock         = { C(244, 226, 192), C(226, 112, 88), "diamond" },
+    parasol         = { C(246, 116, 96),  C(246, 232, 198), "circle" },
+}
+
+for k, spec in pairs(ITEM_COLORS) do
+    DRAW[k] = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, spec[1], spec[2], spec[3]) end
+end
+
+local FISH_COLORS = {
+    fish_sardine  = { C(164, 206, 236), C(86, 136, 182) },
+    fish_mackerel = { C(124, 196, 214), C(52, 126, 156) },
+    fish_seabream = { C(246, 176, 146), C(206, 108, 86) },
+    fish_grouper  = { C(186, 142, 102), C(122, 84, 52) },
+    fish_lantern  = { C(96, 146, 226),  C(255, 228, 102) },
+    fish_tuna     = { C(86, 126, 196),  C(42, 72, 136) },
+    fish_rainbow  = { C(255, 166, 214), C(116, 226, 246) },
+}
+for k, fc in pairs(FISH_COLORS) do
+    DRAW[k] = function(vg, cx, cy, s) fishShape(vg, cx, cy, s, fc[1], fc[2]) end
+end
+
+-- 像素贴图别名（复用切图覆盖同类工具/鱼类，保持高清手绘质感）
+local TEX_ALIAS = {
+    hook_2 = "hook", hook_3 = "hook",
+    rod_2 = "rod", rod_3 = "rod", rod_4 = "rod",
+    cup_empty = "cup_freshwater", cup_seawater = "cup_freshwater",
+    potato_baked = "potato",
+    fish_mackerel = "fish_sardine", fish_seabream = "fish_sardine",
+    fish_grouper = "fish_sardine", fish_lantern = "fish_sardine",
+    fish_tuna = "fish_sardine", fish_rainbow = "fish_sardine",
+    seed_potato = "potato", seed_carrot = "carrot", seed_tomato = "tomato",
+    seed_watermelon = "watermelon", seed_pumpkin = "potato", seed_strawberry = "strawberry",
+    sapling_coconut = "coconut",
+    berry = "strawberry",
+    fish = "fish_sardine",
+    gather = "leaf",
+    shark_fence = "plank",
+    loom = "cloth",
+    stew_pot = "grill",
+    beehive = "coop",
+    sprinkler = "watering_can",
+    hammock = "bed",
+    parasol = "sail",
+    dish_fish_soup = "fish_cooked",
+    dish_fruit_juice = "cup_freshwater",
+    dish_honey_cake = "strawberry",
+    dish_veggie_stew = "carrot",
+    shark_meat = "fish_cooked",
+    pumpkin = "watermelon",
+    telescope = "glass",
+}
+
 Icons.KINDS = DRAW
 
---- 绘制图标；kind 不存在时画一个占位圆点，不抛错（运行期兜底）
 function Icons.Draw(vg, kind, x, y, w, h, alpha)
-    local fn = DRAW[kind]
+    if not kind then return end
     local s = math.min(w, h)
     if s <= 0 then return end
+    local a = alpha or 1
+    -- 优先查像素切图
+    local texKey = "icon_" .. kind
+    local dx = x + (w - s) * 0.5
+    local dy = y + (h - s) * 0.5
+    if UIKit.Draw(vg, texKey, dx, dy, s, s, a) then return end
+    local alias = TEX_ALIAS[kind]
+    if alias and UIKit.Draw(vg, "icon_" .. alias, dx, dy, s, s, a) then return end
+
+    local fn = DRAW[kind]
+    if not fn then return end
     local cx, cy = x + w * 0.5, y + h * 0.5
-    nvgSave(vg)
-    if alpha and alpha < 1 then nvgGlobalAlpha(vg, math.max(0, alpha)) end
-    if fn then
+    if a < 0.999 then
+        nvgSave(vg)
+        nvgGlobalAlpha(vg, a)
         fn(vg, cx, cy, s)
+        nvgRestore(vg)
     else
-        nvgBeginPath(vg)
-        nvgCircle(vg, cx, cy, s * 0.3)
-        nvgFillColor(vg, nvgRGBA(255, 0, 255, 200))
-        nvgFill(vg)
+        fn(vg, cx, cy, s)
     end
-    nvgRestore(vg)
 end
 
 return Icons

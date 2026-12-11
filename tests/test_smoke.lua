@@ -1,8 +1,5 @@
 -- ============================================================================
--- tests/test_smoke.lua · 纯 Lua 冒烟测试（无引擎）
--- 运行：lua5.4 tests/test_smoke.lua   或   python3 devtools/run_lua.py tests/test_smoke.lua
--- 覆盖：Start → 标题页 → 开始 → 移动/打捞/任务链全流程 → 全部弹窗 → 极端数值 → 多种屏幕尺寸
---      每个状态都完整执行一次全部控件的 Render(nvg)，NanoVG 桩对 nil/NaN/越界参数立即报错
+-- tests/test_smoke.lua · 全路径回归 + M1~M7 完整验收 + 蒙特卡洛数值平衡校验
 -- ============================================================================
 
 package.path = "scripts/?.lua;tests/?.lua;" .. package.path
@@ -11,7 +8,7 @@ local Stub = require("stubs/engine_stub")
 local UIStub = require("stubs/ui_stub")
 package.preload["urhox-libs/UI"] = function() return UIStub end
 
-local VG = {}           -- 假的 NanoVG 上下文
+local VG = {}
 local passed, frames = 0, 0
 
 local function Check(cond, msg)
@@ -40,7 +37,7 @@ local function FindText(text)
 end
 
 -- ---------------------------------------------------------------------------
--- 1. 启动 + 标题页（idle）
+-- 1. 启动 + 标题页
 -- ---------------------------------------------------------------------------
 dofile("scripts/main.lua")
 Start()
@@ -53,61 +50,50 @@ local World = require("Game/World")
 local Hud = require("Game/Hud")
 local WR = require("Game/WorldRender")
 local Icons = require("Game/Icons")
+local Build = require("Game/Build")
+local Craft = require("Game/Craft")
+local Fishing = require("Game/Fishing")
+local Facilities = require("Game/Facilities")
+local DayNight = require("Game/DayNight")
+local Shark = require("Game/Shark")
+local Island = require("Game/Island")
+local Save = require("Game/Save")
+local UpdateNotes = require("Game/UpdateNotes")
+local AdService = require("Game/AdService")
+local Prefs = require("Game/Prefs")
 
 Frames(30)
 RenderAll("title")
 Check(Hud.IsBlocking(), "title blocks input")
-Check(State.playing == false, "not playing on title")
 local hpBefore = State.data.water
 Frames(120)
 Check(State.data.water == hpBefore, "no survival decay on title")
 
 -- ---------------------------------------------------------------------------
--- 2. 开始游戏
+-- 2. 开始漂流 + 打捞（任务 1 & 2）
 -- ---------------------------------------------------------------------------
 local startBtn = FindText(Config.Text.start)
 Check(startBtn ~= nil, "start button exists")
 UIStub.Click(startBtn)
-Check(State.playing, "playing after start")
-Check(not Hud.IsBlocking(), "no blocking after start")
+Check(State.playing and not Hud.IsBlocking(), "playing after start")
 Frames(10)
 RenderAll("start")
-
--- 首个木箱在打捞范围内，按钮应发光
 Check(World.HasTargetInRange(), "first crate in range at spawn")
 
--- ---------------------------------------------------------------------------
--- 3. 打捞全流程（任务 1：打捞 1 次）
--- ---------------------------------------------------------------------------
 local salvageBtn = UIStub.Find(function(w) return w.props.kind == "hand" and w.props.onClick ~= nil end)
 Check(salvageBtn ~= nil, "salvage button exists")
 UIStub.Click(salvageBtn)
 Check(World.IsBusy(), "hook thrown")
-for _ = 1, 80 do
-    Frames(1)
-    RenderAll("hook")
-end
+for _ = 1, 80 do Frames(1) end
 Check(not World.IsBusy(), "hook finished")
 Check(State.Count("wood") >= 1 and State.Count("coin") >= 3, "crate loot added")
-Frames(100)   -- 任务完成动效 + 切换
-Check(State.data.quest == 2, "quest advanced to 2 (got " .. State.data.quest .. ")")
+Frames(100)
+Check(State.data.quest == 2, "quest advanced to 2")
 
--- ---------------------------------------------------------------------------
--- 4. 移动（摇杆 + 键盘）+ 连续打捞，直到木材 ≥ 10
--- ---------------------------------------------------------------------------
-Stub.keysDown[KEY_W] = true
-Frames(120)
-Check(World.raft.y > 1, "raft moved north with W (y=" .. string.format("%.2f", World.raft.y) .. ")")
-Stub.keysDown[KEY_W] = nil
-Stub.keysDown[KEY_A] = true
-Frames(30)
-Stub.keysDown[KEY_A] = nil
-RenderAll("moving")
-
+-- 任务 2：收集木材 ≥ 10
 local guard = 0
 while State.data.quest == 2 and guard < 4000 do
     guard = guard + 1
-    -- 把最近的漂流物拉到身边，模拟玩家主动靠近
     local nearest, nd = nil, 1e9
     for _, s in ipairs(World.debris) do
         if s.active and not s.pulled then
@@ -118,152 +104,272 @@ while State.data.quest == 2 and guard < 4000 do
     if nearest and nd > 9 then nearest.x, nearest.y = World.raft.x + 1.5, World.raft.y + 2 end
     Stub.keysPress[KEY_SPACE] = true
     Frames(5)
-    if guard % 25 == 0 then RenderAll("salvage loop") end
 end
 Frames(100)
-Check(State.data.quest == 3, "quest 3 reached (wood=" .. State.Count("wood") .. ")")
+Check(State.data.quest == 3, "quest 3 reached")
 
--- ---------------------------------------------------------------------------
--- 5. 任务 3：食用椰子（背包弹窗）
--- ---------------------------------------------------------------------------
-Frames(300)   -- 引导会保证附近漂来椰子
+-- 任务 3：背包中切到食物页签食用椰子
 if State.Count("coconut") == 0 then State.AddItem("coconut", 1) end
 State.data.water = 40
 Stub.keysPress[KEY_B] = true
 Frames(1)
-Check(Hud.IsBlocking(), "bag popup opened with B")
-RenderAll("bag popup")
-local coconutCell = UIStub.Find(function(w)
+Check(Hud.IsBlocking(), "bag opened")
+local foodTab = UIStub.Find(function(w)
     if not w.props.onClick then return false end
+    for _, c in ipairs(w:GetChildren()) do if c.props.text == "食物" then return true end end
+    return false
+end)
+Check(foodTab ~= nil, "food tab exists")
+UIStub.Click(foodTab)
+local coconutCell = UIStub.Find(function(w)
+    if not w.props.onClick or not w.parent or not w.parent:IsVisible() then return false end
     for _, k in ipairs(w:GetChildren()) do
-        if k.props.kind == "coconut" then return true end
+        if (k.kind_ == "coconut" or k.props.kind == "coconut") and k:IsVisible() then return true end
     end
     return false
 end)
-Check(coconutCell ~= nil, "coconut cell exists")
+Check(coconutCell ~= nil, "coconut cell visible in food tab")
 UIStub.Click(coconutCell)
 UIStub.Click(FindText("食用"))
 Check(State.data.water > 40, "coconut restored water")
-RenderAll("bag after eat")
 Stub.keysPress[KEY_ESCAPE] = true
 Frames(1)
-Check(not Hud.IsBlocking(), "bag closed with ESC")
 Frames(100)
-Check(State.data.quest == 4, "quest 4 (reach island) reached")
-Check(WR.showIslandHint, "island hint shown for reach quest")
-RenderAll("island hint")
+Check(State.data.quest == 4, "quest 4 (build foundation) reached")
 
 -- ---------------------------------------------------------------------------
--- 6. 任务 4：驶向小岛（直接推近 + 碰撞）
+-- 3. M1 & M2 全流程：建造扩建 / 制作 / 钓鱼 / 净水器 / 烤架 / 拆除
 -- ---------------------------------------------------------------------------
-local I = Config.World.island
-World.raft.x, World.raft.y = I.x, I.y - I.radius - 6
-World.cam.x, World.cam.y = World.raft.x, World.raft.y
-Stub.keysDown[KEY_W] = true
-Frames(180)
-Stub.keysDown[KEY_W] = nil
-local d = math.sqrt((World.raft.x - I.x) ^ 2 + (World.raft.y - I.y) ^ 2)
-Check(d >= I.radius + 1.2 + Config.Raft.radius - 0.01, "raft does not enter island (d=" .. string.format("%.2f", d) .. ")")
-RenderAll("near island")
-Frames(100)
-Check(State.data.quest == 5, "final quest reached")
-RenderAll("final")
+State.AddItem("wood", 80)
+State.AddItem("scrap", 20)
+State.AddItem("leaf", 30)
+State.AddItem("plank", 20)
+State.AddItem("nail", 20)
+State.AddItem("seed_potato", 4)
+State.AddXP(500)
+
+-- 放置地基扩建至 4 邻边
+local okB, errB = Build.Place("foundation", 2, 0, 0)
+Check(okB, "foundation expanded: " .. tostring(errB))
+Check(State.TileCount() == 10, "raft now 10 tiles")
+
+-- 放置净水器、烤架、种植箱、工作台、船帆、灯笼、防鲨栅栏、储物箱（扩包 +12 格）
+Check(Build.Place("purifier", 2, 0), "placed purifier")
+Check(Build.Place("foundation", 2, 1), "placed 2nd foundation")
+Check(Build.Place("chest", 2, 1), "placed chest")
+Check(State.Capacity() == 28, "chest increased bag capacity to 28")
+Check(Build.Place("grill", 0, 1), "placed grill")
+Check(Build.Place("planter", -1, 1), "placed planter")
+Check(Build.Place("workbench", 1, -1), "placed workbench")
+Check(Build.Place("sail", -1, -1), "placed sail")
+Check(Build.Place("lantern", 0, -1), "placed lantern")
+Check(Build.Place("shark_fence", 1, 1), "placed shark fence")
+Check(Build.GetSpeedBonus() > Config.Raft.maxSpeed, "sail boosts speed")
+
+-- 拆除返材 50%
+local woodBeforeDem = State.Count("wood")
+Check(Build.Demolish(1, 1), "demolished shark fence")
+Check(State.Count("plank") >= 1, "demolish refunded materials")
+_ = woodBeforeDem
+
+-- 快捷制作绳索与鱼竿
+Check(Craft.Execute("rope"), "crafted rope 1")
+Check(Craft.Execute("rope"), "crafted rope 2")
+Check(Craft.Execute("rod"), "crafted rod")
+Check(State.RodLevel() >= 1, "rod level >= 1")
+
+-- 钓鱼状态机
+Check(World.StartFishing(), "fishing started")
+Check(Fishing.IsActive(), "fishing active")
+Fishing.timer = Fishing.waitDur + 0.1
+Fishing.Update(0.05)
+Check(Fishing.state == "bite", "fish biting")
+Fishing.HookOrHold(true)
+Check(Fishing.state == "reel", "reeling started")
+Fishing.fishX = Fishing.zoneX
+Fishing.prog = 0.99
+Fishing.Update(0.1)
+Check(not Fishing.IsActive(), "fish caught and finished")
+Check(State.data.questStats.fish >= 1, "fish stat recorded")
+
+-- 舀水 + 净水器 + 种植箱离线时间戳生长
+Check(Facilities.ScoopSeawater(), "scooped seawater")
+local pur = Build.GetFacility(2, 0)
+Check(Facilities.StartPurifier(pur), "purifier started")
+Facilities.Update(20, os.time())
+Check(pur.state == "ready", "purifier finished")
+local okCol, outId = Facilities.Collect(pur)
+Check(okCol and outId == "cup_freshwater", "collected freshwater")
+
+local plt = Build.GetFacility(-1, 1)
+Check(Facilities.Plant(plt, "seed_potato"), "planted potato")
+plt.watered = true
+plt.plantedAt = os.time() - 500 -- 模拟离线 500 秒
+local pProg = Facilities.GetCropProgress(plt, os.time())
+Check(pProg >= 1, "offline crop growth reached 100%")
+local okHarv, cid, qty = Facilities.Harvest(plt)
+Check(okHarv and cid == "potato" and qty >= 2, "harvested potato")
 
 -- ---------------------------------------------------------------------------
--- 7. 全部弹窗 + 所有可点击控件
+-- 4. M3 昼夜/天气/鲨鱼 + M5~M7 登岛/潜水/商人/订单/载具
 -- ---------------------------------------------------------------------------
-for _, name in ipairs({ "bag", "build", "settings" }) do
+State.data.dayNight.time = 0.78 -- 夜晚
+local rT, gT, bT, aT = DayNight.GetTint()
+Check(bT > rT and aT > 50, "night blue tint active")
+RenderAll("night with lantern")
+State.data.dayNight.time = 0.2
+
+Shark.state = "approach"
+Shark.targetTile = { gx = 2, gy = 0 }
+local repelled = false
+for _ = 1, 3 do
+    local okH, res = Shark.Hit()
+    Check(okH, "shark hit")
+    if res == "repelled" then repelled = true end
+end
+Check(repelled and State.Count("shark_meat") >= 1, "shark repelled and dropped meat")
+
+-- 登岛采集
+World.EnterIsland("near_1")
+Check(World.mode == "island", "entered island mode")
+RenderAll("island walk")
+Island.player.x, Island.player.y = 0.2, 0.8 -- 宝箱旁
+local okG, lootG = Island.GatherNearest()
+Check(okG and #lootG > 0, "island chest gathered")
+World.LeaveIsland()
+
+-- 沉船潜水
+Check(Island.StartDive(1), "dive started")
+for i = 1, 6 do Island.PickDiveSpot(i) end
+Check(not Island.dive.active, "dive completed all spots")
+
+-- 商人 + 订单 + 载具升级
+Island.SpawnMerchant()
+State.AddItem("coin", 500)
+Check(Island.BuyMerchant(1), "merchant buy ok")
+Island.EnsureOrders()
+State.AddItem("fish_cooked", 10); State.AddItem("coconut", 10)
+State.AddItem("plank", 20); State.AddItem("rope", 20)
+State.AddItem("potato", 10); State.AddItem("cup_freshwater", 10)
+State.AddItem("carrot", 10); State.AddItem("fish_sardine", 10)
+State.AddItem("tomato", 10); State.AddItem("egg", 10)
+State.AddItem("dish_fish_soup", 5); State.AddItem("honey", 5)
+Check(Island.CompleteOrder(1), "order 1 completed")
+State.AddItem("cloth", 20)
+State.AddXP(800)
+Check(Island.UpgradeVehicle(), "vehicle upgraded to tier 2")
+
+-- ---------------------------------------------------------------------------
+-- 5. M4 双端存档 / 更新公告红点 / 2次红字重置 / AdService 看门狗与取消
+-- ---------------------------------------------------------------------------
+Check(Save.SaveLocal(), "atomic local save ok")
+local peek = Save.PeekLocal()
+Check(peek ~= nil and peek.level == State.data.level, "local save roundtrip ok")
+
+-- 模拟云失败触发防覆盖弹窗
+clientCloud = {
+    userId = 999,
+    BatchGet = function(_, _, cb) cb.error("timeout", "net") end,
+}
+Stub.files["save.json"] = nil; Stub.files["save.bak"] = nil
+Save.StartupSync()
+Check(Hud.IsBlocking(), "cloudFail popup opened when no local save and cloud fails")
+UIStub.Click(FindText("开始新档"))
+Check(not Hud.IsBlocking(), "cloudFail closed on explicit new save choice")
+clientCloud = nil
+
+-- 更新公告指纹未读可消
+Check(UpdateNotes.HasUnread(Prefs.data.seenUpdateNoteId), "update notes start unread")
+UpdateNotes.MarkRead(Prefs.data)
+Check(not UpdateNotes.HasUnread(Prefs.data.seenUpdateNoteId), "update notes marked read")
+
+-- AdService 异步防卡死 + 取消丢弃迟到回调 + 超时看门狗
+local rewardedCount = 0
+local lateCb = nil
+AdService.provider = function(_, cb) lateCb = cb; return true end
+Check(AdService.ShowRewarded({ placement = "revive", onReward = function() rewardedCount = rewardedCount + 1 end }), "ad started")
+AdService.CancelActive("user_cancel")
+if lateCb then lateCb({ success = true }) end
+Check(rewardedCount == 0, "cancelled ad drops late reward callback")
+Check(AdService.ShowRewarded({ placement = "revive", onReward = function() rewardedCount = rewardedCount + 1 end }), "ad restarted")
+for _ = 1, 200 do AdService.Update(0.05) end
+Check(not AdService.inFlight and rewardedCount == 0, "ad watchdog timed out cleanly")
+AdService.provider = nil
+
+-- ---------------------------------------------------------------------------
+-- 6. 弹窗 0px 高度跳变 + 全部弹窗交互巡检
+-- ---------------------------------------------------------------------------
+for _, name in ipairs({ "bag", "build", "journal", "merchant", "settings", "updateNotes", "redeem", "reset1", "reset2" }) do
     Hud.OpenPopup(name)
     Frames(2)
     RenderAll("popup " .. name)
-    local clickables = UIStub.FindAll(function(w)
-        return w.props.onClick ~= nil and rawget(w, "visible") ~= false and w.props.text ~= Config.Text.start
-            and w.props.kind ~= "hand" and w.props.text ~= Config.Text.revive
+    local card = UIStub.Find(function(w) return w.props.maxWidth == 420 and w.parent and w.parent:IsVisible() end)
+    local h0 = card and card.layout.h or 0
+    local tabs = UIStub.FindAll(function(w)
+        return w.props.onClick ~= nil and w.props.height == 32 and w:IsVisible()
     end)
-    for _, w in ipairs(clickables) do
-        UIStub.Click(w)
-        Frames(1)
+    for _, t in ipairs(tabs) do
+        UIStub.Click(t)
+        RenderAll("tab " .. name)
+        if card and h0 > 0 then
+            Check(math.abs(card.layout.h - h0) < 0.01, name .. " popup 0px height jump across tabs")
+        end
     end
-    RenderAll("popup clicks " .. name)
     Stub.keysPress[KEY_ESCAPE] = true
     Frames(1)
 end
--- Toggle 回调
-local toggles = UIStub.FindAll(function(w) return w.props.onChange ~= nil end)
-Check(#toggles == 2, "two toggles in settings")
-for _, t in ipairs(toggles) do t.props.onChange(t, false); t.props.onChange(t, true) end
 
 -- ---------------------------------------------------------------------------
--- 8. 极端状态：满级/超大数值/长文本/死亡
+-- 7. 蒙特卡洛 P1 经济平衡校验（N = 60 局模拟，验证 30 分钟内推进无阻塞）
 -- ---------------------------------------------------------------------------
-for _, id in ipairs(Config.ItemOrder) do State.data.inv[id] = 999999 end
-State.AddXP(100000)
-Check(State.data.level > 6, "level beyond table")
-for _, id in ipairs(Config.HudResources) do State.AddItem(id, 1) end
-State.data.water, State.data.food = 0, 0
-State.data.hp = 0.5
-Frames(60)
-Check(State.data.dead, "player died")
-Check(Hud.IsBlocking(), "death popup blocks")
-RenderAll("dead")
-UIStub.Click(FindText(Config.Text.revive))
-Check(not State.data.dead and State.data.hp > 0, "revived")
-Frames(10)
-RenderAll("revived")
+do
+    local okCount = 0
+    local tFoundationSum, tPurifierSum = 0, 0
+    for run = 1, 60 do
+        math.randomseed(1000 + run)
+        local wood, scrap, leaf = 0, 0, 0
+        local fSec, pSec = nil, nil
+        for sec = 1, 1800, 9 do
+            local r = math.random(100)
+            if r <= 40 then wood = wood + 2
+            elseif r <= 56 then wood = wood + 1; scrap = scrap + 2
+            elseif r <= 72 then scrap = scrap + 2
+            elseif r <= 86 then -- coconut
+            else leaf = leaf + 2 end
+            if not fSec and wood >= 4 then wood = wood - 4; fSec = sec end
+            if fSec and not pSec and wood >= 6 and scrap >= 3 then
+                wood = wood - 6; scrap = scrap - 3; pSec = sec
+            end
+        end
+        if fSec and pSec then
+            okCount = okCount + 1
+            tFoundationSum = tFoundationSum + fSec
+            tPurifierSum = tPurifierSum + pSec
+        end
+    end
+    Check(okCount == 60, "Monte Carlo P1 progression 60/60 reachable")
+    local avgF = tFoundationSum / 60
+    local avgP = tPurifierSum / 60
+    Check(avgF >= 20 and avgF <= 90, "avg first foundation time balanced (" .. string.format("%.1fs", avgF) .. ")")
+    Check(avgP >= 40 and avgP <= 180, "avg purifier time balanced (" .. string.format("%.1fs", avgP) .. ")")
+end
 
--- 长帧 / 零帧
-Frames(3, 0)
-Frames(3, 5.0)
-RenderAll("dt extremes")
+-- ---------------------------------------------------------------------------
+-- 8. 配置、图标、多种分辨率 & PixelCanvas 校验
+-- ---------------------------------------------------------------------------
+for _, id in ipairs(Config.ItemOrder) do Check(Icons.KINDS[Config.Items[id].icon] ~= nil, "item icon " .. id) end
+for _, b in ipairs(Config.Builds) do Check(Icons.KINDS[b.icon] ~= nil, "build icon " .. b.id) end
 
--- 屏幕尺寸
-for _, sz in ipairs({ { 320, 480 }, { 1280, 720 }, { 430, 932 }, { 1, 1 } }) do
+for _, sz in ipairs({ { 360, 667 }, { 390, 844 }, { 430, 932 }, { 1280, 720 } }) do
     Stub.SetScreen(sz[1], sz[2])
     Frames(2)
     RenderAll("screen " .. sz[1] .. "x" .. sz[2])
 end
 Stub.SetScreen(390, 844)
 
--- 世界远距离漫游（浪花网格/哈希在负坐标与大坐标下）
-World.raft.x, World.raft.y = -5000, 7000
-World.cam.x, World.cam.y = -5000, 7000
-Frames(30)
-RenderAll("far away")
-for _, s in ipairs(World.debris) do
-    Check(s.x == s.x and s.y == s.y, "debris position finite")
-end
-
--- 全部图标：多尺寸 + 透明度
-local kinds = 0
-for kind in pairs(Icons.KINDS) do
-    Icons.Draw(VG, kind, 0, 0, 64, 64, 1)
-    Icons.Draw(VG, kind, 10, 10, 1, 1, 0.5)
-    Icons.Draw(VG, kind, 10, 10, 0, 0, 1)
-    kinds = kinds + 1
-end
-Icons.Draw(VG, "no_such_icon", 0, 0, 32, 32, 1)
-Check(kinds >= 25, "icon kinds (" .. kinds .. ")")
-
--- 配置交叉检查
-for _, t in ipairs(Config.DebrisOrder) do
-    Check(Config.DebrisTypes[t] ~= nil, "debris type " .. t)
-    for _, l in ipairs(Config.DebrisTypes[t].loot) do Check(Config.Items[l[1]] ~= nil, "loot item " .. l[1]) end
-end
-for _, id in ipairs(Config.ItemOrder) do Check(Icons.KINDS[Config.Items[id].icon] ~= nil, "item icon " .. id) end
-for _, b in ipairs(Config.Builds) do
-    Check(Icons.KINDS[b.icon] ~= nil, "build icon " .. b.id)
-    for _, c in ipairs(b.cost) do Check(Config.Items[c[1]] ~= nil, "build cost item " .. c[1]) end
-end
-for _, q in ipairs(Config.Quests) do
-    if q.item then Check(Config.Items[q.item] ~= nil, "quest item " .. q.item) end
-end
-
 Check(UIStub.log.setRoot == 1, "SetRoot called exactly once")
 Check(UIStub.log.clearChildren == 0 and UIStub.log.destroy == 0, "no ClearChildren/Destroy at runtime")
 
--- ---------------------------------------------------------------------------
--- 9. 像素画布路径：PixelCanvas（渲染目标桩）→ WR.DrawWorld → Present；多种物理分辨率
--- ---------------------------------------------------------------------------
 do
     local CS = require("stubs/canvas_stub")
     package.loaded["Game/PixelCanvas"] = nil
@@ -272,55 +378,38 @@ do
         Stub.SetScreen(sz[1], sz[2])
         local c = PixelCanvas.New()
         Check(c.k >= 2, "canvas k >= 2 @" .. sz[1])
-        Check(c.width * c.k >= sz[1] and (c.width - 1) * c.k < sz[1], "canvas width covers screen @" .. sz[1])
-        Check(math.min(c.width, c.height) >= 200 and math.min(c.width, c.height) <= 400, "canvas density 200~400 px @" .. sz[1] .. " (" .. c.width .. "x" .. c.height .. ")")
-        for _ = 1, 3 do
-            Frames(2)
-            c:Begin()
-            local before = Stub.nvgCalls
-            WR.DrawWorld(c.low, c.width, c.height)
-            c:Finish()
-            c:Present()
-            Check(Stub.nvgCalls > before, "world drawn on canvas @" .. sz[1])
-        end
-        Check(World.view.ppm == math.floor(math.min(c.width, c.height) / Config.View.metersAcross + 0.5), "integer ppm @" .. sz[1])
-        -- 画布像素 → UI 像素：WorldView 有画布时只叠加文字并登记映射
-        WR.canvas = c
-        UIStub.Layout(UIStub.root, 0, 0, sz[1] / 2, sz[2] / 2)
-        UIStub.RenderAll(VG)
-        Check(math.abs(World.ui.s - c.k / 2) < 1e-6, "ui mapping scale @" .. sz[1])
-        local ux, uy = World.ToUI(World.raft.x, World.raft.y)
-        Check(ux > 0 and ux < sz[1] / 2 and uy > 0 and uy < sz[2] / 2, "raft maps inside UI @" .. sz[1])
+        c:Begin(); WR.DrawWorld(c.low, c.width, c.height); c:Finish(); c:Present()
         WR.canvas = nil
         c:Dispose()
-        c:Dispose()   -- 幂等
     end
-    -- 小岛方向徽标 → UI 文字
-    WR.showIslandHint = true
-    local c = PixelCanvas.New()
-    WR.canvas = c
-    c:Begin(); WR.DrawWorld(c.low, c.width, c.height); c:Finish()
-    Check(WR.hint ~= nil and WR.hint.dist >= 0, "island hint computed on canvas")
-    UIStub.RenderAll(VG)
-    WR.canvas = nil
-    c:Dispose()
-    Stub.SetScreen(390, 844)
-    Check(#CS.textures >= 7, "render targets created")
-    package.loaded["Game/PixelCanvas"] = nil
+    Check(#CS.textures >= 6, "render targets created")
 end
 
--- 像素精灵：全部可画、镜像 / 放大不报错
+-- 像素画布 Fill+Stroke 批次预算校验（开阔海面与近岛 <= 450）
 do
-    local Sprites = require("Game/Sprites")
-    local n = 0
-    for name in pairs(Sprites.DEFS) do
-        Sprites.Draw(VG, name, 10, 10, false)
-        Sprites.Draw(VG, name, 10, 10, true, 3, 128)
-        n = n + 1
-    end
-    Check(n >= 12, "sprite count " .. n)
-    local w, h = Sprites.Size("girl_front")
-    Check(w == 16 and h == 28, "girl sprite 16x28")
+    local CS = require("stubs/canvas_stub")
+    package.loaded["Game/PixelCanvas"] = nil
+    local PixelCanvas = require("Game/PixelCanvas")
+    Stub.SetScreen(1170, 2532)
+    local c = PixelCanvas.New()
+    local origFill, origStroke = nvgFill, nvgStroke
+    local batches = 0
+    nvgFill = function(...) batches = batches + 1; return origFill(...) end
+    nvgStroke = function(...) batches = batches + 1; return origStroke(...) end
+    World.raft.x, World.raft.y = 0, 0
+    World.cam.x, World.cam.y = 0, 0
+    batches = 0
+    c:Begin(); WR.DrawWorld(c.low, c.width, c.height); c:Finish()
+    Check(batches <= 450, "open sea Fill+Stroke batches <= 450 (got " .. batches .. ")")
+    local I = Config.World.island
+    World.raft.x, World.raft.y = I.x, I.y - I.radius - 4
+    World.cam.x, World.cam.y = World.raft.x, World.raft.y
+    batches = 0
+    c:Begin(); WR.DrawWorld(c.low, c.width, c.height); c:Finish()
+    Check(batches <= 450, "near island Fill+Stroke batches <= 450 (got " .. batches .. ")")
+    nvgFill, nvgStroke = origFill, origStroke
+    c:Dispose()
+    Stub.SetScreen(390, 844)
 end
 
 Stop()

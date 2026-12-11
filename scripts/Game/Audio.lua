@@ -1,7 +1,6 @@
 -- ============================================================================
 -- Game/Audio.lua · BGM + 音效（同名音效 60ms 节流，4 路音源轮转）
 -- 首次用户点击（标题页“开始漂流”）后才启动 BGM，符合移动端音频解锁规则。
--- 资源为 devtools/gen_placeholder_audio.py 生成的占位音，正式版同名替换即可。
 -- ============================================================================
 
 local Prefs = require("Game/Prefs")
@@ -9,11 +8,17 @@ local Prefs = require("Game/Prefs")
 local Audio = {}
 
 local SFX = {
-    click  = "audio/sfx_click.wav",
-    throw  = "audio/sfx_throw.wav",
-    splash = "audio/sfx_splash.wav",
-    pickup = "audio/sfx_pickup.wav",
-    quest  = "audio/sfx_quest.wav",
+    click   = "audio/sfx_click.wav",
+    throw   = "audio/sfx_throw.wav",
+    splash  = "audio/sfx_splash.wav",
+    pickup  = "audio/sfx_pickup.wav",
+    quest   = "audio/sfx_quest.wav",
+    bite    = "audio/sfx_bite.wav",
+    build   = "audio/sfx_build.wav",
+    shark   = "audio/sfx_shark.wav",
+    hit     = "audio/sfx_hit.wav",
+    harvest = "audio/sfx_harvest.wav",
+    levelup = "audio/sfx_levelup.wav",
 }
 local BGM = "audio/bgm_ocean.wav"
 local THROTTLE = 0.06

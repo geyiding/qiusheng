@@ -1,5 +1,5 @@
 -- ============================================================================
--- Game/Prefs.lua · 独立偏好文件（音乐/音效开关），与游戏存档分离
+-- Game/Prefs.lua · 独立偏好文件（音乐/音效/悠闲模式/已读公告），与主存档分离
 -- 标题页与任意存档下都能随时静音并立即生效（规范 §8.3 独立偏好文件）。
 -- ============================================================================
 
@@ -9,7 +9,12 @@ local Prefs = {}
 
 local FILE_NAME = "prefs.json"
 
-Prefs.data = { music = true, sfx = true }
+Prefs.data = {
+    music = true,
+    sfx = true,
+    casualMode = false,
+    seenUpdateNoteId = "",
+}
 
 function Prefs.Load()
     local ok, err = pcall(function()
@@ -22,6 +27,8 @@ function Prefs.Load()
         if okDecode and type(t) == "table" then
             if type(t.music) == "boolean" then Prefs.data.music = t.music end
             if type(t.sfx) == "boolean" then Prefs.data.sfx = t.sfx end
+            if type(t.casualMode) == "boolean" then Prefs.data.casualMode = t.casualMode end
+            if type(t.seenUpdateNoteId) == "string" then Prefs.data.seenUpdateNoteId = t.seenUpdateNoteId end
         end
     end)
     if not ok then print("[Prefs] load failed:", err) end

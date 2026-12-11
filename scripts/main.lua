@@ -1,18 +1,5 @@
 -- ============================================================================
--- 海上求生 · Demo 入口（2D 俯视 · 美术定调版）
--- 竖屏 (portrait) 配置见 .project/project.json -> taptap_publish.screen_orientation
---
--- 模块分工（详见 docs/策划方案.md §9 技术架构）：
---   Game/Config       全部数值、调色板、文案（数据驱动）
---   Game/State        玩家数据 + 任务 + 事件总线（纯 Lua）
---   Game/World        2D 海面世界逻辑：木筏、漂流物、打捞、镜头（纯 Lua）
---   Game/WorldRender  像素画绘制世界（画在 PixelCanvas 低分辨率画布上，位于 HUD 之下）
---   Game/PixelCanvas  低分辨率渲染目标 + 整数倍最近邻上屏（像素画的“像素感”来源）
---   Game/Sprites      手点像素精灵（主角、小猫、海鸥…）
---   Game/Hud          HUD / 弹窗 / 标题页
---   Game/Widgets      自定义控件：属性条、摇杆、圆按钮、特效层
---   Game/Icons        程序化图标
---   Game/Audio        BGM + 音效；Game/Prefs 音乐/音效偏好
+-- 海上求生 · 入口（2D 俯视像素海面 + 像素航海暖木风 UI）
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
@@ -24,14 +11,14 @@ local Hud = require("Game/Hud")
 local Audio = require("Game/Audio")
 local Prefs = require("Game/Prefs")
 local PixelCanvas = require("Game/PixelCanvas")
+local Save = require("Game/Save")
+local AdService = require("Game/AdService")
+local Island = require("Game/Island")
 
 local scene_ = nil
 local canvas_ = nil
 local guideTimer_ = 0
 
--- ---------------------------------------------------------------------------
--- 任务 → 世界引导（例如“食用椰子”时保证附近漂来椰子；“驶向小岛”时显示方向指示）
--- ---------------------------------------------------------------------------
 local function ApplyQuestGuide()
     local q = Config.Quests[State.data.quest]
     if not q then return end
@@ -40,7 +27,7 @@ local function ApplyQuestGuide()
     elseif q.type ~= "use" then
         World.ClearBoost()
     end
-    WorldRender.showIslandHint = (q.type == "reach" or q.type == "none")
+    WorldRender.showIslandHint = (q.type == "reach" or q.type == "none" or (State.data.quest >= 10))
 end
 
 function Start()
@@ -51,7 +38,6 @@ function Start()
 
     Prefs.Load()
 
-    -- 场景只用于挂音源（世界由 NanoVG 画在像素画布上；画布自带一个只显示画面的正交视口）
     scene_ = Scene()
     Audio.Init(scene_)
 
@@ -64,7 +50,6 @@ function Start()
     })
     print("[main] UI ready, screen=" .. graphics:GetWidth() .. "x" .. graphics:GetHeight() .. " dpr=" .. tostring(graphics:GetDPR()))
 
-    -- 像素画布：失败（如渲染目标不可用）时 WorldView 退回到 UI 上下文里放大绘制，玩法不受影响
     local ok, c = pcall(PixelCanvas.New)
     if ok and c then
         canvas_ = c
@@ -88,7 +73,18 @@ function Start()
     }, WorldRender.View({}))
 
     State.On("quest", function() ApplyQuestGuide() end)
+    State.On("questDone", function() Save.SaveLocal() end)
+    State.On("level", function() Save.SaveLocal() end)
+    State.On("build", function() Save.SaveLocal() end)
+    State.On("dayPhase", function(day)
+        if day % Config.Merchant.intervalDay == 0 and not State.data.merchant.active then
+            Island.SpawnMerchant()
+            Hud.Toast("海上商人小船靠过来了！", "info")
+        end
+    end)
+
     ApplyQuestGuide()
+    Save.StartupSync()
 
     SubscribeToEvent("Update", "HandleUpdate")
     print("=== [海上求生] Start complete ===")
@@ -96,16 +92,18 @@ end
 
 function HandleUpdate(eventType, eventData)
     local dt = eventData["TimeStep"]:GetFloat()
-    if dt > 0.05 then dt = 0.05 end   -- 切后台回来等长帧：钳制，避免穿模/瞬间饿死
+    if dt > 0.05 then dt = 0.05 end
 
     local blocking = Hud.IsBlocking() or State.data.dead
     local mx, my = 0, 0
     if not blocking then mx, my = Hud.GetMove() end
-    World.Update(dt, mx, my)
+    World.Update(dt, mx, my, State.playing and not blocking)
     State.SetIslandDist(World.islandDist)
     if not blocking then State.Tick(dt) end
 
-    Hud.SetSalvageReady(World.HasTargetInRange() and not blocking)
+    local actKind = World.GetContextAction()
+    local glow = (not blocking) and (World.HasTargetInRange() or actKind ~= "salvage")
+    Hud.SetSalvageReady(glow)
 
     guideTimer_ = guideTimer_ + dt
     if guideTimer_ > 4 then
@@ -113,11 +111,12 @@ function HandleUpdate(eventType, eventData)
         ApplyQuestGuide()
     end
 
+    AdService.Update(dt)
+    Save.Update(dt, State.playing and not blocking)
     Audio.Update(dt)
     Hud.Update(dt)
 end
 
---- 像素画布：先在低分辨率渲染目标上画世界
 function HandleWorldDraw()
     local c = canvas_
     if not c then return end
@@ -126,12 +125,12 @@ function HandleWorldDraw()
     c:Finish()
 end
 
---- 像素画布上屏（画面由全屏四边形最近邻采样显示）
 function HandleWorldPresent()
     if canvas_ then canvas_:Present() end
 end
 
 function Stop()
+    if State.playing then Save.SaveLocal() end
     if canvas_ then
         canvas_:Dispose()
         canvas_ = nil
