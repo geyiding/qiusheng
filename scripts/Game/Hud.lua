@@ -214,7 +214,7 @@ local function MakePureGrid(cols, rows, onCellClick)
                 children = { lock },
             })
             local panel = UI.Panel({
-                flexGrow = 1, flexBasis = 0, flexShrink = 1, height = 62,
+                flexGrow = 1, flexBasis = 0, flexShrink = 1, aspectRatio = 1,
                 flexDirection = "column", alignItems = "center", justifyContent = "center",
                 onClick = function(_, e)
                     StopEvent(e)
@@ -226,12 +226,12 @@ local function MakePureGrid(cols, rows, onCellClick)
             rowKids[#rowKids + 1] = panel
         end
         rowPanels[#rowPanels + 1] = UI.Panel({
-            width = "100%", height = 62, flexShrink = 0,
+            width = "100%", flexShrink = 0,
             flexDirection = "row", gap = 6, children = rowKids,
         })
     end
     local container = UI.Panel({
-        width = "100%", height = rows * 62 + (rows - 1) * 6, flexShrink = 0,
+        width = "100%", flexShrink = 0,
         flexDirection = "column", gap = 6, children = rowPanels,
     })
     return container, cells, total
@@ -379,7 +379,7 @@ local function BuildBag()
 
     bag_.dIcon = Widgets.Icon({ kind = "wood", size = 62 })
     bag_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
-    bag_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", height = 36, whiteSpace = "normal", lineHeight = 1.25, overflow = "hidden" })
+    bag_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 18, whiteSpace = "normal", lineHeight = 1.25 })
     bag_.actBtn = UIKit.Button({
         text = "食用", variant = "gold", width = 82, height = 38, fontSize = 15,
         onClick = function()
@@ -423,7 +423,7 @@ local function BuildBag()
     })
 
     local detailDock = UI.Panel({
-        width = "100%", height = 82, flexShrink = 0, overflow = "hidden",
+        width = "100%", flexShrink = 0,
         flexDirection = "row", alignItems = "center", gap = 10,
         children = {
             artStage,
@@ -436,7 +436,7 @@ local function BuildBag()
     })
 
     MakePopup("bag", "背包", { bag_.tabBar, bag_.capLbl, gridPanel, bag_.pageBar, UIKit.Divider(), detailDock }, {
-        height = 492,
+        height = 560,
         gap = 6,
         onOpen = RefreshBag,
     })
