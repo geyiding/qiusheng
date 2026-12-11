@@ -461,23 +461,55 @@ def layout_node(w, x: float, y: float, pw: float, ph: float, parent_w_hint=None,
     if min_w is not None:
         lw = max(lw, min_w)
 
+    ar = prop(w, "aspectRatio")
+    if isinstance(ar, (int, float)) and ar > 0 and lh is None and lw is not None:
+        lh = lw / float(ar)
+
     inner_w = max(0.0, lw - pad_l - pad_r)
     if lh is None and parent_h_hint is not None:
         lh = parent_h_hint
     if lh is None:
-        total_h = 0.0
-        max_kid_h = 0.0
-        for c in in_flow:
-            layout_node(c, 0, 0, inner_w, ph)
-            kh = float(c.layout["h"])
-            if flex_dir == "column":
-                total_h += kh
-            else:
-                max_kid_h = max(max_kid_h, kh)
-        if flex_dir == "column":
-            lh = pad_t + pad_b + total_h + max(0, len(in_flow) - 1) * gap
-        else:
+        if flex_dir == "row" and any(float(prop(c, "flexGrow") or 0) > 0 for c in in_flow):
+            fixed_row = max(0, len(in_flow) - 1) * gap
+            grow_sum = 0.0
+            r_specs = []
+            for c in in_flow:
+                fg = float(prop(c, "flexGrow") or 0)
+                fb = prop(c, "flexBasis")
+                if fg > 0:
+                    grow_sum += fg
+                    base = float(fb) if isinstance(fb, (int, float)) else 0.0
+                    fixed_row += base
+                    r_specs.append((c, fg, base))
+                else:
+                    layout_node(c, 0, 0, inner_w, ph)
+                    kw = float(c.layout["w"])
+                    fixed_row += kw
+                    r_specs.append((c, 0.0, kw))
+            extra_row = max(0.0, inner_w - fixed_row)
+            max_kid_h = 0.0
+            for c, fg, base in r_specs:
+                cw = base + (extra_row * fg / grow_sum if (fg > 0 and grow_sum > 0) else 0.0)
+                layout_node(c, 0, 0, cw, ph, parent_w_hint=(cw if fg > 0 else None))
+                max_kid_h = max(max_kid_h, float(c.layout["h"]))
             lh = pad_t + pad_b + max_kid_h
+        else:
+            total_h = 0.0
+            max_kid_h = 0.0
+            for c in in_flow:
+                layout_node(c, 0, 0, inner_w, ph)
+                kh = float(c.layout["h"])
+                if flex_dir == "column":
+                    total_h += kh
+                else:
+                    max_kid_h = max(max_kid_h, kh)
+            if flex_dir == "column":
+                lh = pad_t + pad_b + total_h + max(0, len(in_flow) - 1) * gap
+            else:
+                lh = pad_t + pad_b + max_kid_h
+    min_h = resolve_len(prop(w, "minHeight"), ph, None)
+    if min_h is not None:
+        lh = max(lh, min_h)
 
     inner_h = max(0.0, lh - pad_t - pad_b)
 
@@ -785,6 +817,11 @@ def main():
     Build.Place("purifier", 2, 0)
     Build.Place("planter", -1, 1)
     Build.Place("lantern", 0, -1)
+    local Island = require("Game/Island")
+    local World = require("Game/World")
+    Island.SpawnMerchant()
+    World.merchantPos.x = World.raft.x + 3.2
+    World.merchantPos.y = World.raft.y + 1.8
     local fn = _G["HandleUpdate"]
     for i = 1, 25 do fn("Update", require("stubs/engine_stub").EventData(0.016)) end
     """)
@@ -792,9 +829,12 @@ def main():
     root = Hud._GetRoot()
     shots = [
         ("hud", None, [(390, 844, "qa_hud_390x844.png"), (360, 667, "qa_hud_360x667.png")]),
+        ("status", "status", [(390, 844, "qa_status_390x844.png"), (360, 667, "qa_status_360x667.png")]),
+        ("goals", "journal", [(390, 844, "qa_goals_390x844.png"), (360, 667, "qa_goals_360x667.png")]),
+        ("merchant", "merchant", [(390, 844, "qa_merchant_390x844.png"), (360, 667, "qa_merchant_360x667.png")]),
         ("settings", "settings", [(390, 844, "qa_settings_390x844.png"), (360, 667, "qa_settings_360x667.png")]),
         ("bag", "bag", [(390, 844, "qa_bag_390x844.png"), (360, 667, "qa_bag_360x667.png")]),
-        ("build", "build", [(390, 844, "qa_build_390x844.png")]),
+        ("build", "build", [(390, 844, "qa_build_390x844.png"), (360, 667, "qa_build_360x667.png")]),
         ("reset", "reset1", [(390, 844, "qa_reset_confirm_390x844.png")]),
     ]
 

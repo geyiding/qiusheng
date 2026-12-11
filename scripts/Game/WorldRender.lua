@@ -1302,32 +1302,86 @@ end
 -- ===========================================================================
 -- 9b. 扩建地基 + 甲板设施 + 建造幽灵网格 + 钓鱼 / 鲨鱼 / 商船 / 昼夜天气
 -- ===========================================================================
+local EXTRA_COLS = {
+    RGBA(P.outline), RGBA(P.bambooSide), RGBA(P.bamboo),
+    RGBA(P.bambooDark), RGBA(P.bambooHi), RGBA(P.wood), RGBA(P.stripe),
+}
+
 local function DrawExtraTiles(vg)
     local r = World.raft
     local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
     local cell = floor(Config.Raft.gridSize * ppm_ + 0.5)
     local half = floor(cell * 0.5)
+    local hasExtra = false
+    rbReset(7)
     for _, tile in pairs(State.data.raft.tiles) do
         if not Build.IsCoreTile(tile.gx, tile.gy) then
+            hasExtra = true
             local lx, ly = Build.GridToLocal(tile.gx, tile.gy)
             local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
             sy = sy + bob
             local x0, y0 = sx - half, sy - half
-            Rect(vg, x0 - 1, y0 - 1, cell + 2, cell + 4, P.outline)
-            Rect(vg, x0, y0 + cell, cell, 2, P.bambooSide)
-            Rect(vg, x0, y0, cell, cell, P.bamboo)
+            rbAdd(1, x0 - 1, y0 - 1, cell + 2, cell + 4)
+            rbAdd(2, x0, y0 + cell, cell, 2)
+            rbAdd(3, x0, y0, cell, cell)
             for cx = x0 + 4, x0 + cell - 4, 6 do
-                Rect(vg, cx, y0, 1, cell, P.bambooDark)
-                Rect(vg, cx + 1, y0, 1, cell, P.bambooHi)
+                rbAdd(4, cx, y0, 1, cell)
+                rbAdd(5, cx + 1, y0, 1, cell)
             end
-            Rect(vg, x0, y0 + 2, cell, 3, P.wood)
-            Rect(vg, x0, y0 + cell - 5, cell, 3, P.wood)
-            -- 血量受损提示
+            rbAdd(6, x0, y0 + 2, cell, 3)
+            rbAdd(6, x0, y0 + cell - 5, cell, 3)
             if (tile.hp or 100) < 100 then
                 local kw = floor((cell - 4) * max(0.1, (tile.hp or 100) / 100))
-                Rect(vg, x0 + 2, y0 + cell - 3, kw, 2, P.stripe)
+                rbAdd(7, x0 + 2, y0 + cell - 3, kw, 2)
             end
         end
+    end
+    if hasExtra then rbFlush(vg, 7, EXTRA_COLS) end
+end
+
+local FAC_COLS = {
+    RGBA(P.outline), RGBA(P.rockDark), RGBA(P.rock), RGBA(P.flame),
+    RGBA(P.wood), RGBA(P.woodHi), RGBA(P.woodDark), RGBA(P.soil), RGBA(P.soilWet),
+    RGBA(P.grassHi), RGBA(P.leafGreen), RGBA(P.gold), RGBA(P.metal),
+    RGBA(P.canvas), RGBA(P.stripe), RGBA(P.rope), RGBA(P.metalHi),
+}
+
+local function AddFacBox(f, sx, sy, s, hs)
+    local id = f.id
+    if id == "grill" or id == "smelter" or id == "stew_pot" then
+        rbAdd(1, sx - hs - 1, sy - hs - 1, s + 2, s + 2)
+        rbAdd(2, sx - hs, sy - hs, s, s)
+        rbAdd((f.state == "working") and 4 or 3, sx - hs + 2, sy - hs + 2, s - 4, s - 4)
+    elseif id == "planter" or id == "greenhouse" then
+        rbAdd(1, sx - hs - 1, sy - hs - 1, s + 2, s + 2)
+        rbAdd(5, sx - hs, sy - hs, s, s)
+        rbAdd(f.watered and 9 or 8, sx - hs + 2, sy - hs + 2, s - 4, s - 4)
+        if f.crop then
+            local _, st = Facilities.GetCropProgress(f)
+            local bi = (st >= 4) and 12 or ((st >= 3) and 10 or 11)
+            local sz = st + 1
+            rbAdd(bi, sx - sz, sy - sz - 2, sz * 2, sz * 2)
+        end
+    elseif id == "lantern" then
+        rbAdd(1, sx - 2, sy - 10, 4, 10)
+        rbAdd(5, sx - 1, sy - 9, 2, 8)
+        rbAdd(12, sx - 3, sy - 12, 6, 5)
+    elseif id == "workbench" or id == "loom" then
+        rbAdd(1, sx - hs - 1, sy - hs, s + 2, s)
+        rbAdd(6, sx - hs, sy - hs + 1, s, s - 2)
+        rbAdd(13, sx - hs + 2, sy - hs + 3, 4, 3)
+    elseif id == "bed" or id == "hammock" then
+        rbAdd(1, sx - hs - 1, sy - hs, s + 2, s)
+        rbAdd(14, sx - hs, sy - hs + 1, s, s - 2)
+        rbAdd(15, sx - hs + 1, sy - hs + 2, s - 2, 4)
+    elseif id == "coop" or id == "beehive" then
+        rbAdd(1, sx - hs - 1, sy - hs - 2, s + 2, s + 2)
+        rbAdd((id == "beehive") and 12 or 5, sx - hs, sy - hs - 1, s, s)
+        rbAdd(7, sx - hs - 1, sy - hs - 4, s + 2, 4)
+    else
+        rbAdd(1, sx - 5, sy - 5, 10, 10)
+        rbAdd((id == "parasol") and 15 or 16, sx - 4, sy - 4, 8, 8)
+        rbAdd(17, sx - 2, sy - 2, 4, 4)
     end
 end
 
@@ -1343,55 +1397,9 @@ local function DrawFacilitySprite(vg, f, sx, sy)
         DrawBucket(vg, sx, sy)
         Rect(vg, sx - 5, sy - 11, 10, 2, P.glass)
         if id == "rain_catcher" then Rect(vg, sx - 6, sy - 13, 12, 2, P.metal) end
-    elseif id == "grill" or id == "smelter" or id == "stew_pot" then
-        Rect(vg, sx - hs - 1, sy - hs - 1, s + 2, s + 2, P.outline)
-        Rect(vg, sx - hs, sy - hs, s, s, P.rockDark)
-        Rect(vg, sx - hs + 2, sy - hs + 2, s - 4, s - 4, (f.state == "working") and P.flame or P.rock)
-        if id == "stew_pot" then Ell(vg, sx, sy - 2, 5, 4, P.metalDark) end
-    elseif id == "planter" or id == "greenhouse" then
-        Rect(vg, sx - hs - 1, sy - hs - 1, s + 2, s + 2, P.outline)
-        Rect(vg, sx - hs, sy - hs, s, s, P.wood)
-        Rect(vg, sx - hs + 2, sy - hs + 2, s - 4, s - 4, f.watered and P.soilWet or P.soil)
-        if f.crop then
-            local _, st = Facilities.GetCropProgress(f)
-            local col = (st >= 4) and P.gold or ((st >= 3) and P.grassHi or P.leafGreen)
-            local sz = st + 1
-            Rect(vg, sx - sz, sy - sz - 2, sz * 2, sz * 2, col)
-        end
-        if id == "greenhouse" then
-            Rect(vg, sx - hs, sy - hs - 4, s, 4, P.glass, 165)
-        end
-    elseif id == "lantern" then
-        Rect(vg, sx - 2, sy - 10, 4, 10, P.outline)
-        Rect(vg, sx - 1, sy - 9, 2, 8, P.wood)
-        Rect(vg, sx - 3, sy - 12, 6, 5, P.gold)
-    elseif id == "workbench" or id == "loom" then
-        Rect(vg, sx - hs - 1, sy - hs, s + 2, s, P.outline)
-        Rect(vg, sx - hs, sy - hs + 1, s, s - 2, P.woodHi)
-        Rect(vg, sx - hs + 2, sy - hs + 3, 4, 3, P.metal)
-    elseif id == "bed" or id == "hammock" then
-        Rect(vg, sx - hs - 1, sy - hs, s + 2, s, P.outline)
-        Rect(vg, sx - hs, sy - hs + 1, s, s - 2, P.canvas)
-        Rect(vg, sx - hs + 1, sy - hs + 2, s - 2, 4, P.stripe)
-    elseif id == "coop" or id == "beehive" then
-        Rect(vg, sx - hs - 1, sy - hs - 2, s + 2, s + 2, P.outline)
-        Rect(vg, sx - hs, sy - hs - 1, s, s, (id == "beehive") and P.gold or P.wood)
-        Rect(vg, sx - hs - 1, sy - hs - 4, s + 2, 4, P.woodDark)
     else
-        -- net / anchor / shark_fence / sprinkler / parasol
-        Rect(vg, sx - 5, sy - 5, 10, 10, P.outline)
-        Rect(vg, sx - 4, sy - 4, 8, 8, (id == "parasol") and P.stripe or P.rope)
-        Rect(vg, sx - 2, sy - 2, 4, 4, P.metalHi)
-    end
-    -- 工作/成熟头顶像素进度条
-    if f.state == "working" then
-        local k = min(1, (f.timer or 0) / max(1, f.duration or 1))
-        Rect(vg, sx - 8, sy - 16, 16, 3, P.outline)
-        Rect(vg, sx - 7, sy - 15, floor(14 * k), 1, P.gold)
-    elseif f.state == "ready" then
-        local bob = floor(sin(t_ * 5) + 0.5)
-        Rect(vg, sx - 3, sy - 18 + bob, 6, 6, P.outline)
-        Rect(vg, sx - 2, sy - 17 + bob, 4, 4, P.gold)
+        if id == "stew_pot" then Ell(vg, sx, sy - 2, 5, 4, P.metalDark) end
+        if id == "greenhouse" then Rect(vg, sx - hs, sy - hs - 4, s, 4, P.glass, 165) end
     end
 end
 
@@ -1408,6 +1416,30 @@ local function DrawBuiltFacilities(vg)
     if n > 1 then
         table.sort(facDrawBuf_, function(a, b) return a.gy > b.gy end)
     end
+    local s = max(10, floor(0.68 * ppm_))
+    local hs = floor(s * 0.5)
+    -- 合批绘制常规矩形设施与头顶工作/成熟进度标识
+    rbReset(#FAC_COLS)
+    for i = 1, n do
+        local f = facDrawBuf_[i]
+        local id = f.id
+        local lx, ly = Build.GridToLocal(f.gx, f.gy)
+        local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
+        sy = sy + bob
+        if id ~= "chest" and id ~= "sail" and id ~= "purifier" and id ~= "rain_catcher" then
+            AddFacBox(f, sx, sy, s, hs)
+        end
+        if f.state == "working" then
+            local k = min(1, (f.timer or 0) / max(1, f.duration or 1))
+            rbAdd(1, sx - 8, sy - 16, 16, 3)
+            rbAdd(12, sx - 7, sy - 15, floor(14 * k), 1)
+        elseif f.state == "ready" then
+            local pb = floor(sin(t_ * 5) + 0.5)
+            rbAdd(1, sx - 3, sy - 18 + pb, 6, 6)
+            rbAdd(12, sx - 2, sy - 17 + pb, 4, 4)
+        end
+    end
+    rbFlush(vg, #FAC_COLS, FAC_COLS)
     for i = 1, n do
         local f = facDrawBuf_[i]
         local lx, ly = Build.GridToLocal(f.gx, f.gy)
@@ -1468,21 +1500,49 @@ local function DrawShark(vg)
     end
 end
 
+local BOAT_COLS = {
+    RGBA(P.outline), RGBA(P.woodDark), RGBA(P.wood),
+    RGBA(P.woodHi), RGBA(P.stripe), RGBA(P.canvas), RGBA(P.gold),
+}
+
 local function DrawMerchantBoat(vg)
     if not State.data.merchant.active then return end
     local sx, sy = World.ToScreen(World.merchantPos.x, World.merchantPos.y)
-    if not OnScreen(sx, sy, 40) then return end
+    if not OnScreen(sx, sy, 48) then return end
     local bob = floor(sin(t_ * 1.5 + 1) * 1.2 + 0.5)
     sy = sy + bob
-    Ell(vg, sx + 2, sy + 4, 22, 10, P.shadow, 90)
-    Rect(vg, sx - 20, sy - 8, 40, 16, P.outline)
-    Rect(vg, sx - 19, sy - 7, 38, 14, P.wood)
-    Rect(vg, sx - 17, sy - 5, 34, 10, P.woodHi)
-    -- 货篷 + 灯笼
-    Rect(vg, sx - 12, sy - 14, 24, 6, P.stripe)
-    Rect(vg, sx - 12, sy - 11, 24, 2, P.canvas)
-    Glow(vg, sx + 14, sy - 8, 2, 14, P.lantern, 140)
-    Rect(vg, sx + 12, sy - 10, 4, 4, P.gold)
+    -- 水面波纹与投影
+    StrokeEll(vg, sx, sy + 2, 25, 12, P.foam, 125)
+    Ell(vg, sx + 2, sy + 4, 24, 11, P.shadow, 95)
+    -- 木船船身 + 货篷 + 货箱 + 灯笼（一次合批）
+    rbReset(7)
+    rbAdd(1, sx - 21, sy - 9, 42, 18)
+    rbAdd(2, sx - 20, sy - 8, 40, 16)
+    rbAdd(3, sx - 18, sy - 6, 36, 12)
+    rbAdd(4, sx - 16, sy - 5, 32, 9)
+    rbAdd(1, sx - 15, sy - 16, 20, 8)
+    rbAdd(5, sx - 14, sy - 15, 18, 6)
+    rbAdd(6, sx - 14, sy - 12, 18, 2)
+    rbAdd(1, sx + 7, sy - 10, 8, 7)
+    rbAdd(3, sx + 8, sy - 9, 6, 5)
+    rbAdd(7, sx + 16, sy - 8, 4, 4)
+    rbFlush(vg, 7, BOAT_COLS)
+    Glow(vg, sx + 18, sy - 6, 2, 16, P.lantern, 145)
+    -- 海上商人「老海叔」（面向玩家木筏，挥手致意）
+    local flip = World.raft.x < World.merchantPos.x
+    local mx, my = sx - 3, sy + 2
+    local breathe = (sin(t_ * 2.2) > 0.35) and 1 or 0
+    local wave = floor(sin(t_ * 4.5) * 1.5 + 0.5)
+    Sprites.DrawFeet(vg, "merchant", mx, my + breathe, flip)
+    local armX = flip and (mx - 10) or (mx + 6)
+    Sprites.Draw(vg, "merchant_arm_wave", armX, my - 19 + breathe + wave, flip)
+    -- 靠近时头顶金色交易气泡提示
+    if World.NearMerchant() then
+        local bx, by = mx, my - 30 - floor(abs(sin(t_ * 3)) * 2 + 0.5)
+        Ell(vg, bx, by, 6, 6, P.outline)
+        Ell(vg, bx, by, 5, 5, P.gold)
+        Rect(vg, bx - 1, by - 3, 2, 6, P.goldDeep)
+    end
 end
 
 local function DrawDayNightWeather(vg)

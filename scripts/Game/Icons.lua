@@ -317,7 +317,11 @@ local DRAW = {
     compass = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(238, 198, 118), C(172, 116, 48), "diamond") end,
     shark = function(vg, cx, cy, s) fishShape(vg, cx, cy, s, C(98, 128, 160), C(48, 72, 102)) end,
     order = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(244, 226, 180), C(206, 172, 114), "diamond") end,
-    merchant = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(244, 168, 76), C(196, 104, 34), "circle") end,
+    merchant = function(vg, cx, cy, s)
+        local sw, sh = Sprites.Size("merchant_bust")
+        local sc = s / math.max(sw, sh)
+        Sprites.Draw(vg, "merchant_bust", cx - sw * sc * 0.5, cy - sh * sc * 0.45, false, sc)
+    end,
     island = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(110, 206, 102), C(56, 146, 68), "circle") end,
     dive = function(vg, cx, cy, s) roundBadge(vg, cx, cy, s, C(82, 194, 236), C(26, 112, 178), "circle") end,
     gather = leaf,

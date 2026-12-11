@@ -101,8 +101,8 @@ function HandleUpdate(eventType, eventData)
     State.SetIslandDist(World.islandDist)
     if not blocking then State.Tick(dt) end
 
-    local actKind = World.GetContextAction()
-    local glow = (not blocking) and (World.HasTargetInRange() or actKind ~= "salvage")
+    local _, _, _, primaryReady = World.GetPrimaryAction()
+    local glow = (not blocking) and primaryReady
     Hud.SetSalvageReady(glow)
 
     guideTimer_ = guideTimer_ + dt

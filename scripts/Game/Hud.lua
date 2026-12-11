@@ -37,7 +37,8 @@ local root_, fx_, joy_
 local bars_ = {}
 local resLabels_, resIcons_ = {}, {}
 local lvLabel_, avatarBox_, dayLabel_, questPanel_, questTitle_, questDesc_, questCheck_
-local btnMain_, btnMainLbl_, btnBag_, btnBuild_, btnFish_, btnGear_, btnMap_
+local btnMain_, btnMainLbl_, interactCol_, btnInteract_, btnInteractLbl_, btnBag_, btnBuild_, btnFish_, btnGear_, btnMap_
+local guideBar_, guideLbl_
 local buildBar_, buildBarLbl_, fishBar_, fishBarTitle_, tensionBar_, fishHoldBtn_
 local popups_ = {}
 local openPopup_ = nil
@@ -50,6 +51,7 @@ local suppressInv_ = false
 local questText_ = ""
 local dayText_ = ""
 local mainActionKind_, mainActionText_ = "salvage", "打捞"
+local interactKind_, interactText_ = nil, nil
 local activeFac_ = nil
 
 local TITLE_BG  = { 10, 56, 108, 210 }
@@ -896,18 +898,151 @@ local function BuildFacilityPopup()
 end
 
 -- ---------------------------------------------------------------------------
--- 4. 海图 / 图鉴 / 订单（4 选项卡，0px 跳变）
+-- 4. 航海志（目标 / 海图 / 鱼鉴 / 农鉴 / 订单，5 选项卡，0px 跳变）
 -- ---------------------------------------------------------------------------
-local J_TABS = { "海图", "鱼鉴", "作物", "订单" }
-local jrn_ = { tab = 1, cells = {}, orderRows = {}, selIdx = 1, entries = {} }
+local J_TABS = { "目标", "海图", "鱼鉴", "农鉴", "订单" }
+local jrn_ = { tab = 1, cells = {}, orderRows = {}, mileRows = {}, selIdx = 1, entries = {} }
+
+local function OpenJournalTab(tabIdx)
+    jrn_.tab = tabIdx or 1
+    jrn_.selIdx = 1
+    if jrn_.tabBar then jrn_.tabBar:SetActive(jrn_.tab) end
+    OpenPopup("journal")
+end
+
+local function PerformInteract()
+    local kind = World.GetInteractAction()
+    if kind == "gather" then
+        local ok, loot = Island.GatherNearest()
+        if ok and loot and loot[1] then
+            Audio.Play("harvest")
+            Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
+        end
+    elseif kind == "leave_island" then
+        World.LeaveIsland()
+        Toast("已返回木筏")
+    elseif kind == "shark" then
+        local ok, res = Shark.Hit()
+        if ok then
+            Audio.Play("hit")
+            Toast(res == "repelled" and "成功击退鲨鱼！" or "击中鲨鱼！", "success")
+        end
+    elseif kind == "island" then
+        local isl = World.NearIsland()
+        World.EnterIsland(isl and isl.id or "near_1")
+        Toast("登上 " .. (isl and isl.name or "小岛"), "success")
+    elseif kind == "dive" then
+        local idx = World.NearWreck()
+        if idx and Island.StartDive(idx) then
+            OpenPopup("dive")
+        else
+            Toast("沉船近期已搜刮")
+        end
+    elseif kind == "merchant" then
+        OpenPopup("merchant")
+    elseif kind == "collect" or kind == "facility" then
+        local fac = World.GetActiveFacility()
+        if fac then
+            activeFac_ = fac
+            OpenPopup("facility")
+        end
+    else
+        Toast("附近没有可交互目标")
+    end
+end
+
+local function RunQuestGuide()
+    local q = Config.Quests[State.data.quest]
+    if not q then return end
+    local g = q.guide
+    if g == "bag_food" then
+        bag_.catIdx = 2; bag_.page = 1; bag_.selIdx = 1
+        if bag_.tabBar then bag_.tabBar:SetActive(2) end
+        OpenPopup("bag")
+    elseif g == "build" then
+        local tab = (q.type == "vehicle") and 4 or 1
+        build_.catIdx = tab; build_.page = 1; build_.selIdx = 1
+        if build_.tabBar then build_.tabBar:SetActive(tab) end
+        OpenPopup("build")
+    elseif g == "build_fac" then
+        build_.catIdx = 2; build_.page = 1; build_.selIdx = 1
+        if build_.tabBar then build_.tabBar:SetActive(2) end
+        OpenPopup("build")
+    elseif g == "fish" then
+        if openPopup_ then ClosePopup() end
+        if World.mode ~= "ocean" then Toast("先返回木筏再钓鱼"); return end
+        local ok, reason = World.StartFishing()
+        if ok then
+            fishBarTitle_:SetText("等待鱼儿上钩……")
+            fishBar_:Show()
+        elseif reason == "no_rod" then
+            Toast("请先在背包制作页打造鱼竿")
+        else
+            Toast(q.hint or TX.busy)
+        end
+    elseif g == "interact" then
+        if openPopup_ then ClosePopup() end
+        if World.GetInteractAction() then
+            PerformInteract()
+        else
+            if interactCol_ and interactCol_:IsVisible() then Bounce(interactCol_, 1.15) end
+            Toast(q.hint or "靠近目标后点击交互键")
+        end
+    elseif g == "journal" then
+        OpenJournalTab((q.type == "order") and 5 or 2)
+    else
+        if openPopup_ then ClosePopup() end
+        if btnMain_ then Bounce(btnMain_, 1.15) end
+        Toast(q.hint or "划船靠近漂流物点击打捞")
+    end
+end
 
 local function RefreshJournal()
-    local isCodex = (jrn_.tab == 2 or jrn_.tab == 3)
-    jrn_.mapBox:SetVisible(jrn_.tab == 1)
+    local isCodex = (jrn_.tab == 3 or jrn_.tab == 4)
+    jrn_.goalBox:SetVisible(jrn_.tab == 1)
+    jrn_.mapBox:SetVisible(jrn_.tab == 2)
     jrn_.gridBox:SetVisible(isCodex)
-    jrn_.orderBox:SetVisible(jrn_.tab == 4)
+    jrn_.orderBox:SetVisible(jrn_.tab == 5)
 
     if jrn_.tab == 1 then
+        local q = Config.Quests[State.data.quest]
+        if q then
+            local p, n = State.QuestProgress()
+            local prog = (n > 0) and string.format(" (%d/%d)", p, n) or ""
+            local tag = ({ ["新手引导"] = "新手", ["荒海立足"] = "立足", ["中期建设"] = "中期", ["远海长线"] = "远航" })[q.stage] or "目标"
+            jrn_.curTitle:SetText("[" .. tag .. "] " .. q.desc .. prog)
+            local rw = ""
+            if q.reward then
+                local parts = {}
+                if q.reward.xp then parts[#parts + 1] = "+" .. q.reward.xp .. "经" end
+                if q.reward.items then
+                    for _, it in ipairs(q.reward.items) do
+                        parts[#parts + 1] = Config.Items[it[1]].name .. "×" .. it[2]
+                    end
+                end
+                rw = " · 奖" .. table.concat(parts, " ")
+            end
+            jrn_.curHint:SetText((q.hint or "") .. rw)
+            jrn_.curBtn:SetVisible(q.type ~= "none")
+        end
+        for _, m in ipairs(Config.Milestones or {}) do
+            local row = jrn_.mileRows[m.id]
+            if row then
+                local claimed, nxt, cur, canClaim = State.MilestoneStatus(m.id)
+                if nxt then
+                    row.title:SetText(nxt.label)
+                    row.sub:SetText(string.format("%s %d/%d · %d金+%d经", m.title, math.min(cur, nxt.target), nxt.target, nxt.coin, nxt.xp))
+                    row.btn:SetText(canClaim and "领取" or "进行中")
+                    row.btn:SetDisabled(not canClaim)
+                else
+                    row.title:SetText(m.title .. " · 已达成")
+                    row.sub:SetText(string.format("已完成 %d/%d 阶里程碑", claimed, #m.tiers))
+                    row.btn:SetText("已满阶")
+                    row.btn:SetDisabled(true)
+                end
+            end
+        end
+    elseif jrn_.tab == 2 then
         local pieces = State.Count("chart_piece")
         local zone = World.GetSeaZone()
         local zName = (zone == "far" and "远海") or (zone == "mid" and "中海") or "近海"
@@ -921,7 +1056,7 @@ local function RefreshJournal()
         jrn_.mapList:SetText(table.concat(lines, "\n"))
     elseif isCodex then
         local list = {}
-        if jrn_.tab == 2 then
+        if jrn_.tab == 3 then
             for _, f in ipairs(Config.Fish) do
                 list[#list + 1] = { id = f.id, name = f.name, desc = f.rarity .. " · 售价" .. f.sell .. "金", got = State.data.codex.fish[f.id] == true }
             end
@@ -985,12 +1120,66 @@ local function BuildJournal()
         RefreshJournal()
     end, 32)
 
-    -- 1. 海图内容
+    -- 1. 阶段引导 + 中长期可选目标
+    jrn_.curTitle = Text("", 14, UC.ink, true, false, { width = "100%", height = 20, overflow = "hidden" })
+    jrn_.curHint = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 34, whiteSpace = "normal", lineHeight = 1.25 })
+    jrn_.curBtn = UIKit.Button({
+        text = "前往", variant = "gold", width = 62, height = 32, fontSize = 13,
+        onClick = function() RunQuestGuide() end,
+    })
+    local curCard = UI.Panel({
+        width = "100%", height = 74, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 8,
+        children = {
+            UI.Panel({ flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4, children = { jrn_.curTitle, jrn_.curHint } }),
+            jrn_.curBtn,
+        },
+    })
+    local mileTitle = Text("中长期自由目标（按偏好自选领取）", 12, UC.inkDim, true, false, { width = "100%", height = 18 })
+    local mileKids = {}
+    for _, m in ipairs(Config.Milestones or {}) do
+        local icon = Widgets.Icon({ kind = m.icon, size = 28 })
+        local tLbl = Text(m.title, 13, UC.ink, true, false, { width = "100%", height = 18, overflow = "hidden" })
+        local sLbl = Text("", 11, UC.inkDim, false, false, { width = "100%", height = 16, overflow = "hidden" })
+        local cBtn = UIKit.Button({
+            text = "进行中", variant = "gold", width = 60, height = 30, fontSize = 12,
+            onClick = function()
+                local ok, tier = State.ClaimMilestone(m.id)
+                if ok and tier then
+                    Audio.Play("quest")
+                    Toast("达成" .. m.title .. " +" .. tier.coin .. "金", "success")
+                    RefreshJournal()
+                end
+            end,
+        })
+        jrn_.mileRows[m.id] = { title = tLbl, sub = sLbl, btn = cBtn }
+        mileKids[#mileKids + 1] = UI.Panel({
+            width = "100%", height = 46, flexShrink = 0,
+            flexDirection = "row", alignItems = "center", gap = 6,
+            children = {
+                UI.Panel({ width = 38, height = 38, flexShrink = 0, alignItems = "center", justifyContent = "center", children = { UIKit.NineSlice({ preset = "cell" }), icon } }),
+                UI.Panel({ flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 2, children = { tLbl, sLbl } }),
+                cBtn,
+            },
+        })
+    end
+    jrn_.goalBox = UI.Panel({
+        width = "100%", height = 336, flexShrink = 0,
+        flexDirection = "column", gap = 6,
+        children = {
+            curCard,
+            UIKit.Divider(),
+            mileTitle,
+            UI.Panel({ width = "100%", flexDirection = "column", gap = 6, children = mileKids }),
+        },
+    })
+
+    -- 2. 海图内容
     jrn_.mapArt = Widgets.Icon({ kind = "compass", size = 96 })
     jrn_.mapInfo = Text("", 15, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center", overflow = "hidden" })
-    jrn_.mapList = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 90, whiteSpace = "normal", textAlign = "center", lineHeight = 1.45, overflow = "hidden" })
+    jrn_.mapList = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 110, whiteSpace = "normal", textAlign = "center", lineHeight = 1.45, overflow = "hidden" })
     jrn_.mapBox = UI.Panel({
-        width = "100%", height = 280, flexShrink = 0,
+        width = "100%", height = 336, flexShrink = 0, visible = false,
         flexDirection = "column", alignItems = "center", justifyContent = "center", gap = 12,
         children = {
             UI.Panel({
@@ -1002,7 +1191,7 @@ local function BuildJournal()
         },
     })
 
-    -- 2/3. 图鉴纯图网格
+    -- 3/4. 图鉴纯图网格
     local gridPanel, cells = MakePureGrid(4, 2, function(slotIdx)
         if jrn_.entries[slotIdx] then
             jrn_.selIdx = slotIdx
@@ -1015,7 +1204,7 @@ local function BuildJournal()
     jrn_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
     jrn_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 18, whiteSpace = "normal", lineHeight = 1.25 })
     jrn_.gridBox = UI.Panel({
-        width = "100%", height = 280, flexShrink = 0, visible = false,
+        width = "100%", height = 336, flexShrink = 0, visible = false,
         flexDirection = "column", justifyContent = "space-between", gap = 10,
         children = {
             gridPanel,
@@ -1037,7 +1226,7 @@ local function BuildJournal()
         },
     })
 
-    -- 4. 订单列表（含封面图标缩略图）
+    -- 5. 订单列表（含封面图标缩略图）
     local ordKids = {}
     for i = 1, 3 do
         local icon = Widgets.Icon({ kind = "fish_cooked", size = 48 })
@@ -1075,13 +1264,13 @@ local function BuildJournal()
         if i < 3 then ordKids[#ordKids + 1] = UIKit.Divider() end
     end
     jrn_.orderBox = UI.Panel({
-        width = "100%", height = 280, flexShrink = 0, visible = false,
+        width = "100%", height = 336, flexShrink = 0, visible = false,
         flexDirection = "column", justifyContent = "center", gap = 6,
         children = ordKids,
     })
 
-    MakePopup("journal", "航海志", { jrn_.tabBar, jrn_.mapBox, jrn_.gridBox, jrn_.orderBox }, {
-        height = 412,
+    MakePopup("journal", "航海志", { jrn_.tabBar, jrn_.goalBox, jrn_.mapBox, jrn_.gridBox, jrn_.orderBox }, {
+        height = 468,
         onOpen = RefreshJournal,
     })
 end
@@ -1108,6 +1297,15 @@ local function RefreshMerchant()
     end
     shop_.entries = list
     if shop_.selIdx > #list then shop_.selIdx = math.max(1, #list) end
+    local greets = Config.Merchant.greetings or {}
+    local talk = greets[((State.data.dayNight.day or 1) % math.max(1, #greets)) + 1] or "新鲜好货，随便挑！"
+    local leftSec = math.max(0, math.floor(State.data.merchant.timer or 0))
+    if shop_.npcTitle then
+        shop_.npcTitle:SetText((Config.Merchant.name or "老海叔") .. (leftSec > 0 and string.format(" · 停泊 %ds", leftSec) or " · 海上行商"))
+    end
+    if shop_.npcTalk then
+        shop_.npcTalk:SetText(talk)
+    end
     shop_.coinLbl:SetText("持有金币：" .. State.Count("coin"))
     for i = 1, 8 do
         local c = shop_.cells[i]
@@ -1210,8 +1408,26 @@ local function BuildMerchant()
             shop_.actBtn,
         },
     })
-    MakePopup("merchant", "海上商人", { shop_.tabBar, shop_.coinLbl, gridPanel, UIKit.Divider(), dock, shop_.refBtn }, {
-        height = 428,
+    local npcArt = Widgets.Icon({ kind = "merchant", size = 50 })
+    shop_.npcTitle = Text((Config.Merchant.name or "老海叔") .. " · 海上行商", 15, UC.ink, true, false, { width = "100%", height = 20 })
+    shop_.npcTalk = Text("刚靠岸的新鲜补给，随便挑！", 12, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
+    local npcStrip = UI.Panel({
+        width = "100%", height = 60, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 10,
+        children = {
+            UI.Panel({
+                width = 58, height = 58, flexShrink = 0, alignItems = "center", justifyContent = "center",
+                children = { UIKit.GlowStage({ position = "absolute", width = 58, height = 58 }), npcArt },
+            }),
+            UI.Panel({
+                flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 3,
+                children = { shop_.npcTitle, shop_.npcTalk },
+            }),
+        },
+    })
+    MakePopup("merchant", "海上商人", { npcStrip, shop_.tabBar, shop_.coinLbl, gridPanel, UIKit.Divider(), dock, shop_.refBtn }, {
+        height = 500,
+        gap = 6,
         onOpen = RefreshMerchant,
         onClose = function() AdService.CancelActive("popup_close") end,
     })
@@ -1534,38 +1750,171 @@ local function BuildDeath()
 end
 
 -- ---------------------------------------------------------------------------
+-- 10. 角色状态详览弹窗（点击左上头像与状态栏打开）
+-- ---------------------------------------------------------------------------
+local st_ = { bars = {}, vals = {}, tags = {} }
+
+local function VitalTag(v)
+    if v >= 80 then return "充沛", UC.good end
+    if v >= 50 then return "正常", UC.inkDim end
+    if v >= 20 then return "偏低", UC.goldDeep end
+    return "告急", UC.bad
+end
+
+local function RefreshStatus()
+    local d = State.data
+    local mx = Config.Survival.max
+    local vh = Config.Vehicles[d.raft.vehicle or 1]
+    local zone = World.GetSeaZone()
+    local zName = (zone == "far" and "远海") or (zone == "mid" and "中海") or "近海"
+    st_.titleInfo:SetText(string.format("漂流少女 · Lv.%d", d.level))
+    st_.expInfo:SetText(string.format("经验 %d/%d · %s（%d格）", d.xp, State.XPNeed(d.level), vh and vh.name or "小木筏", State.TileCount()))
+    st_.raftInfo:SetText(string.format("航速 %.1fm/s · 舒适 %d · %s", Build.GetSpeedBonus(), State.GetComfort(), zName))
+
+    local vals = { hp = d.hp, water = d.water, food = d.food }
+    for k, v in pairs(vals) do
+        local n = math.floor(v + 0.5)
+        st_.bars[k]:SetValue(v / mx)
+        st_.vals[k]:SetText(n .. "/" .. mx)
+        local txt, col = VitalTag(v)
+        st_.tags[k]:SetText(txt)
+        st_.tags[k]:SetFontColor(col)
+    end
+
+    local eff = State.GetEffects()
+    local effList = {}
+    if eff.satiated then effList[#effList + 1] = "饱腹（经验+10%）" end
+    if eff.thirsty then effList[#effList + 1] = "口渴（航速-15%）" end
+    if eff.hungry then effList[#effList + 1] = "饥饿（打捞慢）" end
+    if eff.darkNight then effList[#effList + 1] = "夜色暗（造灯笼照亮）" end
+    if eff.raining then effList[#effList + 1] = "雨天（水分消耗减半）" end
+    if eff.casual then effList[#effList + 1] = "悠闲模式（消耗减半）" end
+    if State.IsDoubleSalvage() then effList[#effList + 1] = "双倍打捞生效中" end
+    if #effList == 0 then effList[1] = "状态平稳（保持水分与饱食高于80获经验加成）" end
+    st_.effLbl:SetText("当前状态：" .. table.concat(effList, " · "))
+
+    local cat = d.cat or {}
+    st_.catLbl:SetText(string.format("%s · 心情%d/20 · Lv.%d", cat.name or "橘子", cat.mood or 10, cat.affinity or 1))
+end
+
+local function BuildStatus()
+    local heroArt = Widgets.Icon({ kind = "heroine", size = 54 })
+    st_.titleInfo = Text("漂流少女 · Lv.1", 16, UC.ink, true, false, { width = "100%", height = 20 })
+    st_.expInfo = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 17, overflow = "hidden" })
+    st_.raftInfo = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 17, overflow = "hidden" })
+    local header = UI.Panel({
+        width = "100%", height = 64, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 10,
+        children = {
+            UI.Panel({
+                width = 64, height = 64, flexShrink = 0, alignItems = "center", justifyContent = "center",
+                children = { UIKit.GlowStage({ position = "absolute", width = 64, height = 64 }), heroArt },
+            }),
+            UI.Panel({
+                flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 3,
+                children = { st_.titleInfo, st_.expInfo, st_.raftInfo },
+            }),
+        },
+    })
+
+    local function DetailRow(key, iconKind, label, c1, c2)
+        local bar = Widgets.StatBar({ width = 104, height = 11, color = c1, color2 = c2, initial = 1 })
+        local vLbl = Text("100/100", 12, UC.ink, true, false, { width = 54, textAlign = "right" })
+        local tLbl = Text("充沛", 12, UC.good, true, false, { width = 32, textAlign = "right" })
+        st_.bars[key], st_.vals[key], st_.tags[key] = bar, vLbl, tLbl
+        return UI.Panel({
+            width = "100%", height = 24, flexShrink = 0,
+            flexDirection = "row", alignItems = "center", gap = 6,
+            children = {
+                Widgets.Icon({ kind = iconKind, size = 18 }),
+                Text(label, 13, UC.ink, true, false, { width = 32 }),
+                bar, vLbl, tLbl,
+            },
+        })
+    end
+
+    st_.effLbl = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 34, whiteSpace = "normal", lineHeight = 1.25 })
+
+    st_.catLbl = Text("", 12, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, overflow = "hidden" })
+    local petBtn = UIKit.Button({
+        text = "抚摸", variant = "gold", width = 64, height = 30, fontSize = 13,
+        onClick = function()
+            local _, gift = Island.PetCat()
+            Audio.Play("pickup")
+            if gift == "happy" then
+                Toast("橘子蹭了蹭你的手（心情+1）", "success")
+            else
+                Toast("橘子递给你 " .. Config.Items[gift].name .. "×2", "success")
+            end
+            RefreshStatus()
+        end,
+    })
+    local catRow = UI.Panel({
+        width = "100%", height = 40, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 8,
+        children = { Widgets.Icon({ kind = "cat", size = 32 }), st_.catLbl, petBtn },
+    })
+
+    local supplyBtn = UIKit.Button({
+        text = "背包补给", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36,
+        onClick = function()
+            bag_.catIdx = 2; bag_.page = 1; bag_.selIdx = 1
+            if bag_.tabBar then bag_.tabBar:SetActive(2) end
+            OpenPopup("bag")
+        end,
+    })
+    local closeBtn = UIKit.Button({
+        text = "关闭", variant = "gold", flexGrow = 1, flexBasis = 0, height = 36,
+        onClick = ClosePopup,
+    })
+
+    MakePopup("status", "角色状态", {
+        header,
+        UIKit.Divider(),
+        DetailRow("hp", "heart", "生命", UC.hp, UC.hp2),
+        DetailRow("water", "drop", "水分", UC.water, UC.water2),
+        DetailRow("food", "food", "饱食", UC.food, UC.food2),
+        UIKit.Divider(),
+        st_.effLbl,
+        UIKit.Divider(),
+        catRow,
+        UI.Panel({ width = "100%", height = 38, flexShrink = 0, flexDirection = "row", gap = 10, children = { supplyBtn, closeBtn } }),
+    }, { height = 456, gap = 6, onOpen = RefreshStatus })
+end
+
+-- ---------------------------------------------------------------------------
 -- HUD 主体（像素航海暖木风控件全面升级）
 -- ---------------------------------------------------------------------------
 local function BuildTopLeft()
     local avatarRing = UI.Panel({
-        width = U.avatar, height = U.avatar,
+        width = U.avatar, height = U.avatar, pointerEvents = "none",
         flexDirection = "column", alignItems = "center", justifyContent = "center",
         children = {
             Widgets.Icon({ kind = "heroine", size = U.avatar - 12 }),
             UIKit.NineSlice({ preset = "avatar_frame", fit = true }),
         },
     })
-    lvLabel_ = Text("Lv.1", 11, UC.ink, true, false)
+    lvLabel_ = Text("Lv.1", 11, UC.ink, true, false, { pointerEvents = "none" })
     local lvBadge = UI.Panel({
         position = "absolute", bottom = -6, left = (U.avatar - 42) / 2,
-        width = 42, height = 18,
+        width = 42, height = 18, pointerEvents = "none",
         flexDirection = "row", alignItems = "center", justifyContent = "center",
         children = { UIKit.NineSlice({ preset = "btn_gold" }), lvLabel_ },
     })
     avatarBox_ = UI.Panel({
-        width = U.avatar, height = U.avatar, flexDirection = "column",
+        width = U.avatar, height = U.avatar, flexDirection = "column", pointerEvents = "none",
         children = { avatarRing, lvBadge },
     })
     local function StatRow(key, kind, c1, c2)
         local bar = Widgets.StatBar({ color = c1, color2 = c2, initial = 1 })
         bars_[key] = bar
         return UI.Panel({
-            flexDirection = "row", alignItems = "center", gap = 5,
+            flexDirection = "row", alignItems = "center", gap = 5, pointerEvents = "none",
             children = { Widgets.Icon({ kind = kind, size = 14 }), bar },
         })
     end
     local plate = UI.Panel({
-        paddingVertical = 6, paddingLeft = 8, paddingRight = 8,
+        paddingVertical = 6, paddingLeft = 8, paddingRight = 8, pointerEvents = "none",
         flexDirection = "column", gap = 4,
         children = {
             UIKit.NineSlice({ preset = "hud_pill" }),
@@ -1577,6 +1926,11 @@ local function BuildTopLeft()
     return UI.Panel({
         position = "absolute", top = U.edge, left = U.edge,
         flexDirection = "row", alignItems = "center", gap = 6,
+        onClick = function()
+            Audio.Play("click")
+            Bounce(avatarBox_, 1.12)
+            OpenPopup("status")
+        end,
         children = { avatarBox_, plate },
     })
 end
@@ -1599,7 +1953,7 @@ local function BuildTopRight()
         children = children,
     })
     btnGear_ = Widgets.RoundButton({ kind = "gear", size = 38, redDot = true, onClick = function() OpenPopup("settings") end })
-    btnMap_ = Widgets.RoundButton({ kind = "compass", size = 36, onClick = function() OpenPopup("journal") end })
+    btnMap_ = Widgets.RoundButton({ kind = "compass", size = 36, onClick = function() OpenJournalTab(2) end })
     return UI.Panel({
         position = "absolute", top = U.edge + U.capsuleReserve, right = U.edge,
         flexDirection = "column", alignItems = "flex-end", gap = 8,
@@ -1624,7 +1978,7 @@ local function BuildQuest()
     questPanel_ = UI.Panel({
         minWidth = 174, paddingVertical = 8, paddingHorizontal = 16,
         flexDirection = "column", gap = 3,
-        onClick = function() OpenPopup("journal") end,
+        onClick = function() OpenJournalTab(1) end,
         children = {
             UIKit.NineSlice({ preset = "quest_scroll" }),
             UI.Panel({
@@ -1642,6 +1996,35 @@ local function BuildQuest()
         flexDirection = "column", gap = 5,
         children = { dayPill, questPanel_ },
     })
+end
+
+local function BuildGuideBar()
+    guideLbl_ = Text("", 12, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, height = 18, overflow = "hidden" })
+    local goBtn = UIKit.Button({
+        text = "前往", variant = "gold", width = 48, height = 26, fontSize = 12,
+        onClick = function() RunQuestGuide() end,
+    })
+    local hideBtn = UIKit.Button({
+        text = "×", variant = "wood", width = 24, height = 24, fontSize = 12,
+        onClick = function()
+            State.data.guideDismissed = true
+            guideBar_:Hide()
+        end,
+    })
+    guideBar_ = UI.Panel({
+        position = "absolute", top = 176, left = U.edge, right = U.edge, height = 38,
+        paddingHorizontal = 12,
+        flexDirection = "row", alignItems = "center", gap = 6,
+        children = {
+            UIKit.NineSlice({ preset = "quest_scroll" }),
+            Widgets.Icon({ kind = "alert", size = 15 }),
+            guideLbl_,
+            goBtn,
+            hideBtn,
+        },
+    })
+    guideBar_:Hide()
+    return guideBar_
 end
 
 local function ActionButton(kind, label, size, big, onClick)
@@ -1669,51 +2052,28 @@ local function BuildBottomRight()
             Toast(TX.busy)
         end
     end)
+    local itCol, itBtn, itLbl = ActionButton("purifier", "设施", 58, false, function()
+        Audio.Play("click", 0.5)
+        PerformInteract()
+    end)
+    itCol:Hide()
+    interactCol_, btnInteract_, btnInteractLbl_ = itCol, itBtn, itLbl
+
     local salCol, sal, salLbl = ActionButton("hand", "打捞", U.bigBtn, true, function()
         Audio.Play("click", 0.5)
-        local kind = World.GetContextAction()
-        if kind == "gather" then
+        if World.mode == "island" then
             local ok, loot = Island.GatherNearest()
             if ok and loot and loot[1] then
                 Audio.Play("harvest")
                 Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
-            end
-        elseif kind == "leave_island" then
-            World.LeaveIsland()
-            Toast("已返回木筏")
-        elseif kind == "shark" then
-            local ok, res = Shark.Hit()
-            if ok then
-                Audio.Play("hit")
-                Toast(res == "repelled" and "成功击退鲨鱼！" or "击中鲨鱼！", "success")
-            end
-        elseif kind == "island" then
-            local isl = World.NearIsland()
-            World.EnterIsland(isl and isl.id or "near_1")
-            Toast("登上 " .. (isl and isl.name or "小岛"), "success")
-        elseif kind == "dive" then
-            local idx = World.NearWreck()
-            if idx and Island.StartDive(idx) then
-                OpenPopup("dive")
             else
-                Toast("沉船近期已搜刮")
+                Toast("附近没有可采集资源")
             end
-        elseif kind == "merchant" then
-            OpenPopup("merchant")
-        elseif kind == "collect" or kind == "facility" then
-            local fac = World.GetActiveFacility()
-            if fac then
-                activeFac_ = fac
-                OpenPopup("facility")
-            end
-        elseif kind == "fish" then
-            local ok = World.StartFishing()
-            if ok then fishBarTitle_:SetText("等待鱼儿上钩……"); fishBar_:Show() end
-        else
-            local ok, reason = false, "far"
-            if cb_.onSalvage then ok, reason = cb_.onSalvage() end
-            if not ok and reason == "far" then Toast(TX.noTarget) end
+            return
         end
+        local ok, reason = false, "far"
+        if cb_.onSalvage then ok, reason = cb_.onSalvage() end
+        if not ok and reason == "far" then Toast(TX.noTarget) end
     end)
     btnBag_, btnBuild_, btnFish_, btnMain_, btnMainLbl_ = bag, build, fish, sal, salLbl
     return UI.Panel({
@@ -1721,7 +2081,7 @@ local function BuildBottomRight()
         flexDirection = "row", alignItems = "flex-end", gap = 8,
         children = {
             UI.Panel({ flexDirection = "column", alignItems = "center", gap = 6, marginBottom = 6, children = { buildCol, bagCol, fishCol } }),
-            salCol,
+            UI.Panel({ flexDirection = "column", alignItems = "center", gap = 8, children = { itCol, salCol } }),
         },
     })
 end
@@ -1868,12 +2228,24 @@ local function RefreshRes(id)
     if l then l:SetText(tostring(State.Count(id))) end
 end
 
+local STAGE_TAG = {
+    ["新手引导"] = "新手",
+    ["荒海立足"] = "立足",
+    ["中期建设"] = "中期",
+    ["远海长线"] = "远航",
+}
+
 local function RefreshQuest()
     local q = Config.Quests[State.data.quest]
     if not q then return end
-    questTitle_:SetText(q.title)
+    local tag = STAGE_TAG[q.stage] or "目标"
+    questTitle_:SetText("[" .. tag .. "] " .. q.title)
     questText_ = State.QuestText()
     questDesc_:SetText(questText_)
+    if guideLbl_ then
+        local idx = math.min(State.data.quest, 7)
+        guideLbl_:SetText(string.format("引导 %d/7 · %s", idx, q.hint or q.desc))
+    end
 end
 
 local function OnFlyArrive(id)
@@ -1921,6 +2293,9 @@ local function Subscribe()
         Audio.Play("quest")
         Toast(TX.questDone, "success")
         questTimer_ = 1.3
+    end)
+    State.On("stageClear", function()
+        Toast("新手引导完成！可自由漂流或按目标探索", "success")
     end)
     State.On("dead", function() OpenPopup("dead") end)
     State.On("cloudFail", function() OpenPopup("cloudFail") end)
@@ -1973,6 +2348,7 @@ function Hud.Init(cb, worldView)
     BuildResetModals()
     BuildCloudFail()
     BuildDeath()
+    BuildStatus()
     BuildPlacementAndFishingBars()
 
     joy_ = Widgets.Joystick({
@@ -1986,7 +2362,7 @@ function Hud.Init(cb, worldView)
         pointerEvents = "box-none",
         flexDirection = "column",
         children = {
-            joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildBottomRight(),
+            joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildGuideBar(), BuildBottomRight(),
             buildBar_, fishBar_,
         },
     })
@@ -2005,7 +2381,7 @@ function Hud.Init(cb, worldView)
     -- 标题页必须排在弹窗之前，否则全屏覆盖会挡住并吞掉弹窗的点击
     local titlePanel = BuildTitle()
     children[#children + 1] = titlePanel
-    for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "dive", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead" }) do
+    for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "dive", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status" }) do
         children[#children + 1] = popups_[name].overlay
     end
 
@@ -2073,9 +2449,17 @@ local function HandleKeys()
         return
     end
     if titleOpen_ then return end
-    if openPopup_ == nil and (KeyPress(KEY_SPACE) or KeyPress(KEY_E)) and cb_.onSalvage then
+    if openPopup_ == nil and KeyPress(KEY_SPACE) and cb_.onSalvage then
         local ok, reason = cb_.onSalvage()
         if not ok and reason == "far" then Toast(TX.noTarget) end
+    end
+    if openPopup_ == nil and KeyPress(KEY_E) then
+        if World.GetInteractAction() then
+            PerformInteract()
+        elseif cb_.onSalvage then
+            local ok, reason = cb_.onSalvage()
+            if not ok and reason == "far" then Toast(TX.noTarget) end
+        end
     end
     if KeyPress(KEY_B) then
         if openPopup_ == popups_.bag then ClosePopup() elseif openPopup_ == nil then OpenPopup("bag") end
@@ -2094,6 +2478,7 @@ function Hud.Update(dt)
     for _, tgl in pairs(set_.toggles or {}) do tgl:Step(dt) end
     joy_:Step(dt)
     btnMain_:Step(dt)
+    if btnInteract_ then btnInteract_:Step(dt) end
     btnBag_:Step(dt)
     btnBuild_:Step(dt)
     if btnFish_ then btnFish_:Step(dt) end
@@ -2109,17 +2494,39 @@ function Hud.Update(dt)
         dayLabel_:SetText(dtStr)
     end
 
-    -- 右下主按钮随情境切换图标与文字
-    local actKind, actTxt = World.GetContextAction()
-    if actKind ~= mainActionKind_ or actTxt ~= mainActionText_ then
-        mainActionKind_, mainActionText_ = actKind, actTxt
-        local iconMap = {
-            salvage = "hand", fish = "rod", island = "island", dive = "dive",
-            shark = "spear", merchant = "merchant", collect = "chest",
-            facility = "purifier", gather = "gather", leave_island = "sail",
-        }
-        btnMain_:SetKind(iconMap[actKind] or "hand")
-        btnMainLbl_:SetText(actTxt)
+    -- 主按钮（打捞/采集）与交互/设备按钮（设施/商人/登岛/赶鲨）彻底分离
+    local pKind, pTxt, pIcon = World.GetPrimaryAction()
+    if pKind ~= mainActionKind_ or pTxt ~= mainActionText_ then
+        mainActionKind_, mainActionText_ = pKind, pTxt
+        btnMain_:SetKind(pIcon or "hand")
+        btnMainLbl_:SetText(pTxt)
+    end
+
+    if interactCol_ and btnInteract_ and btnInteractLbl_ then
+        local iKind, iTxt, iIcon, iGlow = World.GetInteractAction()
+        if iKind then
+            if not interactCol_:IsVisible() then interactCol_:Show() end
+            if iKind ~= interactKind_ or iTxt ~= interactText_ then
+                interactKind_, interactText_ = iKind, iTxt
+                btnInteract_:SetKind(iIcon or "purifier")
+                btnInteractLbl_:SetText(iTxt)
+            end
+            btnInteract_:SetGlow(iGlow == true)
+            btnInteract_:SetRedDot(iKind == "collect" or iKind == "shark" or iKind == "merchant")
+        else
+            if interactCol_:IsVisible() then interactCol_:Hide() end
+            interactKind_, interactText_ = nil, nil
+        end
+    end
+
+    if guideBar_ then
+        local showGuide = (not titleOpen_) and (openPopup_ == nil) and (d.quest <= 7) and (not d.guideDismissed)
+        if showGuide and not guideBar_:IsVisible() then guideBar_:Show()
+        elseif not showGuide and guideBar_:IsVisible() then guideBar_:Hide() end
+    end
+
+    if openPopup_ == popups_.status then
+        RefreshStatus()
     end
 
     -- 钓鱼拉扯条实时同步

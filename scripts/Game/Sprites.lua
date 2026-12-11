@@ -198,6 +198,51 @@ DEFS.arrow = {
 }
 
 -- ---------------------------------------------------------------------------
+-- 海上商人「老海叔」（船长帽 + 白胡须 + 红白条纹衫 + 深蓝马甲 + 挥手）
+-- ---------------------------------------------------------------------------
+DEFS.merchant = {
+    ".....oooooo.....",
+    "...oonnYYnnoo...",
+    "..onnnYYYYnnno..",
+    "..onnnnnnnnnno..",
+    ".oNNNNNNNNNNNNo.",
+    ".oYYYYYYYYYYYYo.",
+    "..orrssssssrrro.",
+    "..orssssssssrro.",
+    "..orsessssesrro.",
+    "..orksssssskSro.",
+    "..orowwwwwwoSro.",
+    "...oowWWWWwoo...",
+    "...oowwwwwwoo...",
+    "....oWWWWWWo....",
+    "..oonccccccnoo..",
+    "..onnnwwwwnnno..",
+    "..onnnccccnnno..",
+    "..onYnnnnnnYno..",
+    "..onnnNNNNnnno..",
+    "..onYnnnnnnYno..",
+    "...onnnnnnnno...",
+    "...onNnnnnNno...",
+    "...osso..osSo...",
+    "...offo..offo...",
+    "...offo..offo...",
+    "....oo....oo....",
+}
+
+DEFS.merchant_bust = {}
+for i = 1, 20 do DEFS.merchant_bust[i] = DEFS.merchant[i] end
+
+DEFS.merchant_arm_wave = {
+    ".oo.",
+    "osso",
+    "oSso",
+    "ocwo",
+    "onno",
+    "onNo",
+    ".oo.",
+}
+
+-- ---------------------------------------------------------------------------
 -- 预编译：每个精灵 → { w, h, byColor = { [key] = { x, y, w, ... } } }
 -- ---------------------------------------------------------------------------
 local compiled = {}

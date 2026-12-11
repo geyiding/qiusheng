@@ -319,25 +319,43 @@ function World.LeaveIsland()
     World.mode = "ocean"
 end
 
-function World.GetContextAction()
+-- 主按钮动作（始终负责海面打捞 / 岛上采集，不与设备按钮混切）
+function World.GetPrimaryAction()
     if World.mode == "island" then
-        if Island.NearestNode() then return "gather", "采集" end
-        return "leave_island", "返航"
+        local ready = Island.NearestNode() ~= nil
+        return "gather", "采集", "gather", ready
     end
-    if Shark.IsThreat() then return "shark", "赶鲨" end
-    if World.HasTargetInRange() then return "salvage", "打捞" end
+    return "salvage", "打捞", "hand", World.HasTargetInRange()
+end
+
+-- 独立场景交互/设备按钮动作（仅在靠近设施/商人/小岛/沉船/鲨鱼或需返航时显示）
+function World.GetInteractAction()
+    if World.mode == "island" then
+        return "leave_island", "返航", "sail", false
+    end
+    if Shark.IsThreat() then return "shark", "赶鲨", "spear", true end
+    if World.NearMerchant() then return "merchant", "交易", "merchant", true end
     local isl = World.NearIsland()
-    if isl and (State.data.level >= 2 or State.data.quest >= 10) then return "island", "登岛" end
+    if isl and (State.data.level >= 2 or State.data.quest >= 10) then
+        return "island", "登岛", "island", true
+    end
     local wk = World.NearWreck()
-    if wk and State.data.level >= 3 then return "dive", "潜水" end
-    if World.NearMerchant() then return "merchant", "交易" end
+    if wk and State.data.level >= 3 then
+        return "dive", "潜水", "dive", true
+    end
     local fac = World.GetActiveFacility()
     if fac then
-        if fac.state == "ready" then return "collect", "收取" end
-        return "facility", "设施"
+        if fac.state == "ready" then return "collect", "收取", "chest", true end
+        return "facility", "设施", fac.id or "purifier", false
     end
-    if State.RodLevel() > 0 then return "fish", "钓鱼" end
-    return "salvage", "打捞"
+    return nil
+end
+
+function World.GetContextAction()
+    local ik, il = World.GetInteractAction()
+    if ik then return ik, il end
+    local pk, pl = World.GetPrimaryAction()
+    return pk, pl
 end
 
 local function UpdateHook(dt)

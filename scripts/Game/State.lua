@@ -90,6 +90,8 @@ local function FreshData()
         orders = { slots = {}, nextRefreshAt = 0 },
         buffs = { doubleSalvageUntil = 0, satiatedUntil = 0, xpBoostUntil = 0 },
         adLimits = { day = 1, revive = 0, doubleSalvage = 0, ripenCrop = 0, refreshShop = 0 },
+        milestones = { raft = 0, fish = 0, voyage = 0, trade = 0 },
+        guideDismissed = false,
         redeemedCodes = {},
         visitedChunks = {},
     }
@@ -350,10 +352,67 @@ function State.QuestProgress()
     if q.type == "raft_size" then return math.min(State.TileCount(), q.count), q.count end
     if q.type == "vehicle" then return math.min(d.raft.vehicle or 1, q.count), q.count end
     if q.type == "order" then return math.min(st.orders or 0, q.count), q.count end
+    if q.type == "codex_fish" then return math.min(State.CodexFishCount(), q.count), q.count end
+    if q.type == "comfort" then return math.min(State.GetComfort(), q.count), q.count end
     if q.type == "reach" then
         return (State.islandDist <= Config.World.reachDist) and 1 or 0, 1
     end
     return 0, 0
+end
+
+function State.GetComfort()
+    local c = 0
+    for _, f in pairs(State.data.raft.facilities) do
+        for _, b in ipairs(Config.Builds) do
+            if b.id == f.id then
+                c = c + (b.comfort or 0)
+                break
+            end
+        end
+    end
+    return c
+end
+
+function State.CodexFishCount()
+    local n = 0
+    for _, got in pairs(State.data.codex.fish or {}) do
+        if got then n = n + 1 end
+    end
+    return n
+end
+
+local function MilestoneStatValue(stat)
+    local d = State.data
+    if stat == "raft_size" then return State.TileCount() end
+    if stat == "codex_fish" then return State.CodexFishCount() end
+    if stat == "vehicle" then return d.raft.vehicle or 1 end
+    if stat == "order" then return (d.questStats and d.questStats.orders) or 0 end
+    return 0
+end
+
+function State.MilestoneStatus(trackId)
+    local tr
+    for _, m in ipairs(Config.Milestones or {}) do
+        if m.id == trackId then tr = m; break end
+    end
+    if not tr then return 0, nil, 0, false end
+    local ms = State.data.milestones or {}
+    local claimed = ms[trackId] or 0
+    local nxt = tr.tiers[claimed + 1]
+    local cur = MilestoneStatValue(tr.stat)
+    local canClaim = nxt ~= nil and cur >= nxt.target
+    return claimed, nxt, cur, canClaim
+end
+
+function State.ClaimMilestone(trackId)
+    local claimed, nxt, _, canClaim = State.MilestoneStatus(trackId)
+    if not canClaim or not nxt then return false end
+    State.data.milestones = State.data.milestones or {}
+    State.data.milestones[trackId] = claimed + 1
+    if (nxt.coin or 0) > 0 then State.AddItem("coin", nxt.coin) end
+    if (nxt.xp or 0) > 0 then State.AddXP(nxt.xp) end
+    State.Emit("quest")
+    return true, nxt
 end
 
 function State.QuestText()
@@ -392,6 +451,9 @@ function State.CheckQuest()
         d.questFinished = true
         GrantQuestReward(q)
         State.Emit("questDone", d.quest, q)
+        if d.quest == 7 then
+            State.Emit("stageClear", "新手引导")
+        end
     end
 end
 

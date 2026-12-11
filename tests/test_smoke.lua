@@ -385,7 +385,7 @@ do
     Check(#CS.textures >= 6, "render targets created")
 end
 
--- 像素画布 Fill+Stroke 批次预算校验（开阔海面与近岛 <= 450）
+-- 像素画布 Fill+Stroke 批次预算校验（14m 拉远视野约 2 倍海面 + 7 设施 + 商人船 <= 520）
 do
     local CS = require("stubs/canvas_stub")
     package.loaded["Game/PixelCanvas"] = nil
@@ -400,16 +400,72 @@ do
     World.cam.x, World.cam.y = 0, 0
     batches = 0
     c:Begin(); WR.DrawWorld(c.low, c.width, c.height); c:Finish()
-    Check(batches <= 450, "open sea Fill+Stroke batches <= 450 (got " .. batches .. ")")
+    Check(batches <= 520, "open sea Fill+Stroke batches <= 520 (got " .. batches .. ")")
     local I = Config.World.island
     World.raft.x, World.raft.y = I.x, I.y - I.radius - 4
     World.cam.x, World.cam.y = World.raft.x, World.raft.y
     batches = 0
     c:Begin(); WR.DrawWorld(c.low, c.width, c.height); c:Finish()
-    Check(batches <= 450, "near island Fill+Stroke batches <= 450 (got " .. batches .. ")")
+    Check(batches <= 520, "near island Fill+Stroke batches <= 520 (got " .. batches .. ")")
     nvgFill, nvgStroke = origFill, origStroke
     c:Dispose()
     Stub.SetScreen(390, 844)
+    World.raft.x, World.raft.y = 0, 0
+    World.cam.x, World.cam.y = 0, 0
+end
+
+-- ---------------------------------------------------------------------------
+-- 9. 状态详览弹窗 / 键位分离 / 阶段引导里程碑 / 商人像素人物
+-- ---------------------------------------------------------------------------
+do
+    local Sprites = require("Game/Sprites")
+    local mw, mh = Sprites.Size("merchant")
+    local bw, bh = Sprites.Size("merchant_bust")
+    Check(mw == 16 and mh == 26, "merchant full-body sprite compiled")
+    Check(bw == 16 and bh == 20, "merchant bust sprite compiled")
+    Check(Icons.KINDS.merchant ~= nil, "merchant bust icon registered")
+
+    -- 1. 点击左上角状态栏打开角色状态弹窗，可抚摸橘猫
+    local topStatusBtn = UIStub.Find(function(w)
+        return w.props.position == "absolute" and w.props.top == Config.UI.edge and w.props.left == Config.UI.edge and w.props.onClick ~= nil
+    end)
+    Check(topStatusBtn ~= nil, "top-left status bar clickable")
+    UIStub.Click(topStatusBtn)
+    Frames(1)
+    Check(Hud.IsBlocking(), "status popup opened on click")
+    UIStub.Click(FindText("抚摸"))
+    Check(State.data.cat.mood >= 11, "petting cat inside status popup increased mood")
+    Stub.keysPress[KEY_ESCAPE] = true
+    Frames(1)
+    Check(not Hud.IsBlocking(), "status popup closed on ESC")
+
+    -- 2. 打捞主按键与设备/商人交互按键分离
+    State.data.merchant.active = false
+    local pk, pl = World.GetPrimaryAction()
+    Check(pk == "salvage" and pl == "打捞", "primary action stays salvage even with purifier built")
+    local ik, il = World.GetInteractAction()
+    Check(ik == "facility" or ik == "collect", "interact action independently exposes nearby purifier (got " .. tostring(ik) .. ")")
+    Island.SpawnMerchant()
+    World.merchantPos.x, World.merchantPos.y = World.raft.x + 2.5, World.raft.y + 1.5
+    local pk2, pl2 = World.GetPrimaryAction()
+    local ik2, il2 = World.GetInteractAction()
+    Check(pk2 == "salvage" and pl2 == "打捞", "primary stays salvage near merchant")
+    Check(ik2 == "merchant" and il2 == "交易", "interact button switches cleanly to merchant trade")
+    World.merchantPos.x = World.raft.x + 20
+    Frames(2)
+    RenderAll("merchant boat human render")
+
+    -- 3. 阶段化引导与中长期可选里程碑领奖
+    Check(Config.Quests[1].stage == "新手引导" and Config.Quests[1].hint ~= nil, "onboarding stage & hint present")
+    Check(State.CodexFishCount() >= 0 and State.GetComfort() > 0, "codex fish and comfort helpers work")
+    local _, nxt, cur, canClaim = State.MilestoneStatus("raft")
+    if nxt and cur >= nxt.target and canClaim then
+        local coinsBefore = State.Count("coin")
+        local okM = State.ClaimMilestone("raft")
+        Check(okM and State.Count("coin") > coinsBefore, "milestone claim grants coin & xp")
+    else
+        Check(nxt ~= nil, "raft milestone tier defined")
+    end
 end
 
 Stop()

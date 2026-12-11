@@ -162,8 +162,8 @@ C.UI = {
     avatar         = 54,
     barWidth       = 76,
     barHeight      = 9,
-    smallBtn       = 56,
-    bigBtn         = 94,
+    smallBtn       = 52,
+    bigBtn         = 90,
     joystickBase   = 58,
     joystickKnob   = 25,
     popupWidth     = "92%",
@@ -498,8 +498,14 @@ C.Cat = {
 -- 商人、订单、兑换码、激励广告配置
 -- ---------------------------------------------------------------------------
 C.Merchant = {
+    name        = "老海叔",
     intervalDay = 2,
     staySec     = 180,
+    greetings   = {
+        "刚靠岸的新鲜补给，随便挑！",
+        "远海淘来的好货，童叟无欺！",
+        "富余物资我这儿照单全收！",
+    },
     pool = {
         { id = "seed_potato",     price = 4,  n = 2 },
         { id = "seed_carrot",     price = 6,  n = 2 },
@@ -537,27 +543,82 @@ C.Ads = {
 }
 
 -- ---------------------------------------------------------------------------
--- 主线任务链（§4.15，覆盖 P1 前30分钟及后续阶段）
+-- 分阶段任务链（第1~7为新手引导，第8~14荒海立足，第15~27中长期远航目标）
 -- ---------------------------------------------------------------------------
 C.Quests = {
-    { title = "生存下去", desc = "打捞漂流物",   type = "salvage",     count = 1, reward = { xp = 20 } },
-    { title = "生存下去", desc = "收集木材",     type = "item",        item = "wood", count = 10, reward = { xp = 30 } },
-    { title = "补充体力", desc = "食用椰子",     type = "use",         item = "coconut", count = 1, reward = { xp = 20 } },
-    { title = "扩建木筏", desc = "建造木筏地基", type = "build",       target = "foundation", count = 1, reward = { xp = 30, items = { { "rod", 1 } } } },
-    { title = "海的馈赠", desc = "钓到一条海鱼", type = "fish",        count = 1, reward = { xp = 40 } },
-    { title = "干净的水", desc = "建造净水器",   type = "build",       target = "purifier", count = 1, reward = { xp = 35, items = { { "cup_empty", 2 } } } },
-    { title = "蒸馏饮水", desc = "饮用淡水杯",   type = "use",         item = "cup_freshwater", count = 1, reward = { xp = 35 } },
-    { title = "生火烤鱼", desc = "建造烤架",     type = "build",       target = "grill", count = 1, reward = { xp = 35 } },
-    { title = "海上菜园", desc = "建造种植箱",   type = "build",       target = "planter", count = 1, reward = { xp = 40, items = { { "seed_potato", 3 } } } },
-    { title = "播撒希望", desc = "种下土豆",     type = "plant",       count = 1, reward = { xp = 40 } },
-    { title = "远方的岛", desc = "驶向小岛",     type = "reach",       count = 1, reward = { xp = 60 } },
-    { title = "登岛探索", desc = "岛上采集",     type = "gather",      count = 5, reward = { xp = 70, blueprints = { "sail" } } },
-    { title = "扬帆起航", desc = "建造船帆",     type = "build",       target = "sail", count = 1, reward = { xp = 80 } },
-    { title = "不速之客", desc = "击退鲨鱼",     type = "repel_shark", count = 1, reward = { xp = 80 } },
-    { title = "稳固家园", desc = "木筏扩至16格", type = "raft_size",   count = 16, reward = { xp = 100 } },
-    { title = "升级座驾", desc = "升级大帆竹筏", type = "vehicle",     count = 2, reward = { xp = 120 } },
-    { title = "海上商路", desc = "完成商人订单", type = "order",       count = 1, reward = { xp = 150 } },
-    { title = "海上家园", desc = "自由经营生活", type = "none",        count = 0 },
+    -- 一、新手引导（1-7：熟悉打捞、补给、扩建、钓鱼、净水后移交充分自由）
+    { stage = "新手引导", title = "生存下去", desc = "打捞漂流物",   type = "salvage",     count = 1,  guide = "salvage",   hint = "划船靠近漂流物点右下打捞",   reward = { xp = 20 } },
+    { stage = "新手引导", title = "生存下去", desc = "收集木材",     type = "item",        item = "wood", count = 10, guide = "salvage", hint = "多捞木板和木箱攒足十木材", reward = { xp = 30 } },
+    { stage = "新手引导", title = "补充体力", desc = "食用椰子",     type = "use",         item = "coconut", count = 1, guide = "bag_food", hint = "打开背包食物栏选中椰子食用", reward = { xp = 20 } },
+    { stage = "新手引导", title = "扩建木筏", desc = "建造木筏地基", type = "build",       target = "foundation", count = 1, guide = "build", hint = "点建造放一块地基拓宽甲板", reward = { xp = 30, items = { { "rod", 1 } } } },
+    { stage = "新手引导", title = "海的馈赠", desc = "钓到一条海鱼", type = "fish",        count = 1,  guide = "fish",      hint = "点钓鱼甩竿咬钩后按住收线",   reward = { xp = 40 } },
+    { stage = "新手引导", title = "干净的水", desc = "建造净水器",   type = "build",       target = "purifier", count = 1, guide = "build_fac", hint = "在建造设施栏放置净水器",     reward = { xp = 35, items = { { "cup_empty", 2 } } } },
+    { stage = "新手引导", title = "蒸馏饮水", desc = "饮用淡水杯",   type = "use",         item = "cup_freshwater", count = 1, guide = "interact", hint = "点右上设施过滤海水再饮用", reward = { xp = 35 } },
+    -- 二、荒海立足（8-14：农田、海岛与护筏，引导渐隐保留目标可选）
+    { stage = "荒海立足", title = "生火烤鱼", desc = "建造烤架",     type = "build",       target = "grill", count = 1, guide = "build_fac", hint = "造烤架把生鱼烤熟更顶饿", reward = { xp = 35 } },
+    { stage = "荒海立足", title = "海上菜园", desc = "建造种植箱",   type = "build",       target = "planter", count = 1, guide = "build_fac", hint = "放置种植箱开启甲板种菜", reward = { xp = 40, items = { { "seed_potato", 3 } } } },
+    { stage = "荒海立足", title = "播撒希望", desc = "种下土豆",     type = "plant",       count = 1,  guide = "interact",  hint = "靠近种植箱点设施种下土豆", reward = { xp = 40 } },
+    { stage = "荒海立足", title = "远方的岛", desc = "驶向小岛",     type = "reach",       count = 1,  guide = "journal",   hint = "沿金色海岛罗盘标航行靠岸", reward = { xp = 60 } },
+    { stage = "荒海立足", title = "登岛探索", desc = "岛上采集",     type = "gather",      count = 5,  guide = "interact",  hint = "靠近海岛点登岛并采集五次", reward = { xp = 70, blueprints = { "sail" } } },
+    { stage = "荒海立足", title = "扬帆起航", desc = "建造船帆",     type = "build",       target = "sail", count = 1, guide = "build", hint = "装上船帆让木筏跑得更快", reward = { xp = 80 } },
+    { stage = "荒海立足", title = "不速之客", desc = "击退鲨鱼",     type = "repel_shark", count = 1,  guide = "interact",  hint = "鲨鱼靠近时点赶鲨按钮击退", reward = { xp = 80 } },
+    -- 三、中期建设（15-20）
+    { stage = "中期建设", title = "稳固家园", desc = "木筏扩至16格", type = "raft_size",   count = 16, guide = "build",     hint = "持续扩建木筏打造十六格甲板", reward = { xp = 100, items = { { "coin", 20 } } } },
+    { stage = "中期建设", title = "升级座驾", desc = "升级大帆竹筏", type = "vehicle",     count = 2,  guide = "build",     hint = "前往建造载具栏升级大帆竹筏", reward = { xp = 120 } },
+    { stage = "中期建设", title = "海上商路", desc = "完成商人订单", type = "order",       count = 1,  guide = "journal",   hint = "在航海志订单页交付一批货物", reward = { xp = 150, items = { { "coin", 30 } } } },
+    { stage = "中期建设", title = "精工匠作", desc = "建造工作台",   type = "build",       target = "workbench", count = 1, guide = "build_fac", hint = "造工作台解锁高级鱼竿与熔炉", reward = { xp = 120 } },
+    { stage = "中期建设", title = "渔夫图鉴", desc = "解锁4种海鱼",  type = "codex_fish",  count = 4,  guide = "fish",      hint = "去中远海或夜晚试钓新鱼类", reward = { xp = 150, items = { { "coin", 40 } } } },
+    { stage = "中期建设", title = "舒适避风", desc = "舒适度达24",   type = "comfort",     count = 24, guide = "build",     hint = "添置床铺灯笼吊床提升舒适度", reward = { xp = 160 } },
+    -- 四、远海长线（21-27，也可随时自由探索）
+    { stage = "远海长线", title = "海上庄园", desc = "木筏扩至25格", type = "raft_size",   count = 25, guide = "build",     hint = "扩张甲板到二十五格迎接远航", reward = { xp = 200, items = { { "coin", 50 } } } },
+    { stage = "远海长线", title = "远航帆船", desc = "升级木质帆船", type = "vehicle",     count = 3,  guide = "build",     hint = "收集铁锭布料升级木质帆船", reward = { xp = 240 } },
+    { stage = "远海长线", title = "失落海图", desc = "集齐3航海图",  type = "item",        item = "chart_piece", count = 3, guide = "journal", hint = "从沉船海岛凑齐三张海图", reward = { xp = 260, items = { { "coin", 60 } } } },
+    { stage = "远海长线", title = "商队伙伴", desc = "完成5笔订单",  type = "order",       count = 5,  guide = "journal",   hint = "持续接取漂流瓶订单换金币", reward = { xp = 300, items = { { "coin", 80 } } } },
+    { stage = "远海长线", title = "海上巨舰", desc = "木筏扩至36格", type = "raft_size",   count = 36, guide = "build",     hint = "筑成三十六格宽阔海上家园", reward = { xp = 360 } },
+    { stage = "远海长线", title = "全鱼收藏", desc = "解锁7种海鱼",  type = "codex_fish",  count = 7,  guide = "fish",      hint = "集齐昼夜晴雨全海域七种海鱼", reward = { xp = 400, items = { { "coin", 120 } } } },
+    { stage = "远海长线", title = "海上家园", desc = "自由经营生活", type = "none",        count = 0,  guide = "journal",   hint = "按自己节奏扩建垂钓交易吧" },
+}
+
+-- ---------------------------------------------------------------------------
+-- 可选中长期成长里程碑（在「航海志 · 目标」随时自选领取，不强制节奏）
+-- ---------------------------------------------------------------------------
+C.Milestones = {
+    {
+        id = "raft", title = "海上庄园", icon = "foundation", stat = "raft_size",
+        tiers = {
+            { target = 12, coin = 25,  xp = 60,  label = "木筏扩至12格" },
+            { target = 16, coin = 50,  xp = 120, label = "木筏扩至16格" },
+            { target = 25, coin = 100, xp = 220, label = "木筏扩至25格" },
+            { target = 36, coin = 180, xp = 360, label = "木筏扩至36格" },
+        },
+    },
+    {
+        id = "fish", title = "海钓达人", icon = "fish_sardine", stat = "codex_fish",
+        tiers = {
+            { target = 2, coin = 25,  xp = 60,  label = "解锁2种鱼图鉴" },
+            { target = 4, coin = 55,  xp = 140, label = "解锁4种鱼图鉴" },
+            { target = 6, coin = 110, xp = 240, label = "解锁6种鱼图鉴" },
+            { target = 7, coin = 180, xp = 360, label = "集齐7种全图鉴" },
+        },
+    },
+    {
+        id = "voyage", title = "远洋船长", icon = "sail", stat = "vehicle",
+        tiers = {
+            { target = 2, coin = 35,  xp = 90,  label = "升级大帆竹筏" },
+            { target = 3, coin = 75,  xp = 180, label = "升级木质帆船" },
+            { target = 4, coin = 140, xp = 300, label = "升级蒸汽木船" },
+            { target = 5, coin = 240, xp = 450, label = "升级远洋探索舰" },
+        },
+    },
+    {
+        id = "trade", title = "商海大亨", icon = "coin", stat = "order",
+        tiers = {
+            { target = 1,  coin = 25,  xp = 60,  label = "完成1笔订单" },
+            { target = 3,  coin = 60,  xp = 140, label = "完成3笔订单" },
+            { target = 8,  coin = 130, xp = 260, label = "完成8笔订单" },
+            { target = 15, coin = 220, xp = 420, label = "完成15笔订单" },
+        },
+    },
 }
 
 -- ---------------------------------------------------------------------------
