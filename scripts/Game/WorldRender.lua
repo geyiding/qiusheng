@@ -1,41 +1,47 @@
 -- ============================================================================
--- Game/WorldRender.lua · 2D 俯视海面的 NanoVG 绘制
+-- Game/WorldRender.lua · 2D 俯视海面 · 高密度像素画
 --
--- 美术方向：清透扁平插画 · 治愈系（策划方案 §8 为准）
---   · 形体：圆润几何形，三色上色（底色 / 左上亮面 / 右下暗面），同色系深一档描边，不用纯黑
---   · 水面：扁平分层的蓝 + 缓慢漂移的白色波纹线；所有浮在水上的东西都有一圈白色浪花边
---   · 光影：光源固定左上，硬边投影落在右下（深海蓝 + 低 Alpha），不做模糊
---   · 生命感：水下鱼群 / 海龟剪影、海鸥、云影、筏上的小猫伙伴
+-- 美术方向（策划方案 §8 为准）：
+--   · 世界画在低分辨率像素画布上（Game/PixelCanvas：手机约 300 像素宽，整数倍最近邻放大，无抗锯齿）
+--   · 单位 = 画布像素；所有坐标取整，形体靠“1px 描边 → 底色 → 亮面 / 暗面 → 1px 细节”逐层叠出
+--   · 光源左上，投影落右下；描边统一 Palette.outline（深梅棕，不用纯黑）
+--   · 水面：底色 + 深浅水斑（柔光）+ 像素浪尖（亮一行 + 暗一行，有生命周期）+ 十字闪光
+--   · 浮在水上的东西：右下投影 + 闪烁的白沫像素 + 外扩水纹；吃水部分盖一层海色
+--   · 角色 / 小猫 / 海鸥 / 箭头：Game/Sprites 手点像素精灵
+--   · 同色同透明度的小块按桶合并成一条路径一次 Fill（rbAdd / rbFlush）
 --
 -- 投影规则（全游戏统一）：
---   · 地面/水面：纯俯视，1 米 = ppm 像素（竖屏约 39px）
---   · 有高度的部分：屏幕上移 高度 × heightK × ppm（桅杆、木箱侧面、角色、椰子树）
--- 绘制顺序：海面 → 深浅色块 → 水下生物 → 小岛 → 波纹/闪光 → 礁石/沉船 → 尾迹/水花
---          → 漂流物 → 木筏（甲板物件按 y 排序）→ 绳钩 → 目标标记 → 海鸥 → 云影 → 光照/暗角 → 屏幕外指示
---
--- 全部为程序化矢量绘制：无贴图依赖、任意分辨率清晰、颜色与动画都可参数化。
--- 新增物件时请复用本文件的 Foam / Shadow 工具函数与 Config.Palette，保持统一画风。
+--   · 地面/水面：纯俯视，1 米 = ppm 画布像素（整数，竖屏约 29）
+--   · 有高度的部分：上移 高度 × heightK × ppm（桅杆、木箱侧面、角色、椰子树）
+-- 绘制顺序：海面 → 水斑 → 水下生物 → 小岛 → 浪尖/闪光 → 礁石/沉船 → 尾迹/水花
+--          → 漂流物 → 木筏（甲板物件按 y 排序）→ 绳钩 → 目标标记 → 海鸥 → 云影 → 光照/暗角 → 小岛方向徽标
+-- 文字（小岛距离）不进像素画布，由 WorldView 在 UI 层叠加，保持清晰。
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
 local Config = require("Game/Config")
 local World = require("Game/World")
+local Sprites = require("Game/Sprites")
 
 local WR = {}
 
 local P = Config.Palette
-local sin, cos, floor, min, max, pi, sqrt = math.sin, math.cos, math.floor, math.min, math.max, math.pi, math.sqrt
+local sin, cos, floor, min, max, pi, sqrt, abs = math.sin, math.cos, math.floor, math.min, math.max, math.pi, math.sqrt, math.abs
+local TAU = pi * 2
 
-local ROUND = NVG_ROUND or 1
-local CW = NVG_CW or 2
 local ALIGN_CENTER = NVG_ALIGN_CENTER or 2
 local ALIGN_MIDDLE = NVG_ALIGN_MIDDLE or 16
 
 WR.showIslandHint = false     -- 由 main 根据任务进度打开
-WR.drawCount = 0              -- 调试：每帧绘制的物件数
+WR.drawCount = 0              -- 调试：每帧绘制的漂流物数
+WR.canvas = nil               -- main 创建 PixelCanvas 成功后赋值；为 nil 时 WorldView 自己缩放绘制（兜底/测试）
+WR.hint = nil                 -- 小岛徽标位置（画布像素），供 UI 层画距离文字
 
--- 浮在水面上的物体“半径”（米）：目标标记共用
-local FLOAT_R = { plank = 0.8, crate = 0.55, barrel = 0.55, coconut = 0.42, leaves = 0.7 }
+-- 浮在水面上的物体“半径”（米）：白沫圈 / 目标标记共用
+local FLOAT_R = { plank = 0.8, crate = 0.5, barrel = 0.42, coconut = 0.42, leaves = 0.7 }
+
+-- 每帧状态
+local cw_, ch_, ppm_, hk_, t_ = 0, 0, 29, 22, 0
 
 -- ---------------------------------------------------------------------------
 -- 工具
@@ -46,9 +52,20 @@ local function A(a)
     return a
 end
 
-local function C(c, a)
+local function RGBA(c, a)
     return nvgRGBA(c[1], c[2], c[3], A(a or 255))
 end
+
+local function Mix(a, b, k)
+    return { floor(a[1] + (b[1] - a[1]) * k + 0.5), floor(a[2] + (b[2] - a[2]) * k + 0.5), floor(a[3] + (b[3] - a[3]) * k + 0.5) }
+end
+
+-- 派生色（加载时算好，绘制期不产生垃圾）
+local OLD_WOOD = Mix(P.wood, P.rock, 0.45)
+local OLD_WOOD_HI = Mix(P.woodHi, P.rockHi, 0.4)
+local OLD_WOOD_DARK = Mix(P.woodDark, P.rockDeep, 0.4)
+local WATER_IN = Mix(P.sea, P.seaDeep, 0.3)
+local STRIPE_DARK = Mix(P.stripe, P.outline, 0.3)
 
 --- 确定性哈希 → [0,1]，按网格坐标生成不闪烁的随机布景
 local function Hash(ix, iy, k)
@@ -60,1294 +77,1236 @@ local function Hash(ix, iy, k)
 end
 
 local function OnScreen(sx, sy, r)
-    local v = World.view
-    return sx + r > v.x and sx - r < v.x + v.w and sy + r > v.y and sy - r < v.y + v.h
+    return sx > -r and sx < cw_ + r and sy > -r and sy < ch_ + r
 end
 
-local function Fill(vg, c, a)
-    nvgFillColor(vg, C(c, a))
+local function Rect(vg, x, y, w, h, c, a)
+    nvgBeginPath(vg)
+    nvgRect(vg, floor(x), floor(y), floor(w), floor(h))
+    nvgFillColor(vg, RGBA(c, a))
     nvgFill(vg)
 end
 
-local function Stroke(vg, c, w, a)
-    nvgStrokeColor(vg, C(c, a))
-    nvgStrokeWidth(vg, w)
+local function Ell(vg, x, y, rx, ry, c, a)
+    nvgBeginPath(vg)
+    nvgEllipse(vg, x, y, max(0.5, rx), max(0.5, ry))
+    nvgFillColor(vg, RGBA(c, a))
+    nvgFill(vg)
+end
+
+--- 柔光圆斑（径向渐变，中心 a0 → 半径 r 处透明）
+local function Glow(vg, x, y, r0, r, c, a0)
+    nvgBeginPath(vg)
+    nvgRect(vg, floor(x - r), floor(y - r), floor(r * 2), floor(r * 2))
+    nvgFillPaint(vg, nvgRadialGradient(vg, x, y, r0, r, RGBA(c, a0), RGBA(c, 0)))
+    nvgFill(vg)
+end
+
+local function StrokeEll(vg, x, y, rx, ry, c, a)
+    nvgBeginPath(vg)
+    nvgEllipse(vg, x, y, max(0.5, rx), max(0.5, ry))
+    nvgStrokeColor(vg, RGBA(c, a))
+    nvgStrokeWidth(vg, 1)
     nvgStroke(vg)
 end
 
---- 圆润的不规则闭合形（岛屿、礁石、浪花）：n 个控制点，二次曲线过中点 → 平滑
---- wob: 起伏幅度（0~0.3）；ripple/t: 随时间轻微蠕动（浪花用）
-local BLOB_X, BLOB_Y = {}, {}
-local function SmoothBlob(vg, cx, cy, rx, ry, seed, n, wob, t, ripple)
-    n = n or 12
-    for i = 1, n do
-        local a = (i - 1) / n * pi * 2
-        local k = 1 + (Hash(i, seed, 7) - 0.5) * 2 * (wob or 0.15)
-        if ripple and ripple > 0 then k = k + sin(t * 1.6 + i * 1.9 + seed) * ripple end
-        BLOB_X[i] = cx + cos(a) * rx * k
-        BLOB_Y[i] = cy + sin(a) * ry * k
+-- ---------------------------------------------------------------------------
+-- 分桶批量矩形：同一桶（同色同透明度）的小方块合成一条路径，一次 Fill；数组每帧复用
+-- ---------------------------------------------------------------------------
+local RB_N, RB_D = {}, {}
+local function rbReset(k)
+    for i = 1, k do RB_N[i] = 0; RB_D[i] = RB_D[i] or {} end
+end
+local function rbAdd(i, x, y, w, h)
+    local n = RB_N[i] + 4
+    local d = RB_D[i]
+    d[n - 3], d[n - 2], d[n - 1], d[n] = floor(x), floor(y), w, h
+    RB_N[i] = n
+end
+local function rbFlush(vg, k, colors)
+    for i = 1, k do
+        local n = RB_N[i]
+        if n > 0 and colors[i] then
+            local d = RB_D[i]
+            nvgBeginPath(vg)
+            for j = 1, n, 4 do nvgRect(vg, d[j], d[j + 1], d[j + 2], d[j + 3]) end
+            nvgFillColor(vg, colors[i])
+            nvgFill(vg)
+        end
     end
+end
+
+--- 不规则多边形（半径表 × scale，单位已是像素）；单位向量预先算好
+local UNIT = {}
+local function Unit(n)
+    local u = UNIT[n]
+    if not u then
+        u = {}
+        for i = 1, n do
+            local a = (i - 1) / n * TAU
+            u[i * 2 - 1], u[i * 2] = cos(a), sin(a)
+        end
+        UNIT[n] = u
+    end
+    return u
+end
+
+--- 屏幕外的顶点每 8 个只留 1 个（多边形仍闭合，只是屏幕外变粗糙），大岛也不会顶点爆炸
+local function PolyPath(vg, cx, cy, radii, scale, ox, oy)
+    local n = #radii
+    local u = Unit(n)
     nvgBeginPath(vg)
-    nvgMoveTo(vg, (BLOB_X[n] + BLOB_X[1]) * 0.5, (BLOB_Y[n] + BLOB_Y[1]) * 0.5)
     for i = 1, n do
-        local j = i % n + 1
-        nvgQuadTo(vg, BLOB_X[i], BLOB_Y[i], (BLOB_X[i] + BLOB_X[j]) * 0.5, (BLOB_Y[i] + BLOB_Y[j]) * 0.5)
+        local r = radii[i] * scale
+        local x, y = floor(cx + ox + u[i * 2 - 1] * r + 0.5), floor(cy + oy + u[i * 2] * r + 0.5)
+        if i == 1 then
+            nvgMoveTo(vg, x, y)
+        elseif i % 8 == 0 or OnScreen(x, y, 24) then
+            nvgLineTo(vg, x, y)
+        end
     end
     nvgClosePath(vg)
 end
 
---- 浮在水面的胶囊形物体的“浪花边 + 外扩涟漪”（在已平移旋转的局部坐标里调用）
-local function FoamCapsule(vg, hw, hh, ppm, t, phase, alpha)
-    alpha = alpha or 235
-    local pad = ppm * 0.08
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -hw - pad, -hh - pad, (hw + pad) * 2, (hh + pad) * 2, min(hw, hh) + pad)
-    Fill(vg, P.foam, alpha)
-    local k = (t * 0.55 + phase) % 1
-    local e = pad + ppm * (0.08 + 0.32 * k)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -hw - e, -hh - e, (hw + e) * 2, (hh + e) * 2, min(hw, hh) + e)
-    Stroke(vg, P.foam, max(1, ppm * 0.035), 150 * (1 - k) * alpha / 235)
+local function Poly(vg, cx, cy, radii, scale, ox, oy, c, a)
+    PolyPath(vg, cx, cy, radii, scale, ox, oy)
+    nvgFillColor(vg, RGBA(c, a))
+    nvgFill(vg)
 end
 
---- 硬边投影（胶囊）：向右下偏移
-local function ShadowCapsule(vg, hw, hh, ppm, off)
-    off = off or 0.14
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -hw + ppm * off, -hh + ppm * off, hw * 2, hh * 2, min(hw, hh))
-    Fill(vg, P.shadow, 70)
+--- 沿不规则岸线一圈拍岸白沫（一节节向外推开）+ 紧贴岸线的常驻白边
+local function Surf(vg, cx, cy, radii, scale, alpha, seed, push, spacing)
+    local n = #radii
+    rbReset(2)
+    -- 每 3 像素岸线一节；屏幕外的跳过
+    local steps = max(24, floor(TAU * radii[1] * scale / (spacing or 3)))
+    for i = 1, steps do
+        local f = (i - 1) / steps
+        local a = f * TAU
+        local idx = floor(f * n) + 1
+        local r = radii[idx] * scale
+        local ca, sa = cos(a), sin(a)
+        local ex, ey = cx + ca * r, cy + sa * r
+        if OnScreen(ex, ey, 12) then
+            local p = (t_ * 0.55 + Hash(i, seed, 7)) % 1
+            local d = r + 1 + p * (push or 4)
+            rbAdd(p < 0.45 and 1 or 2, cx + ca * d, cy + sa * d, (p < 0.5) and 2 or 1, 1)
+            rbAdd(1, cx + ca * (r + 0.6), cy + sa * (r + 0.6), 1, 1)
+        end
+    end
+    rbFlush(vg, 2, { RGBA(P.foam, alpha), RGBA(P.foam, alpha * 0.45) })
 end
 
--- ---------------------------------------------------------------------------
--- 1. 海面：底色 + 深浅色块
--- ---------------------------------------------------------------------------
+--- 生成平滑的不规则半径表（单位：米）：大起伏（平滑）+ 小锯齿（逐点），避免“正多边形”感
+local function MakeRadii(n, base, var, seed, jag)
+    local raw = {}
+    local lobes = 7
+    for i = 1, lobes do raw[i] = Hash(i, seed, 3) end
+    local out = {}
+    for i = 1, n do
+        local f = (i - 1) / n * lobes
+        local i0 = floor(f)
+        local k = f - i0
+        k = k * k * (3 - 2 * k)
+        local a, b = raw[i0 % lobes + 1], raw[(i0 + 1) % lobes + 1]
+        local v = a + (b - a) * k
+        out[i] = base * (1 - var * 0.5 + var * v) * (1 + (jag or 0.03) * (Hash(i, seed, 4) - 0.5))
+    end
+    return out
+end
+
+local function Scaled(radii, k)
+    local out = {}
+    for i = 1, #radii do out[i] = radii[i] * k end
+    return out
+end
+
+-- ===========================================================================
+-- 1. 海面：底色 + 远处压暗 + 深浅水斑
+-- ===========================================================================
 local DEPTH_CELL = Config.World.depthCell
 
-local function DrawOcean(vg, v)
+local function DrawOcean(vg)
+    Rect(vg, 0, 0, cw_, ch_, P.sea)
+    -- 远处（画面上方）略深，拉开纵深
     nvgBeginPath(vg)
-    nvgRect(vg, v.x, v.y, v.w, v.h)
-    nvgFillPaint(vg, nvgLinearGradient(vg, v.x, v.y, v.x, v.y + v.h, C(P.seaTop), C(P.seaBase)))
+    nvgRect(vg, 0, 0, cw_, floor(ch_ * 0.45))
+    nvgFillPaint(vg, nvgLinearGradient(vg, 0, 0, 0, ch_ * 0.45, RGBA(P.seaDeep, 110), RGBA(P.seaDeep, 0)))
     nvgFill(vg)
+    local cell = DEPTH_CELL * 0.6
+    local l, r, b, tp = World.VisibleBounds(cell)
+    for gx = floor(l / cell), floor(r / cell) do
+        for gy = floor(b / cell), floor(tp / cell) do
+            local h1, h2, h3 = Hash(gx, gy, 1), Hash(gx, gy, 2), Hash(gx, gy, 3)
+            local sx, sy = World.ToScreen((gx + h1) * cell, (gy + h2) * cell)
+            local rr = (2.0 + h3 * 2.6) * ppm_
+            local br = 0.8 + 0.2 * sin(t_ * 0.25 + h1 * 9)
+            if h3 < 0.55 then
+                Glow(vg, sx, sy, rr * 0.15, rr, P.seaDeep, 96 * br)
+            else
+                Glow(vg, sx, sy, rr * 0.1, rr, P.seaLight, 70 * br)
+            end
+        end
+    end
+end
 
-    local ppm = v.ppm
-    local l, r, b, tp = World.VisibleBounds(8)
-    for ix = floor(l / DEPTH_CELL), floor(r / DEPTH_CELL) do
-        for iy = floor(b / DEPTH_CELL), floor(tp / DEPTH_CELL) do
-            local h = Hash(ix, iy, 11)
-            local wx = (ix + 0.2 + Hash(ix, iy, 12) * 0.6) * DEPTH_CELL
-            local wy = (iy + 0.2 + Hash(ix, iy, 13) * 0.6) * DEPTH_CELL
-            local sx, sy = World.ToScreen(wx, wy)
-            local rad = (4 + Hash(ix, iy, 14) * 5) * ppm
-            if OnScreen(sx, sy, rad) then
-                local col, a = nil, 0
-                if h < 0.5 then col, a = P.seaDeep, 90 + h * 60
-                elseif h > 0.78 then col, a = P.seaLight, 70 end
-                if col then
-                    nvgBeginPath(vg)
-                    nvgEllipse(vg, sx, sy, rad, rad * 0.78)
-                    nvgFillPaint(vg, nvgRadialGradient(vg, sx, sy, rad * 0.15, rad, C(col, a), C(col, 0)))
-                    nvgFill(vg)
+-- ===========================================================================
+-- 2. 水下生物：小鱼群 / 海龟（深色剪影，像素小块）
+-- ===========================================================================
+local FISH_CELL, TURTLE_CELL = 14, 34
+local FISH_OFF = { { 0, 0 }, { -6, 3 }, { -7, -3 }, { -12, 1 }, { -13, 5 }, { -4, -6 }, { -15, -4 } }
+
+local function DrawSeaLife(vg)
+    rbReset(2)
+    local l, r, b, tp = World.VisibleBounds(4)
+    for gx = floor(l / FISH_CELL), floor(r / FISH_CELL) do
+        for gy = floor(b / FISH_CELL), floor(tp / FISH_CELL) do
+            if Hash(gx, gy, 21) < 0.55 then
+                local h1, h2 = Hash(gx, gy, 22), Hash(gx, gy, 23)
+                local dir = (h2 < 0.5) and 1 or -1
+                local ang = t_ * (0.10 + h1 * 0.06) * dir + h1 * TAU
+                local cx = (gx + 0.5) * FISH_CELL + cos(ang) * 3.2
+                local cy = (gy + 0.5) * FISH_CELL + sin(ang) * 3.2
+                local sx, sy = World.ToScreen(cx, cy)
+                -- 游动方向（屏幕坐标，y 向下）
+                local vx, vy = -sin(ang) * dir, -cos(ang) * dir
+                local hx = (vx >= 0) and 1 or -1
+                for i = 1, #FISH_OFF do
+                    local o = FISH_OFF[i]
+                    local wig = floor(sin(t_ * 5 + i * 1.7) + 0.5)
+                    local fx = sx + floor(o[1] * vx - o[2] * vy + 0.5)
+                    local fy = sy + floor(o[1] * vy + o[2] * vx + 0.5)
+                    rbAdd(1, fx - 1, fy, 3, 1)
+                    rbAdd(2, fx - 2 * hx, fy + wig, 1, 1)
+                end
+            end
+        end
+    end
+    rbFlush(vg, 2, { RGBA(P.under, 120), RGBA(P.under, 90) })
+    -- 海龟：慢慢游过（每 34 米一格，四成概率）
+    for gx = floor(l / TURTLE_CELL), floor(r / TURTLE_CELL) do
+        for gy = floor(b / TURTLE_CELL), floor(tp / TURTLE_CELL) do
+            if Hash(gx, gy, 31) < 0.4 then
+                local h1 = Hash(gx, gy, 32)
+                local ang = t_ * 0.05 + h1 * TAU
+                local cx = (gx + 0.5) * TURTLE_CELL + cos(ang) * 5
+                local cy = (gy + 0.5) * TURTLE_CELL + sin(ang) * 5
+                local sx, sy = World.ToScreen(cx, cy)
+                if OnScreen(sx, sy, 20) then
+                    local hd = (-sin(ang) >= 0) and 1 or -1
+                    local flap = floor(sin(t_ * 2.2 + h1 * 9) * 1.5 + 0.5)
+                    local c = P.under
+                    Ell(vg, sx, sy, 6, 5, c, 120)
+                    Rect(vg, sx + hd * 6 - ((hd < 0) and 2 or 0), sy - 1, 3, 3, c, 120)
+                    Rect(vg, sx + hd * 2 - 1, sy - 7 - flap, 3, 2, c, 100)
+                    Rect(vg, sx + hd * 2 - 1, sy + 5 + flap, 3, 2, c, 100)
+                    Rect(vg, sx - hd * 5 - 1, sy - 5 + flap, 2, 2, c, 100)
+                    Rect(vg, sx - hd * 5 - 1, sy + 3 - flap, 2, 2, c, 100)
+                    Rect(vg, sx - 2, sy - 2, 2, 1, P.seaLight, 70)
                 end
             end
         end
     end
 end
 
--- ---------------------------------------------------------------------------
--- 2. 水下生物剪影：鱼群 + 海龟（深色半透明，在水面波纹之下）
--- ---------------------------------------------------------------------------
-local FISH_CELL, TURTLE_CELL = 16, 36
-local FISH_OFF = { { 0, 0 }, { -0.5, 0.35 }, { -0.55, -0.3 }, { -1.0, 0.05 }, { -1.1, 0.55 }, { -0.35, -0.7 } }
+-- ===========================================================================
+-- 3. 小岛：浅滩 → 珊瑚 → 拍岸浪 → 湿沙 / 干沙 → 草地 → 椰子树
+-- ===========================================================================
+local ISL = Config.World.island
+local ISL_SAND = MakeRadii(160, ISL.radius, 0.3, 11, 0.02)
+local ISL_SHALLOW = Scaled(MakeRadii(140, ISL.radius, 0.25, 12, 0.015), 1.32)
+local ISL_GRASS = MakeRadii(120, ISL.radius * 0.6, 0.4, 13, 0.05)
+-- 椰子树（相对岛心，米）：dx, dy, 高度, 倾斜
+local PALMS = { { -2.4, 2.6, 3.6, -0.25 }, { 1.6, 3.4, 4.2, 0.2 }, { 3.6, -0.4, 3.2, 0.35 }, { -3.4, -1.6, 3.0, -0.35 }, { 0.2, -2.8, 3.8, 0.1 } }
+table.sort(PALMS, function(a, b) return a[2] > b[2] end)   -- 北 → 南
 
-local function Fish(vg, x, y, ang, len, t, ph, a)
-    nvgSave(vg)
-    nvgTranslate(vg, x, y)
-    nvgRotate(vg, ang)
-    local w = sin(t * 9 + ph) * 0.25
+local function Palm(vg, bx, by, H, lean, idx)
+    local hgt = floor(H * hk_)
+    local tx, ty = bx + floor(lean * hgt * 0.6), by - hgt
+    -- 投影（落在右下的沙地上）
     nvgBeginPath(vg)
-    nvgEllipse(vg, 0, 0, len * 0.5, len * 0.2)
-    nvgMoveTo(vg, -len * 0.42, 0)
-    nvgLineTo(vg, -len * 0.78, -len * (0.2 + w * 0.3))
-    nvgLineTo(vg, -len * 0.72, len * (0.2 - w * 0.3))
-    nvgClosePath(vg)
-    Fill(vg, P.under, a)
-    nvgRestore(vg)
-end
-
-local function Turtle(vg, x, y, ang, s, t, a)
-    nvgSave(vg)
-    nvgTranslate(vg, x, y)
-    nvgRotate(vg, ang)
-    local f = sin(t * 2.2) * 0.35
-    nvgBeginPath(vg)
-    for i = -1, 1, 2 do
-        nvgSave(vg)
-        nvgTranslate(vg, s * 0.22, i * s * 0.28)
-        nvgRotate(vg, i * (0.5 + f))
-        nvgEllipse(vg, 0, i * s * 0.12, s * 0.12, s * 0.26)
-        nvgRestore(vg)
-        nvgSave(vg)
-        nvgTranslate(vg, -s * 0.3, i * s * 0.22)
-        nvgRotate(vg, i * (0.4 - f))
-        nvgEllipse(vg, 0, i * s * 0.07, s * 0.07, s * 0.14)
-        nvgRestore(vg)
+    nvgMoveTo(vg, bx, by)
+    nvgLineTo(vg, bx + floor(hgt * 0.55), by + floor(hgt * 0.3))
+    nvgStrokeColor(vg, RGBA(P.outline, 45))
+    nvgStrokeWidth(vg, 3)
+    nvgStroke(vg)
+    Ell(vg, bx + floor(hgt * 0.6), by + floor(hgt * 0.32), 0.9 * ppm_, 0.45 * ppm_, P.outline, 45)
+    -- 树干：逐行扫描的弯曲树干（描边 → 树皮 → 右侧暗面 → 每 3 行一道环纹）
+    rbReset(4)
+    for i = 0, hgt, 3 do
+        local k = i / max(1, hgt)
+        local x = floor(bx + (tx - bx) * k * k + 0.5)
+        local y = by - i - 2
+        local w = (k < 0.15) and 3 or 2
+        rbAdd(1, x - w, y, w * 2 + 1, 3)
+        rbAdd(2, x - w + 1, y, w * 2 - 1, 3)
+        rbAdd(3, x + w - 1, y, 1, 3)
+        rbAdd(4, x - w + 1, y + 2, w * 2 - 1, 1)
     end
-    nvgEllipse(vg, s * 0.52, 0, s * 0.14, s * 0.11)
-    Fill(vg, P.under, a * 0.85)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, 0, 0, s * 0.42, s * 0.33)
-    Fill(vg, P.under, a)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, 0, 0, s * 0.2, s * 0.16)
-    Stroke(vg, P.seaBase, max(1, s * 0.03), a * 0.7)
-    nvgRestore(vg)
+    rbFlush(vg, 4, { RGBA(P.outline), RGBA(P.palmTrunk), RGBA(P.palmTrunkDark), RGBA(P.palmTrunkDark, 200) })
+    -- 树冠：8 片羽叶，每片沿弧线逐点画（暗层垫底 → 叶身 → 亮脊）+ 两侧小叶片
+    local sway = sin(t_ * 1.2 + idx) * 1.5
+    rbReset(4)
+    for j = 0, 9 do
+        local a = j / 10 * TAU + idx * 0.7
+        local len = (1.0 + 0.35 * Hash(j, idx, 41)) * ppm_
+        local ca, sa = cos(a), sin(a)
+        local ex, ey = tx + ca * len + sway * (ca > 0 and 1 or -1) * 0.5, ty + sa * len * 0.55 + len * 0.35
+        local mx, my = tx + ca * len * 0.55, ty + sa * len * 0.3 - len * 0.12
+        local steps = floor(len * 0.36)
+        for q = 0, steps do
+            local k = q / steps
+            local u = 1 - k
+            local x = u * u * tx + 2 * u * k * mx + k * k * ex
+            local y = u * u * ty + 2 * u * k * my + k * k * ey
+            local w = (k < 0.45) and 3 or ((k < 0.8) and 2 or 1)
+            rbAdd(1, x - 1, y + 1, w + 1, w + 1)
+            rbAdd(2, x - 1, y, w, w + 1)
+            if k < 0.8 then rbAdd(3, x - 1, y, 1, 1) end
+            -- 小叶片：从叶脉两侧向下垂
+            if q % 2 == 1 and k > 0.12 and k < 0.9 then
+                local l = floor(4 * (1 - k) + 1)
+                rbAdd(4, x - 2, y + 1, 1, l)
+                rbAdd(4, x + w, y + 1, 1, l)
+            end
+        end
+    end
+    rbFlush(vg, 4, { RGBA(P.palmLeafDark), RGBA(P.palmLeaf), RGBA(P.palmLeafHi), RGBA(P.palmLeafDark, 230) })
+    -- 椰子
+    Rect(vg, tx - 3, ty, 3, 3, P.outline)
+    Rect(vg, tx, ty + 1, 3, 3, P.outline)
+    Rect(vg, tx - 2, ty + 1, 2, 2, P.coconut)
+    Rect(vg, tx + 1, ty + 2, 2, 2, P.coconut)
+    Rect(vg, tx - 2, ty + 1, 1, 1, P.coconutHi)
 end
 
-local function DrawSeaLife(vg, ppm, t)
-    local l, r, b, tp = World.VisibleBounds(4)
-    for ix = floor(l / FISH_CELL), floor(r / FISH_CELL) do
-        for iy = floor(b / FISH_CELL), floor(tp / FISH_CELL) do
-            if Hash(ix, iy, 21) < 0.6 then
-                local cx = (ix + 0.5) * FISH_CELL
-                local cy = (iy + 0.5) * FISH_CELL
-                local dir = Hash(ix, iy, 22) < 0.5 and 1 or -1
-                local rad = 3 + Hash(ix, iy, 23) * 2.5
-                local a = t * 0.16 * dir + Hash(ix, iy, 24) * 6.28
-                local wx, wy = cx + cos(a) * rad, cy + sin(a) * rad * 0.7
-                local sx, sy = World.ToScreen(wx, wy)
-                if OnScreen(sx, sy, ppm * 2) then
-                    -- 屏幕方向：世界切线 (−sin, cos·0.7)·dir，屏幕 y 取反
-                    local tx, ty = -sin(a) * dir, cos(a) * 0.7 * dir
-                    local ang = math.atan(-ty, tx)
-                    local ca, sa = cos(ang), sin(ang)
-                    local n = 4 + floor(Hash(ix, iy, 25) * 3)
-                    for i = 1, n do
-                        local o = FISH_OFF[i]
-                        local ox, oy = o[1] * ppm * 0.8, o[2] * ppm * 0.8
-                        local wig = sin(t * 2 + i * 1.3) * ppm * 0.06
-                        Fish(vg, sx + ox * ca - oy * sa + wig, sy + ox * sa + oy * ca, ang, ppm * 0.42, t, i * 1.7, 78)
+--- 世界坐标点是否在小岛陆地上（浪尖 / 泡沫不画在沙滩上）
+local ISL_R2 = (ISL.radius * 1.12) ^ 2
+local function OnIsland(wx, wy)
+    local dx, dy = wx - ISL.x, wy - ISL.y
+    return dx * dx + dy * dy < ISL_R2
+end
+
+local function DrawIsland(vg)
+    local sx, sy = World.ToScreen(ISL.x, ISL.y)
+    local R = ISL.radius * ppm_
+    if not OnScreen(sx, sy, R * 1.8) then return end
+    Glow(vg, sx, sy, R * 0.9, R * 1.9, P.shallow, 200)
+    Poly(vg, sx, sy, ISL_SHALLOW, ppm_, 0, 0, P.shallow, 210)
+    Poly(vg, sx, sy, ISL_SHALLOW, ppm_ * 0.9, -2, -2, P.shallowHi, 120)
+    -- 浅滩里的珊瑚与沙纹
+    rbReset(3)
+    for i = 1, 40 do
+        local a = Hash(i, 5, 51) * TAU
+        local d = (1.05 + Hash(i, 6, 52) * 0.22) * ISL.radius * ppm_
+        local x, y = sx + cos(a) * d, sy + sin(a) * d
+        local kind = i % 3 + 1
+        rbAdd(kind, x, y, 2, 2)
+        rbAdd(kind, x + 1, y - 1, 1, 1)
+    end
+    rbFlush(vg, 3, { RGBA(P.coral), RGBA(P.coral2), RGBA(P.shallowHi) })
+    Surf(vg, sx, sy, ISL_SAND, ppm_, 245, 3, 6)
+    Surf(vg, sx, sy, ISL_SAND, ppm_, 160, 9, 9, 6)
+    -- 沙滩：湿沙 → 干沙 → 左上受光
+    Poly(vg, sx, sy, ISL_SAND, ppm_, 0, 0, P.sandWet)
+    Poly(vg, sx, sy, ISL_SAND, ppm_ * 0.94, -1, -1, P.sand)
+    Poly(vg, sx, sy, ISL_SAND, ppm_ * 0.72, -4, -5, P.sandHi, 130)
+    -- 草地
+    Poly(vg, sx, sy, ISL_GRASS, ppm_, 1, 2, P.sandWet)
+    Poly(vg, sx, sy, ISL_GRASS, ppm_, 0, 0, P.grassDark)
+    Poly(vg, sx, sy, ISL_GRASS, ppm_ * 0.9, -1, -1, P.grass)
+    Poly(vg, sx, sy, ISL_GRASS, ppm_ * 0.55, -3, -4, P.grassHi, 150)
+    -- 沙粒 / 草簇 / 小花 / 贝壳 / 海星（像素点纹理，打破大色块）
+    rbReset(7)
+    local Rm = ISL.radius * ppm_
+    for i = 1, 260 do
+        local a = Hash(i, 7, 53) * TAU
+        local f = Hash(i, 8, 54)
+        local d = (0.62 + f * 0.32) * Rm
+        local x, y = sx + cos(a) * d, sy + sin(a) * d
+        if OnScreen(x, y, 2) then rbAdd((i % 3 == 0) and 2 or 1, x, y, (i % 5 == 0) and 2 or 1, 1) end
+    end
+    for i = 1, 150 do
+        local a = Hash(i, 11, 57) * TAU
+        local d = sqrt(Hash(i, 12, 58)) * 0.5 * Rm
+        local x, y = sx + cos(a) * d, sy + sin(a) * d
+        if OnScreen(x, y, 4) then
+            rbAdd(3, x, y, 3, 1)
+            rbAdd(3, x + 1, y - 1, 1, 1)
+            rbAdd(4, x + 1, y - 2, 1, 1)
+        end
+        if i % 9 == 0 then rbAdd(5, x + 4, y - 1, 2, 2) end
+    end
+    for i = 1, 18 do
+        local a = Hash(i, 9, 55) * TAU
+        local d = (0.7 + Hash(i, 10, 56) * 0.22) * Rm
+        local x, y = sx + cos(a) * d, sy + sin(a) * d
+        if i % 4 == 0 then
+            rbAdd(6, x - 1, y, 3, 1)
+            rbAdd(6, x, y - 1, 1, 3)
+        else
+            rbAdd(7, x, y, 2, 1)
+        end
+    end
+    rbFlush(vg, 7, {
+        RGBA(P.sandWet, 150), RGBA(P.sandHi, 220), RGBA(P.grassDark), RGBA(P.grassHi),
+        RGBA(P.foam), RGBA(P.coral), RGBA(P.foam, 230),
+    })
+    -- 灌木丛（圆鼓鼓的三层小团，带果子）
+    for i = 1, 9 do
+        local a = Hash(i, 14, 59) * TAU
+        local d = (0.15 + Hash(i, 15, 60) * 0.3) * Rm
+        local x, y = floor(sx + cos(a) * d), floor(sy + sin(a) * d)
+        local r = 4 + floor(Hash(i, 16, 61) * 4)
+        Ell(vg, x + 2, y + 3, r + 1, r * 0.6, P.grassDark, 200)
+        Ell(vg, x, y, r + 1, r, P.outline)
+        Ell(vg, x, y, r, r - 1, P.leafDark)
+        Ell(vg, x - 1, y - 1, r - 2, r - 3, P.grass)
+        Rect(vg, x - floor(r * 0.5), y - floor(r * 0.6), 2, 1, P.grassHi)
+        if i % 3 == 0 then
+            Rect(vg, x + 1, y, 1, 1, P.coral)
+            Rect(vg, x - 2, y + 2, 1, 1, P.coral)
+        end
+    end
+    for i, p in ipairs(PALMS) do
+        local bx, by = World.ToScreen(ISL.x + p[1], ISL.y + p[2])
+        if OnScreen(bx, by - p[3] * hk_ * 0.5, p[3] * hk_ + 2 * ppm_) then Palm(vg, bx, by, p[3], p[4], i) end
+    end
+end
+
+-- ===========================================================================
+-- 4. 浪尖（亮一行 + 下方暗一行，出现 → 拉长 → 消失）+ 十字波光
+-- ===========================================================================
+local WAVE_CELL = Config.World.waveCell
+
+local function DrawWaterMarks(vg)
+    rbReset(6)
+    local l, r, b, tp = World.VisibleBounds(1)
+    local wc = WAVE_CELL
+    local drift = t_ * 3.2
+    for gx = floor(l / wc), floor(r / wc) do
+        for gy = floor(b / wc), floor(tp / wc) do
+            local h1 = Hash(gx, gy, 61)
+            if h1 < 0.62 then
+                local h2, h3, h4 = Hash(gx, gy, 62), Hash(gx, gy, 63), Hash(gx, gy, 64)
+                local phase = (t_ * (0.20 + h4 * 0.16) + h3) % 1
+                if phase < 0.72 then
+                    local a = sin(pi * phase / 0.72)
+                    local len = floor((3 + h4 * 6) * (0.55 + 0.45 * a) + 0.5)
+                    local wx, wy = (gx + h2 * 0.8) * wc, (gy + h3 * 0.8) * wc
+                    if OnIsland(wx, wy) then goto continue end
+                    local sx, sy = World.ToScreen(wx, wy)
+                    local x = sx + floor(sin(t_ * 0.5 + h1 * 6) * 1.5 + (drift + h3 * 40) % 6)
+                    local bk = (a > 0.72) and 3 or ((a > 0.38) and 2 or 1)
+                    rbAdd(bk, x, sy, len, 1)
+                    if len > 2 then rbAdd(bk + 3, x + 1, sy + 1, len - 1, 1) end
+                end
+            end
+            ::continue::
+        end
+    end
+    rbFlush(vg, 6, {
+        RGBA(P.crest, 60), RGBA(P.crest, 120), RGBA(P.crest, 190),
+        RGBA(P.seaDeep, 70), RGBA(P.seaDeep, 120), RGBA(P.seaDeep, 170),
+    })
+    -- 十字波光
+    rbReset(2)
+    local gc = wc * 1.6
+    for gx = floor(l / gc), floor(r / gc) do
+        for gy = floor(b / gc), floor(tp / gc) do
+            if Hash(gx, gy, 71) < 0.36 then
+                local s = (t_ * 0.55 + Hash(gx, gy, 72)) % 1
+                if s < 0.2 then
+                    local k = sin(pi * s / 0.2)
+                    local wx, wy = (gx + Hash(gx, gy, 73)) * gc, (gy + Hash(gx, gy, 74)) * gc
+                    if OnIsland(wx, wy) then k = -1 end
+                    local x, y = World.ToScreen(wx, wy)
+                    if k >= 0 then
+                        rbAdd(2, x, y, 1, 1)
+                        rbAdd(1, x - 1, y, 1, 1); rbAdd(1, x + 1, y, 1, 1)
+                        rbAdd(1, x, y - 1, 1, 1); rbAdd(1, x, y + 1, 1, 1)
+                        if k > 0.65 then rbAdd(1, x - 2, y, 1, 1); rbAdd(1, x + 2, y, 1, 1) end
                     end
                 end
             end
         end
     end
-    for ix = floor(l / TURTLE_CELL), floor(r / TURTLE_CELL) do
-        for iy = floor(b / TURTLE_CELL), floor(tp / TURTLE_CELL) do
-            if Hash(ix, iy, 31) < 0.55 then
-                local cx = (ix + 0.5) * TURTLE_CELL
-                local cy = (iy + 0.5) * TURTLE_CELL
-                local a = t * 0.05 + Hash(ix, iy, 32) * 6.28
-                local wx, wy = cx + cos(a) * 7, cy + sin(a) * 5
-                local sx, sy = World.ToScreen(wx, wy)
-                if OnScreen(sx, sy, ppm * 2) then
-                    local ang = math.atan(-(cos(a) * 5), -sin(a) * 7)
-                    Turtle(vg, sx, sy, ang, ppm * 1.3, t + ix, 92)
-                end
-            end
-        end
-    end
-end
-
--- ---------------------------------------------------------------------------
--- 3. 水面波纹线 + 闪光（缓慢随洋流漂移、淡入淡出）
--- ---------------------------------------------------------------------------
-local WAVE_CELL = Config.World.waveCell
-
-local function Sparkle(vg, x, y, s, c, a)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, x, y - s)
-    nvgQuadTo(vg, x, y, x + s, y)
-    nvgQuadTo(vg, x, y, x, y + s)
-    nvgQuadTo(vg, x, y, x - s, y)
-    nvgQuadTo(vg, x, y, x, y - s)
-    Fill(vg, c, a)
-end
-
-local function DrawWaterMarks(vg, ppm, t)
+    rbFlush(vg, 2, { RGBA(P.sparkleWarm, 150), RGBA(P.sparkle, 245) })
+    -- 随洋流漂动的碎泡沫（让静止画面也有“水在流”的感觉）
+    rbReset(1)
+    local fc = 1.7
     local cur = Config.Debris.current
-    local dx, dy = cur.x * t * 0.6, cur.y * t * 0.6
-    local l, r, b, tp = World.VisibleBounds(2)
-    l, r, b, tp = l - dx, r - dx, b - dy, tp - dy
-    nvgLineCap(vg, ROUND)
-    for ix = floor(l / WAVE_CELL), floor(r / WAVE_CELL) do
-        for iy = floor(b / WAVE_CELL), floor(tp / WAVE_CELL) do
-            local h = Hash(ix, iy, 3)
-            if h < 0.6 then
-                local wx = (ix + 0.15 + Hash(ix, iy, 4) * 0.7) * WAVE_CELL + dx
-                local wy = (iy + 0.15 + Hash(ix, iy, 5) * 0.7) * WAVE_CELL + dy
-                local sx, sy = World.ToScreen(wx, wy)
-                local life = sin(t * 0.7 + h * 40)
-                if life > 0 then
-                    local a = life * life * (h < 0.2 and 190 or 130)
-                    local w = ppm * (0.3 + Hash(ix, iy, 6) * 0.3) * (0.8 + life * 0.2)
-                    local hh = ppm * 0.11
-                    nvgBeginPath(vg)
-                    nvgMoveTo(vg, sx - w, sy)
-                    nvgQuadTo(vg, sx - w * 0.5, sy - hh, sx, sy)
-                    if h < 0.3 then nvgQuadTo(vg, sx + w * 0.5, sy - hh, sx + w, sy) end
-                    Stroke(vg, P.seaLine, max(1.4, ppm * 0.055), a)
+    local ox, oy = (cur.x * t_) % fc, (cur.y * t_) % fc
+    for gx = floor((l - ox) / fc), floor((r - ox) / fc) do
+        for gy = floor((b - oy) / fc), floor((tp - oy) / fc) do
+            if Hash(gx, gy, 75) < 0.3 then
+                local wx, wy = (gx + Hash(gx, gy, 76)) * fc + ox, (gy + Hash(gx, gy, 77)) * fc + oy
+                if not OnIsland(wx, wy) then
+                    local x, y = World.ToScreen(wx, wy)
+                    rbAdd(1, x, y, (Hash(gx, gy, 78) < 0.4) and 2 or 1, 1)
                 end
-            elseif h > 0.95 then
-                local wx = (ix + 0.5) * WAVE_CELL + dx
-                local wy = (iy + 0.5) * WAVE_CELL + dy
-                local sx, sy = World.ToScreen(wx, wy)
-                local tw = sin(t * 2.4 + h * 90)
-                if tw > 0.3 then Sparkle(vg, sx, sy, ppm * 0.16 * tw, P.foam, 230 * tw) end
             end
         end
     end
+    rbFlush(vg, 1, { RGBA(P.crest, 80) })
 end
 
--- ---------------------------------------------------------------------------
--- 4. 小岛（浅滩 → 浪花 → 湿沙 → 干沙 → 草地 → 椰子树）
--- ---------------------------------------------------------------------------
-local PALMS = {
-    { -0.30, 0.22, 3.4, 0.55 }, { 0.10, 0.40, 3.9, -0.35 }, { 0.36, 0.10, 3.0, 0.9 },
-    { -0.05, -0.05, 3.6, -0.6 }, { -0.46, -0.18, 2.8, 1.2 }, { 0.28, -0.30, 3.2, 0.3 },
-}
-table.sort(PALMS, function(a, b) return a[2] > b[2] end)   -- 北 → 南
+-- ===========================================================================
+-- 5. 礁石（2.5D：水下底座 + 抬高的岩顶）/ 沉船
+-- ===========================================================================
+local ROCK_RADII = {}
+for i, rk in ipairs(Config.World.rocks) do ROCK_RADII[i] = MakeRadii(14, 1.0 * rk.s, 0.55, 80 + i, 0.18) end
 
-local CORALS = 14
-
-local function Palm(vg, bx, by, H, lean, ppm, hk, t, idx)
-    local sway = sin(t * 1.1 + idx * 1.7) * 0.05
-    local tx = bx + (lean * 0.55 + sway * 2) * ppm
-    local ty = by - H * hk
-    -- 地面投影（落在右下）
-    nvgBeginPath(vg)
-    nvgEllipse(vg, tx + ppm * 1.2, by + ppm * 0.5, ppm * 1.25, ppm * 0.75)
-    Fill(vg, P.shadow, 45)
-    -- 树干：渐细的弧线 + 节纹
-    local mx, my = bx + lean * 0.05 * ppm, by - H * hk * 0.5
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, bx - ppm * 0.14, by)
-    nvgQuadTo(vg, mx - ppm * 0.1, my, tx - ppm * 0.07, ty)
-    nvgLineTo(vg, tx + ppm * 0.07, ty)
-    nvgQuadTo(vg, mx + ppm * 0.1, my, bx + ppm * 0.14, by)
-    nvgClosePath(vg)
-    Fill(vg, P.palmTrunk)
-    Stroke(vg, P.palmTrunkDark, max(1, ppm * 0.03))
-    nvgBeginPath(vg)
-    for k = 1, 5 do
-        local f = k / 6
-        local x = bx + (tx - bx) * f * f + (mx - bx) * 2 * f * (1 - f)
-        local y = by + (ty - by) * f
-        nvgMoveTo(vg, x - ppm * 0.1, y)
-        nvgLineTo(vg, x + ppm * 0.1, y + ppm * 0.03)
-    end
-    Stroke(vg, P.palmTrunkDark, max(1, ppm * 0.03))
-    -- 叶冠：7 片两色羽叶
-    for k = 0, 6 do
-        local a = k / 7 * pi * 2 + idx * 0.7 + sway
-        local L = ppm * (1.45 + ((k * 3 + idx) % 3) * 0.12)
-        local ex, ey = tx + cos(a) * L, ty + sin(a) * L * 0.72 + ppm * 0.25
-        local nx, ny = -sin(a), cos(a) * 0.72
-        local wdt = ppm * 0.32
-        local mx2, my2 = (tx + ex) * 0.5, (ty + ey) * 0.5 - ppm * 0.18
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, tx, ty)
-        nvgQuadTo(vg, mx2 + nx * wdt, my2 + ny * wdt, ex, ey)
-        nvgQuadTo(vg, mx2, my2, tx, ty)
-        Fill(vg, P.palmLeaf)
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, tx, ty)
-        nvgQuadTo(vg, mx2 - nx * wdt, my2 - ny * wdt, ex, ey)
-        nvgQuadTo(vg, mx2, my2, tx, ty)
-        Fill(vg, P.palmLeafDark)
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, tx, ty)
-        nvgQuadTo(vg, mx2, my2, ex, ey)
-        Stroke(vg, P.palmLeafDark, max(1, ppm * 0.03))
-    end
-    nvgBeginPath(vg)
-    nvgCircle(vg, tx - ppm * 0.1, ty + ppm * 0.12, ppm * 0.12)
-    nvgCircle(vg, tx + ppm * 0.12, ty + ppm * 0.1, ppm * 0.12)
-    nvgCircle(vg, tx, ty + ppm * 0.26, ppm * 0.11)
-    Fill(vg, P.coconut)
-end
-
-local function Starfish(vg, x, y, s, rot, c)
-    nvgBeginPath(vg)
-    for i = 0, 9 do
-        local a = rot + i / 10 * pi * 2 - pi * 0.5
-        local rr = (i % 2 == 0) and s or s * 0.42
-        if i == 0 then nvgMoveTo(vg, x + cos(a) * rr, y + sin(a) * rr)
-        else nvgLineTo(vg, x + cos(a) * rr, y + sin(a) * rr) end
-    end
-    nvgClosePath(vg)
-    Fill(vg, c)
-end
-
-local function DrawIsland(vg, ppm, hk, t)
-    local I = Config.World.island
-    local cx, cy = World.ToScreen(I.x, I.y)
-    local R = I.radius * ppm
-    if not OnScreen(cx, cy, R * 1.8) then return end
-    WR.drawCount = WR.drawCount + 1
-    -- 浅滩：三层由外到内
-    SmoothBlob(vg, cx, cy, R * 1.62, R * 1.5, 5, 14, 0.08)
-    Fill(vg, P.shallow, 70)
-    SmoothBlob(vg, cx, cy, R * 1.4, R * 1.3, 6, 14, 0.1)
-    Fill(vg, P.shallow, 150)
-    SmoothBlob(vg, cx, cy, R * 1.18, R * 1.1, 7, 14, 0.1)
-    Fill(vg, P.shallowHi, 220)
-    -- 浅滩里的珊瑚 / 小石
-    for i = 1, CORALS do
-        local a = i / CORALS * pi * 2 + Hash(i, 3, 41) * 0.4
-        local d = R * (1.11 + Hash(i, 4, 41) * 0.05)
-        local x, y = cx + cos(a) * d, cy + sin(a) * d * 0.93
-        local s = ppm * (0.12 + Hash(i, 5, 41) * 0.1)
-        local c = (i % 2 == 0) and P.coral2 or P.coral
-        nvgBeginPath(vg)
-        nvgCircle(vg, x, y, s)
-        nvgCircle(vg, x + s * 1.3, y + s * 0.4, s * 0.75)
-        nvgCircle(vg, x - s * 0.7, y + s * 1.0, s * 0.6)
-        Fill(vg, c, 210)
-    end
-    -- 拍岸浪花（随时间蠕动）→ 湿沙 → 干沙
-    SmoothBlob(vg, cx, cy, R * 1.06, R * 0.99, 8, 16, 0.1, t, 0.012)
-    Fill(vg, P.foam, 245)
-    SmoothBlob(vg, cx, cy, R * 1.0, R * 0.93, 8, 16, 0.1)
-    Fill(vg, P.sandWet)
-    SmoothBlob(vg, cx - R * 0.02, cy - R * 0.03, R * 0.93, R * 0.86, 8, 16, 0.1)
-    Fill(vg, P.sand)
-    -- 草地
-    SmoothBlob(vg, cx - R * 0.04, cy - R * 0.06, R * 0.64, R * 0.58, 9, 12, 0.14)
-    Fill(vg, P.grassDark)
-    SmoothBlob(vg, cx - R * 0.06, cy - R * 0.1, R * 0.6, R * 0.53, 9, 12, 0.14)
-    Fill(vg, P.grass)
-    for i = 1, 5 do
-        local a = i * 1.3
-        SmoothBlob(vg, cx + cos(a) * R * 0.32, cy + sin(a) * R * 0.26, R * 0.12, R * 0.08, 20 + i, 8, 0.2)
-        Fill(vg, P.grassHi, 200)
-    end
-    -- 沙滩小物：海星、贝壳
-    Starfish(vg, cx + R * 0.72, cy + R * 0.38, ppm * 0.28, 0.3, P.coral)
-    Starfish(vg, cx - R * 0.66, cy + R * 0.5, ppm * 0.22, 1.1, P.coral2)
-    nvgBeginPath(vg)
-    nvgCircle(vg, cx + R * 0.15, cy + R * 0.82, ppm * 0.12)
-    nvgCircle(vg, cx - R * 0.3, cy + R * 0.78, ppm * 0.09)
-    Fill(vg, P.foam, 230)
-    for i = 1, #PALMS do
-        local p = PALMS[i]
-        Palm(vg, cx + p[1] * R, cy - p[2] * R, p[3], p[4], ppm, hk, t, i)
-    end
-end
-
--- ---------------------------------------------------------------------------
--- 5. 礁石 / 沉船
--- ---------------------------------------------------------------------------
-local function DrawRock(vg, rk, ppm, hk, t, idx)
+local function DrawRock(vg, rk, idx)
     local sx, sy = World.ToScreen(rk.x, rk.y)
-    local R = rk.s * ppm
-    if not OnScreen(sx, sy, R * 2.2) then return end
-    WR.drawCount = WR.drawCount + 1
-    SmoothBlob(vg, sx + ppm * 0.25, sy + ppm * 0.25, R * 1.05, R * 0.85, idx, 9, 0.18)
-    Fill(vg, P.shadow, 70)
-    SmoothBlob(vg, sx, sy - R * 0.08, R * 1.1, R * 0.92, idx + 9, 7, 0.22, t, 0.02)
-    Fill(vg, P.foam, 240)
-    local k = (t * 0.4 + idx * 0.3) % 1
-    SmoothBlob(vg, sx, sy - R * 0.08, R * (1.2 + 0.45 * k), R * (1.0 + 0.4 * k), idx + 9, 7, 0.22)
-    Stroke(vg, P.foam, max(1, ppm * 0.04), 150 * (1 - k))
-    -- 石体：暗面 → 底色 → 亮面（左上）
-    local top = sy - R * 0.45
-    SmoothBlob(vg, sx, sy - R * 0.12, R, R * 0.8, idx + 9, 7, 0.22)
-    Fill(vg, P.rockDark)
-    SmoothBlob(vg, sx - R * 0.06, top + R * 0.15, R * 0.9, R * 0.62, idx + 9, 7, 0.22)
-    Fill(vg, P.rock)
-    SmoothBlob(vg, sx - R * 0.28, top, R * 0.5, R * 0.34, idx + 12, 6, 0.2)
-    Fill(vg, P.rockHi)
+    local R = rk.s * ppm_
+    if not OnScreen(sx, sy, R * 2) then return end
+    local radii = ROCK_RADII[idx]
+    local lift = max(2, floor(0.5 * rk.s * hk_))
+    -- 水下投影 + 浅色水下底座 + 拍岸白沫
+    Poly(vg, sx, sy, radii, ppm_ * 1.12, 3, 4, P.shadow, 110)
+    Poly(vg, sx, sy, radii, ppm_ * 1.3, 0, 1, P.seaLight, 90)
+    Surf(vg, sx, sy, radii, ppm_, 230, idx * 7, 4)
+    -- 岩壁（南面露出）→ 岩顶三层
+    Poly(vg, sx, sy, radii, ppm_, 0, 1, P.outline)
+    Poly(vg, sx, sy, radii, ppm_, 0, 0, P.rockDeep)
+    Poly(vg, sx, sy - lift, radii, ppm_, 0, -1, P.outline)
+    Poly(vg, sx, sy - lift, radii, ppm_ * 0.96, 0, 0, P.rockDark)
+    Poly(vg, sx, sy - lift, radii, ppm_ * 0.82, -1, -2, P.rock)
+    Poly(vg, sx, sy - lift, radii, ppm_ * 0.48, -3, -4, P.rockHi, 210)
+    -- 岩缝 / 吃水线海藻 / 藤壶
+    rbReset(4)
+    for i = 1, 10 do
+        local a = Hash(i, idx, 81) * TAU
+        local d = (0.25 + Hash(i, idx, 82) * 0.55) * R
+        local x, y = sx + cos(a) * d, sy - lift + sin(a) * d
+        rbAdd((i % 2 == 0) and 1 or 2, x, y, 2, 1)
+    end
+    for i = 1, 8 do
+        local a = (0.1 + Hash(i, idx, 83) * 0.8) * pi
+        local d = radii[floor(a / TAU * #radii) % #radii + 1] * ppm_
+        local x, y = sx + cos(a) * d, sy + sin(a) * d * 0.98
+        rbAdd(3, x - 1, y - 1, 2, 2)
+        if i % 3 == 0 then rbAdd(4, x, y - 2, 1, 1) end
+    end
+    rbFlush(vg, 4, { RGBA(P.rockDeep, 220), RGBA(P.rockHi, 200), RGBA(P.weedDark), RGBA(P.foam) })
+    -- 裂缝（折线）+ 岩顶青苔
+    rbReset(3)
+    for i = 1, 3 do
+        local a = Hash(i, idx, 84) * TAU
+        local x, y = sx + cos(a) * R * 0.2, sy - lift + sin(a) * R * 0.2
+        local dx = (Hash(i, idx, 85) < 0.5) and 1 or -1
+        for j = 0, floor(R * 0.35) do
+            rbAdd(1, x + j * dx, y + floor(j * 0.6) + ((j % 3 == 0) and 1 or 0), 1, 1)
+        end
+    end
+    for i = 1, 5 do
+        local a = (1.05 + Hash(i, idx, 86) * 0.7) * pi
+        local d = Hash(i, idx, 87) * R * 0.45
+        local x, y = sx - 2 + cos(a) * d, sy - lift - 2 + sin(a) * d
+        rbAdd(2, x, y, 3, 2)
+        rbAdd(3, x + 1, y - 1, 2, 1)
+    end
+    rbFlush(vg, 3, { RGBA(P.rockDeep, 230), RGBA(P.weed), RGBA(P.grassHi, 200) })
 end
 
-local function Hull(vg, L, Wd, scale)
+--- 船壳路径：船头朝 +x 的尖头多边形
+local function HullPath(vg, L, W, inset)
+    local hl, hw = L * 0.5 - inset, W * 0.5 - inset
     nvgBeginPath(vg)
-    nvgMoveTo(vg, -L * scale, -Wd * 0.8 * scale)
-    nvgLineTo(vg, L * 0.45 * scale, -Wd * scale)
-    nvgQuadTo(vg, L * 1.05 * scale, -Wd * 0.4 * scale, L * 1.1 * scale, 0)
-    nvgQuadTo(vg, L * 1.05 * scale, Wd * 0.4 * scale, L * 0.45 * scale, Wd * scale)
-    nvgLineTo(vg, -L * scale, Wd * 0.8 * scale)
+    nvgMoveTo(vg, -hl, -hw + 2)
+    nvgLineTo(vg, -hl + 2, -hw)
+    nvgLineTo(vg, hl * 0.35, -hw)
+    nvgLineTo(vg, hl, 0)
+    nvgLineTo(vg, hl * 0.35, hw)
+    nvgLineTo(vg, -hl + 2, hw)
+    nvgLineTo(vg, -hl, hw - 2)
     nvgClosePath(vg)
 end
 
-local function DrawWreck(vg, w, ppm, hk, t, idx)
+local function DrawWreck(vg, w, idx)
     local sx, sy = World.ToScreen(w.x, w.y)
-    local s = w.s * ppm
-    if not OnScreen(sx, sy, s * 3) then return end
-    WR.drawCount = WR.drawCount + 1
+    local L, Wd = floor(3.6 * w.s * ppm_), floor(1.3 * w.s * ppm_)
+    if not OnScreen(sx, sy, L) then return end
+    local rot = (w.rot or 0) * pi / 180
+    -- 外扩水纹
+    for j = 0, 1 do
+        local k = (t_ * 0.3 + j * 0.5 + idx * 0.3) % 1
+        nvgSave(vg)
+        nvgTranslate(vg, sx, sy)
+        nvgRotate(vg, rot)
+        HullPath(vg, L, Wd, -3 - k * 7)
+        nvgStrokeColor(vg, RGBA(P.foam, 140 * (1 - k)))
+        nvgStrokeWidth(vg, 1)
+        nvgStroke(vg)
+        nvgRestore(vg)
+    end
+    nvgSave(vg)
+    nvgTranslate(vg, sx + 3, sy + 4)
+    nvgRotate(vg, rot)
+    HullPath(vg, L, Wd, -1)
+    nvgFillColor(vg, RGBA(P.shadow, 110))
+    nvgFill(vg)
+    nvgRestore(vg)
     nvgSave(vg)
     nvgTranslate(vg, sx, sy)
-    nvgRotate(vg, -math.rad(w.rot))
-    local L, Wd = s * 1.7, s * 0.62
-    nvgBeginPath(vg)
-    nvgEllipse(vg, s * 0.2, s * 0.22, L * 1.02, Wd * 1.05)
-    Fill(vg, P.shadow, 70)
-    SmoothBlob(vg, 0, 0, L * 1.08, Wd * 1.25, idx + 30, 14, 0.08, t, 0.015)
-    Fill(vg, P.foam, 235)
-    local k = (t * 0.45 + idx * 0.5) % 1
-    nvgBeginPath(vg)
-    nvgEllipse(vg, 0, 0, L * (1.15 + 0.25 * k), Wd * (1.35 + 0.4 * k))
-    Stroke(vg, P.foam, max(1, ppm * 0.04), 140 * (1 - k))
-    Hull(vg, L, Wd, 1)
-    Fill(vg, P.woodDark)
-    Hull(vg, L, Wd, 0.8)
-    Fill(vg, P.wood)
-    nvgBeginPath(vg)
-    for i = -2, 2 do
-        nvgMoveTo(vg, -L * 0.78, i * Wd * 0.26)
-        nvgLineTo(vg, L * 0.6, i * Wd * 0.26)
+    nvgRotate(vg, rot)
+    HullPath(vg, L, Wd, -1); nvgFillColor(vg, RGBA(P.outline)); nvgFill(vg)
+    HullPath(vg, L, Wd, 0); nvgFillColor(vg, RGBA(OLD_WOOD_DARK)); nvgFill(vg)
+    HullPath(vg, L, Wd, 2); nvgFillColor(vg, RGBA(OLD_WOOD)); nvgFill(vg)
+    HullPath(vg, L, Wd, 4); nvgFillColor(vg, RGBA(OLD_WOOD_DARK)); nvgFill(vg)
+    -- 甲板木条（缺几块）
+    local hl, hw = floor(L * 0.5) - 5, floor(Wd * 0.5) - 4
+    rbReset(3)
+    for y = -hw, hw - 2, 3 do
+        local gap = floor(Hash(y, idx, 91) * L * 0.45)
+        rbAdd(1, -hl + 2, y, gap, 2)
+        rbAdd(2, -hl + 2, y, gap, 1)
+        local rest = floor(L * 0.62) - gap - 6
+        if rest > 0 then
+            rbAdd(1, -hl + gap + 6, y, rest, 2)
+            rbAdd(2, -hl + gap + 6, y, rest, 1)
+        end
     end
-    Stroke(vg, P.woodDark, max(1, ppm * 0.03), 160)
-    -- 沉没的半边：被海水盖住
+    -- 断桅残桩
+    rbAdd(3, floor(L * 0.08) - 2, -2, 5, 5)
+    rbFlush(vg, 3, { RGBA(OLD_WOOD), RGBA(OLD_WOOD_HI), RGBA(P.outline) })
+    Rect(vg, floor(L * 0.08) - 1, -1, 3, 3, OLD_WOOD_HI)
+    -- 倒在甲板上的桅杆
     nvgBeginPath(vg)
-    nvgMoveTo(vg, -L * 1.05, -Wd * 0.2)
-    nvgQuadTo(vg, -L * 0.3, Wd * 0.4, L * 0.2, Wd * 1.1)
-    nvgLineTo(vg, -L * 1.05, Wd * 1.1)
-    nvgClosePath(vg)
-    Fill(vg, P.seaBase, 190)
+    nvgMoveTo(vg, L * 0.08, 0)
+    nvgLineTo(vg, -L * 0.3, hw + 4)
+    nvgStrokeColor(vg, RGBA(P.outline))
+    nvgStrokeWidth(vg, 3)
+    nvgStroke(vg)
     nvgBeginPath(vg)
-    nvgMoveTo(vg, -L * 1.0, -Wd * 0.15)
-    nvgQuadTo(vg, -L * 0.3, Wd * 0.45, L * 0.18, Wd * 1.05)
-    Stroke(vg, P.foam, max(1.5, ppm * 0.06), 230)
-    -- 断桅
+    nvgMoveTo(vg, L * 0.08, 0)
+    nvgLineTo(vg, -L * 0.3, hw + 4)
+    nvgStrokeColor(vg, RGBA(OLD_WOOD_HI))
+    nvgStrokeWidth(vg, 1)
+    nvgStroke(vg)
+    -- 破洞
+    Ell(vg, floor(L * 0.22), -floor(hw * 0.3), 4, 3, P.outline)
+    Ell(vg, floor(L * 0.22), -floor(hw * 0.3) + 1, 3, 2, WATER_IN)
+    -- 船尾没入水中：盖一层海色 + 吃水线白沫
     nvgBeginPath(vg)
-    nvgCircle(vg, L * 0.1, -Wd * 0.1, s * 0.13)
-    Fill(vg, P.woodDark)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, L * 0.1, -Wd * 0.1)
-    nvgLineTo(vg, L * 0.75, -Wd * 1.1)
-    Stroke(vg, P.wood, max(2, s * 0.12))
+    nvgRect(vg, floor(-L * 0.5) - 2, floor(-Wd * 0.5) - 2, floor(L * 0.3), Wd + 4)
+    nvgFillColor(vg, RGBA(P.sea, 175))
+    nvgFill(vg)
+    rbReset(1)
+    local wx = floor(-L * 0.2)
+    for y = -floor(Wd * 0.5) - 1, floor(Wd * 0.5), 2 do
+        local p = (t_ * 0.8 + Hash(y, idx, 92)) % 1
+        rbAdd(1, wx - 1 - floor(p * 3), y, (p < 0.5) and 2 or 1, 1)
+    end
+    rbFlush(vg, 1, { RGBA(P.foam, 210) })
     nvgRestore(vg)
 end
 
--- ---------------------------------------------------------------------------
+-- ===========================================================================
 -- 6. 尾迹 / 水花
--- ---------------------------------------------------------------------------
-local function DrawWakeAndSplash(vg, ppm)
+-- ===========================================================================
+local function DrawWakeAndSplash(vg)
+    rbReset(3)
     for i = 1, #World.wake do
         local w = World.wake[i]
         if w.on then
             local k = w.t / w.life
             local sx, sy = World.ToScreen(w.x, w.y)
-            local r = (0.16 + 0.42 * k) * w.s * ppm
-            nvgBeginPath(vg)
-            nvgEllipse(vg, sx, sy, r, r * 0.7)
-            Fill(vg, P.foam, 210 * (1 - k))
+            local r = (0.15 + 0.5 * k) * w.s * ppm_
+            local bk = (k < 0.35) and 1 or ((k < 0.7) and 2 or 3)
+            for j = 0, 4 do
+                local a = j * 1.3 + i
+                rbAdd(bk, sx + cos(a) * r, sy + sin(a) * r * 0.6, (j % 2 == 0) and 2 or 1, 1)
+            end
         end
     end
+    rbFlush(vg, 3, { RGBA(P.foam, 230), RGBA(P.foam, 150), RGBA(P.foam, 70) })
     for i = 1, #World.splash do
         local p = World.splash[i]
         if p.on then
             local k = p.t / p.life
             local sx, sy = World.ToScreen(p.x, p.y)
-            local r = (0.3 + 1.0 * k) * p.s * ppm
-            nvgBeginPath(vg)
-            nvgEllipse(vg, sx, sy, r, r * 0.8)
-            Stroke(vg, P.foam, 1 + 3 * (1 - k), 235 * (1 - k))
-            local hgt = 4 * k * (1 - k) * 0.7 * ppm * Config.View.heightK
-            nvgBeginPath(vg)
-            for j = 0, 5 do
-                local a = j / 6 * pi * 2 + 0.4
-                nvgCircle(vg, sx + cos(a) * r * 0.75, sy + sin(a) * r * 0.6 - hgt, max(1, ppm * 0.07 * (1 - k)))
+            local r = (0.3 + 1.0 * k) * p.s * ppm_
+            StrokeEll(vg, sx, sy, r, r * 0.7, P.foam, 230 * (1 - k))
+            local hgt = 4 * k * (1 - k) * 0.7 * hk_
+            rbReset(1)
+            for j = 0, 7 do
+                local a = j / 8 * TAU + 0.4
+                local s = (k < 0.5) and 2 or 1
+                rbAdd(1, sx + cos(a) * r * 0.7, sy + sin(a) * r * 0.5 - hgt * (0.6 + 0.4 * (j % 2)), s, s)
             end
-            Fill(vg, P.foam, 255 * (1 - k))
+            rbFlush(vg, 1, { RGBA(P.foam, 255 * (1 - k)) })
         end
     end
 end
 
--- ---------------------------------------------------------------------------
--- 7. 漂流物（局部坐标，单位像素，原点 = 物体中心）
--- ---------------------------------------------------------------------------
-local function Board(vg, len, wid, ppm)
-    local hw, hh = len * 0.5, wid * 0.5
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -hw, -hh, len, wid, wid * 0.22)
-    Fill(vg, P.wood)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -hw, -hh, len, wid * 0.42, wid * 0.2)
-    Fill(vg, P.woodHi)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -hw, -hh, len, wid, wid * 0.22)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.03))
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -hw * 0.7, hh * 0.25)
-    nvgQuadTo(vg, -hw * 0.1, hh * 0.05, hw * 0.35, hh * 0.3)
-    nvgMoveTo(vg, -hw * 0.2, -hh * 0.35)
-    nvgLineTo(vg, hw * 0.6, -hh * 0.3)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.022), 150)
-    nvgBeginPath(vg)
-    nvgCircle(vg, -hw + wid * 0.4, 0, wid * 0.08)
-    nvgCircle(vg, hw - wid * 0.4, 0, wid * 0.08)
-    Fill(vg, P.metal)
+-- ===========================================================================
+-- 7. 漂流物（局部坐标，原点 = 物体中心）
+-- ===========================================================================
+local function Board(vg, len, wid, c, hi, dk, seed)
+    local hl, hw = floor(len / 2), floor(wid / 2)
+    Rect(vg, -hl - 1, -hw - 1, len + 2, wid + 2, P.outline)
+    Rect(vg, -hl, -hw, len, wid, c)
+    Rect(vg, -hl, -hw, len, 1, hi)
+    Rect(vg, -hl, -hw + wid - 1, len, 1, dk)
+    -- 木纹 + 钉子 + 断口
+    Rect(vg, -hl + 3, -hw + 2, floor(len * 0.35), 1, dk, 170)
+    Rect(vg, floor(len * 0.05), -hw + wid - 3, floor(len * 0.3), 1, dk, 170)
+    Rect(vg, -hl + 2, -hw + 1, 1, 1, P.metalDark)
+    Rect(vg, hl - 3, -hw + wid - 2, 1, 1, P.metalDark)
+    if seed > 0.5 then
+        Rect(vg, hl - 2, -hw - 1, 3, 2, P.outline)
+        Rect(vg, hl - 1, -hw + 1, 2, 1, P.outline)
+    end
 end
 
-local function DrawPlank(vg, ppm, t, ph)
-    local len1, w1 = 1.35 * ppm, 0.28 * ppm
-    ShadowCapsule(vg, len1 * 0.5, w1 * 0.5, ppm)
-    FoamCapsule(vg, len1 * 0.5, w1 * 0.5, ppm, t, ph)
+local function DrawPlank(vg, ph)
+    Board(vg, floor(1.5 * ppm_), max(5, floor(0.3 * ppm_)), P.wood, P.woodHi, P.woodDark, ph)
     nvgSave(vg)
-    nvgTranslate(vg, ppm * 0.12, ppm * 0.2)
-    nvgRotate(vg, -0.42)
-    ShadowCapsule(vg, 0.48 * ppm, 0.13 * ppm, ppm)
-    FoamCapsule(vg, 0.48 * ppm, 0.13 * ppm, ppm, t, ph + 0.5)
-    nvgRestore(vg)
-    Board(vg, len1, w1, ppm)
-    nvgSave(vg)
-    nvgTranslate(vg, ppm * 0.12, ppm * 0.2)
-    nvgRotate(vg, -0.42)
-    Board(vg, 0.96 * ppm, 0.26 * ppm, ppm)
+    nvgRotate(vg, 0.5)
+    nvgTranslate(vg, 2, -1)
+    Board(vg, floor(0.85 * ppm_), max(4, floor(0.24 * ppm_)), OLD_WOOD, OLD_WOOD_HI, OLD_WOOD_DARK, 1 - ph)
     nvgRestore(vg)
 end
 
-local function DrawCrate(vg, ppm, hk, t, ph)
-    local s = 0.74 * ppm
-    local h = 0.26 * hk
-    local half = s * 0.5
-    ShadowCapsule(vg, half, half * 0.9, ppm, 0.18)
-    FoamCapsule(vg, half, half * 0.88, ppm, t, ph)
-    -- 正面（南侧）
-    nvgBeginPath(vg)
-    nvgRect(vg, -half, half * 0.6 - h, s, h + half * 0.25)
-    Fill(vg, P.woodDark)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -half, half * 0.6 - h * 0.35)
-    nvgLineTo(vg, half, half * 0.6 - h * 0.35)
-    Stroke(vg, P.wood, max(1, ppm * 0.03), 160)
-    -- 顶面
-    local ty = -half - h * 0.6
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -half, ty, s, s * 0.95, s * 0.06)
-    Fill(vg, P.wood)
-    nvgBeginPath(vg)
-    nvgRect(vg, -half, ty, s, s * 0.3)
-    Fill(vg, P.woodHi)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -half, ty + s * 0.32)
-    nvgLineTo(vg, half, ty + s * 0.32)
-    nvgMoveTo(vg, -half, ty + s * 0.63)
-    nvgLineTo(vg, half, ty + s * 0.63)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.03), 170)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -half + s * 0.08, ty + s * 0.86)
-    nvgLineTo(vg, half - s * 0.08, ty + s * 0.1)
-    Stroke(vg, P.woodDark, max(2, ppm * 0.07))
-    nvgBeginPath(vg)
-    local c = s * 0.13
-    nvgRect(vg, -half, ty, c, c)
-    nvgRect(vg, half - c, ty, c, c)
-    nvgRect(vg, -half, ty + s * 0.95 - c, c, c)
-    nvgRect(vg, half - c, ty + s * 0.95 - c, c, c)
-    Fill(vg, P.metal)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -half, ty, s, s * 0.95, s * 0.06)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.035))
+local function DrawCrate(vg)
+    local s = floor(0.62 * ppm_)
+    local fh = max(4, floor(0.3 * hk_))
+    local x0, y0 = -floor(s / 2), -floor(s / 2) - fh
+    Rect(vg, x0 - 1, y0 - 1, s + 2, s + fh + 2, P.outline)
+    -- 正面（暗）
+    Rect(vg, x0, y0 + s, s, fh, P.woodDark)
+    for x = x0 + 4, x0 + s - 2, 5 do Rect(vg, x, y0 + s, 1, fh, P.outline, 120) end
+    Rect(vg, x0, y0 + s, s, 1, P.outline)
+    -- 顶面：木板 + 亮边 + 铁角
+    Rect(vg, x0, y0, s, s, P.wood)
+    for y = y0 + 4, y0 + s - 2, 4 do Rect(vg, x0, y, s, 1, P.woodDark) end
+    Rect(vg, x0, y0, s, 1, P.woodHi)
+    Rect(vg, x0, y0, 1, s, P.woodHi)
+    Rect(vg, x0 + s - 1, y0, 1, s, P.woodDark)
+    rbReset(1)
+    rbAdd(1, x0, y0, 2, 2); rbAdd(1, x0 + s - 2, y0, 2, 2)
+    rbAdd(1, x0, y0 + s - 2, 2, 2); rbAdd(1, x0 + s - 2, y0 + s - 2, 2, 2)
+    rbFlush(vg, 1, { RGBA(P.metal) })
+    Rect(vg, x0, y0, 1, 1, P.metalHi)
+    -- 绑绳
+    local rx = x0 + floor(s * 0.62)
+    Rect(vg, rx, y0, 2, s + fh, P.rope)
+    Rect(vg, rx + 1, y0, 1, s + fh, P.ropeDark)
+    -- 吃水：正面下沿没入水中
+    Rect(vg, x0 - 1, y0 + s + fh - 2, s + 2, 3, P.sea, 170)
 end
 
-local HOOPS = { -0.27, 0.27 }
-
-local function DrawBarrel(vg, ppm, t, ph)
-    local L, R = 0.92 * ppm, 0.29 * ppm
-    ShadowCapsule(vg, L * 0.5, R, ppm)
-    FoamCapsule(vg, L * 0.5, R, ppm, t, ph)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -L * 0.5, -R, L, R * 2, R * 0.5)
-    nvgFillPaint(vg, nvgLinearGradient(vg, 0, -R, 0, R, C(P.woodHi), C(P.woodDark)))
-    nvgFill(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -L * 0.45, -R * 0.35)
-    nvgLineTo(vg, L * 0.45, -R * 0.35)
-    nvgMoveTo(vg, -L * 0.45, R * 0.35)
-    nvgLineTo(vg, L * 0.45, R * 0.35)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.025), 150)
-    for i = 1, #HOOPS do
-        local x = HOOPS[i]
-        nvgBeginPath(vg)
-        nvgRect(vg, x * L - ppm * 0.04, -R, ppm * 0.08, R * 2)
-        Fill(vg, P.metal)
-        nvgBeginPath(vg)
-        nvgRect(vg, x * L - ppm * 0.04, -R, ppm * 0.08, R * 0.5)
-        Fill(vg, P.metalHi)
-    end
-    nvgBeginPath(vg)
-    nvgEllipse(vg, L * 0.5, 0, R * 0.32, R * 0.95)
-    Fill(vg, P.woodHi)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, L * 0.5, 0, R * 0.18, R * 0.6)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.025), 160)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -L * 0.5, -R, L, R * 2, R * 0.5)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.035))
+local function DrawBarrel(vg)
+    local rr = max(5, floor(0.32 * ppm_))
+    local fh = max(5, floor(0.42 * hk_))
+    local ry = max(3, floor(rr * 0.55))
+    -- 桶身（正面）
+    Ell(vg, 0, 0, rr + 1, ry + 1, P.outline)
+    Ell(vg, 0, 0, rr, ry, P.woodDark)
+    Rect(vg, -rr - 1, -fh, rr * 2 + 2, fh + 1, P.outline)
+    Rect(vg, -rr, -fh, rr * 2, fh, P.wood)
+    Rect(vg, -rr, -fh, 2, fh, P.woodHi)
+    Rect(vg, rr - 3, -fh, 3, fh, P.woodDark)
+    for x = -rr + 4, rr - 4, 4 do Rect(vg, x, -fh, 1, fh, P.woodDark, 140) end
+    Rect(vg, -rr, -fh + 2, rr * 2, 1, P.metalDark)
+    Rect(vg, -rr, -fh + 3, rr * 2, 1, P.metal)
+    Rect(vg, -rr, -3, rr * 2, 1, P.metalDark)
+    -- 桶盖（顶面）
+    Ell(vg, 0, -fh, rr + 1, ry + 1, P.outline)
+    Ell(vg, 0, -fh, rr, ry, P.metalDark)
+    Ell(vg, 0, -fh, rr - 1, ry - 1, P.woodHi)
+    Rect(vg, -rr + 2, -fh - 1, rr * 2 - 4, 1, P.wood)
+    Rect(vg, -rr + 3, -fh + 1, rr * 2 - 6, 1, P.wood)
+    Rect(vg, 2, -fh - 1, 2, 1, P.outline)
+    -- 吃水
+    Rect(vg, -rr - 1, -2, rr * 2 + 2, ry + 3, P.sea, 160)
 end
 
-local NUTS = { { -0.18, 0.06, 0.17, true }, { 0.17, 0.1, 0.16, false }, { 0.0, -0.17, 0.15, false } }
+local NUTS = { { -0.18, 0.04, true }, { 0.17, 0.1, false }, { 0.0, -0.17, false } }
 
-local function DrawCoconuts(vg, ppm, t, ph)
+local function DrawCoconuts(vg)
+    local r = max(3, floor(0.16 * ppm_))
     for i = 1, #NUTS do
         local n = NUTS[i]
-        local x, y, r = n[1] * ppm, n[2] * ppm, n[3] * ppm
-        nvgBeginPath(vg)
-        nvgCircle(vg, x + ppm * 0.1, y + ppm * 0.1, r)
-        Fill(vg, P.shadow, 70)
-        nvgBeginPath(vg)
-        nvgCircle(vg, x, y, r + ppm * 0.07)
-        Fill(vg, P.foam, 235)
-    end
-    local k = (t * 0.55 + ph) % 1
-    nvgBeginPath(vg)
-    nvgCircle(vg, 0, 0, ppm * (0.42 + 0.3 * k))
-    Stroke(vg, P.foam, max(1, ppm * 0.035), 140 * (1 - k))
-    for i = 1, #NUTS do
-        local n = NUTS[i]
-        local x, y, r = n[1] * ppm, n[2] * ppm, n[3] * ppm
-        nvgBeginPath(vg)
-        nvgCircle(vg, x, y, r)
-        Fill(vg, n[4] and P.husk or P.coconut)
-        nvgBeginPath(vg)
-        nvgCircle(vg, x - r * 0.3, y - r * 0.3, r * 0.45)
-        Fill(vg, n[4] and P.leafGreen or P.coconutHi, 200)
-        nvgBeginPath(vg)
-        nvgCircle(vg, x, y, r)
-        Stroke(vg, P.woodDark, max(1, ppm * 0.03))
-        if not n[4] then
-            nvgBeginPath(vg)
-            nvgCircle(vg, x + r * 0.25, y + r * 0.1, r * 0.12)
-            nvgCircle(vg, x + r * 0.5, y + r * 0.3, r * 0.12)
-            nvgCircle(vg, x + r * 0.2, y + r * 0.45, r * 0.12)
-            Fill(vg, P.woodDark)
+        local x, y = floor(n[1] * ppm_), floor(n[2] * ppm_)
+        local body = n[3] and P.husk or P.coconut
+        local hi = n[3] and P.huskHi or P.coconutHi
+        Ell(vg, x, y, r + 1, r + 1, P.outline)
+        Ell(vg, x, y, r, r, body)
+        Rect(vg, x + 1, y + r - 2, r - 1, 1, P.outline, 90)
+        Rect(vg, x - r + 1, y - r + 1, 2, 2, hi)
+        Rect(vg, x - r + 1, y - r + 1, 1, 1, P.foam, 160)
+        if not n[3] then
+            Rect(vg, x - 1, y - 1, 1, 1, P.outline)
+            Rect(vg, x + 1, y - 1, 1, 1, P.outline)
         end
     end
 end
 
-local function DrawLeaves(vg, ppm, t, ph)
-    local L = 1.25 * ppm
-    ShadowCapsule(vg, L * 0.5, ppm * 0.2, ppm, 0.1)
-    FoamCapsule(vg, L * 0.5, ppm * 0.22, ppm, t, ph, 170)
-    for side = -1, 1, 2 do
+local function DrawLeaves(vg)
+    local len = floor(1.3 * ppm_)
+    local hl = floor(len / 2)
+    local step = max(3, floor(len / 10))
+    for pass = 1, 2 do
+        local o = (pass == 1) and 1 or 0
         nvgBeginPath(vg)
-        for i = 0, 6 do
-            local x = -L * 0.45 + i * L * 0.14
-            local len = ppm * (0.36 - math.abs(i - 3) * 0.05)
-            nvgMoveTo(vg, x - ppm * 0.05, 0)
-            nvgQuadTo(vg, x + ppm * 0.02, side * len * 0.6, x + ppm * 0.16, side * len)
-            nvgQuadTo(vg, x + ppm * 0.1, side * len * 0.3, x + ppm * 0.07, 0)
+        for j = 0, 8 do
+            local x = -hl + 3 + j * step
+            local l = 7 - abs(j - 4)
+            for side = -1, 1, 2 do
+                nvgMoveTo(vg, x + o, o)
+                nvgLineTo(vg, x - 3 + o, side * l + o)
+                nvgLineTo(vg, x - 1 + o, side * l + o)
+                nvgLineTo(vg, x + 2 + o, side + o)
+                nvgClosePath(vg)
+            end
         end
-        Fill(vg, side < 0 and P.leafGreen or P.leafDark)
+        nvgFillColor(vg, RGBA((pass == 1) and P.leafDark or P.leafGreen))
+        nvgFill(vg)
     end
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -L * 0.55, 0)
-    nvgLineTo(vg, L * 0.5, 0)
-    Stroke(vg, P.palmTrunk, max(1.5, ppm * 0.05))
+    Rect(vg, -hl, -1, len, 2, P.outline)
+    Rect(vg, -hl, -1, len, 1, P.palmTrunk)
 end
 
-local function DrawDebris(vg, ppm, hk, t)
+local function DrawDebris(vg)
+    -- 第一遍：所有漂流物的投影 / 白沫（都在水面，统一合批）
+    rbReset(3)
+    local shown = 0
     for i = 1, #World.debris do
         local s = World.debris[i]
         if s.active then
             local sx, sy = World.ToScreen(s.x, s.y)
-            local fr = (FLOAT_R[s.type] or 0.7) * ppm * s.scale
+            local fr = (FLOAT_R[s.type] or 0.7) * ppm_ * s.scale
             if OnScreen(sx, sy, fr * 2) then
-                WR.drawCount = WR.drawCount + 1
-                local bob = sin(t * 1.7 + s.phase) * ppm * 0.03
-                local ph = s.phase / 6.283
+                local n = max(10, floor(fr * 1.1))
+                for j = 0, n - 1 do
+                    local a = j / n * TAU
+                    local fl = (t_ * 2.2 + Hash(j, i, 101) * 4) % 1
+                    if fl < 0.75 then
+                        rbAdd((fl < 0.3) and 1 or 2, sx + cos(a) * (fr + 1), sy + sin(a) * (fr * 0.7 + 1), (j % 3 == 0) and 2 or 1, 1)
+                    end
+                end
+                rbAdd(3, sx - fr * 0.6 + 3, sy + fr * 0.35, floor(fr * 1.4), 3)
+            end
+        end
+    end
+    rbFlush(vg, 3, { RGBA(P.foam, 230), RGBA(P.foam, 120), RGBA(P.shadow, 70) })
+    for i = 1, #World.debris do
+        local s = World.debris[i]
+        if s.active then
+            local sx, sy = World.ToScreen(s.x, s.y)
+            local fr = (FLOAT_R[s.type] or 0.7) * ppm_ * s.scale
+            if OnScreen(sx, sy, fr * 2) then
+                shown = shown + 1
+                -- 外扩水纹：断续像素点
+                local k = (t_ * 0.45 + s.phase) % 1
+                local rr = fr + 3 + k * 7
+                local m = max(12, floor(rr * 0.9))
+                nvgBeginPath(vg)
+                for j = 0, m - 1, 2 do
+                    local a = j / m * TAU + s.phase
+                    nvgRect(vg, floor(sx + cos(a) * rr), floor(sy + sin(a) * rr * 0.7), 1, 1)
+                end
+                nvgFillColor(vg, RGBA(P.foam, 130 * (1 - k)))
+                nvgFill(vg)
+                local bob = floor(sin(t_ * 1.7 + s.phase) * 1.2 + 0.5)
+                local ph = s.phase / TAU
                 nvgSave(vg)
                 nvgTranslate(vg, sx, sy + bob)
-                nvgScale(vg, s.scale, s.scale)
+                if s.scale < 0.999 then nvgScale(vg, s.scale, s.scale) end
                 local tp = s.type
                 if tp == "crate" then
-                    nvgRotate(vg, sin(t * 1.2 + s.phase) * 0.05)
-                    DrawCrate(vg, ppm, hk, t, ph)
+                    DrawCrate(vg)
                 elseif tp == "plank" then
                     nvgRotate(vg, s.rot)
-                    DrawPlank(vg, ppm, t, ph)
+                    DrawPlank(vg, ph)
                 elseif tp == "barrel" then
-                    nvgRotate(vg, s.rot)
-                    DrawBarrel(vg, ppm, t, ph)
+                    DrawBarrel(vg)
                 elseif tp == "coconut" then
-                    nvgRotate(vg, s.rot * 0.5)
-                    DrawCoconuts(vg, ppm, t, ph)
+                    DrawCoconuts(vg)
                 else
                     nvgRotate(vg, s.rot)
-                    DrawLeaves(vg, ppm, t, ph)
+                    DrawLeaves(vg)
                 end
                 nvgRestore(vg)
             end
         end
     end
+    WR.drawCount = shown
 end
 
--- ---------------------------------------------------------------------------
--- 8. 主角：草帽水手服少女（Q 版 2.5 头身，单位 u = ppm × 0.075，原点 = 脚底）
---    view = "front"（3/4 正面，脸朝 dir）| "back"（背面）；pose = idle / throw / pull
--- ---------------------------------------------------------------------------
-local function Limb(vg, x1, y1, x2, y2, w, c)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, x1, y1)
-    nvgLineTo(vg, x2, y2)
-    nvgLineCap(vg, ROUND)
-    Stroke(vg, c, w)
-end
-
-local function DrawHeroine(vg, x, y, ppm, t, view, dir, pose, k)
-    local u = ppm * 0.088
-    local breathe = sin(t * 2.2) * 0.12 * u
-    nvgBeginPath(vg)
-    nvgEllipse(vg, x + u * 0.8, y + u * 0.3, u * 3.4, u * 1.2)
-    Fill(vg, P.shadow, 70)
-
-    nvgSave(vg)
-    nvgTranslate(vg, x, y)
-    if dir < 0 then nvgScale(vg, -1, 1) end
-
-    local wind = sin(t * 1.8) * 0.5 * u
-    local bsx, bsy, fsx, fsy = -2.1 * u, -6.9 * u + breathe, 2.1 * u, -6.9 * u + breathe
-    local bhx, bhy = -2.5 * u, -4.3 * u
-    local fhx, fhy = 2.6 * u, -4.3 * u + sin(t * 2.2 + 1) * 0.15 * u
+-- ===========================================================================
+-- 8. 主角 / 小猫（像素精灵 + 按姿势叠加手臂）
+-- ===========================================================================
+--- 返回绳子起点（手）的画布坐标
+local function DrawHeroine(vg, cx, by, view, dir, pose)
+    local flip = dir < 0
+    -- 脚下投影
+    Rect(vg, cx - 6, by - 1, 14, 2, P.bambooSide, 120)
+    local bw, bh = Sprites.Size("girl_front")
+    local x0, y0 = cx - floor(bw / 2), by - bh
+    -- 呼吸：站立时每 2 秒整体下沉 1px（脚不动 → 只把上半身往下压一行，用整体下移近似）
+    local breathe = (pose == "idle" and (t_ * 0.8) % 2 < 1) and 1 or 0
+    local body = (view == "back") and "girl_back" or "girl_front"
+    Sprites.Draw(vg, body, x0, y0 + breathe, flip)
+    y0 = y0 + breathe
+    -- 帽带飘带（帽子右后方）
+    local rb = ((t_ * 3) % 2 < 1) and "ribbon_a" or "ribbon_b"
+    if flip then
+        Sprites.Draw(vg, rb, x0 - 2, y0 + 6, true)
+    else
+        Sprites.Draw(vg, rb, x0 + bw - 2, y0 + 6, false)
+    end
+    -- 手臂：左右各一，抛钩时朝向一侧举起
+    local lx, rx = x0 - 1, x0 + bw - 3
+    local hx, hy
     if pose == "throw" then
-        local e = min(1, k * 1.4)
-        fhx, fhy = (4.2 + 0.6 * e) * u, (-11.2 + 4.2 * e) * u
-        bhx, bhy = -3.0 * u, -5.0 * u
-    elseif pose == "pull" then
-        local tug = sin(t * 16) * 0.35 * u
-        fhx, fhy = 3.9 * u + tug, -5.6 * u
-        bhx, bhy = 3.0 * u + tug, -5.1 * u
-    end
-
-    -- 马尾（身后，随风飘）
-    if view == "front" then
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, -1.6 * u, -11.6 * u)
-        nvgQuadTo(vg, -5.2 * u + wind, -10.4 * u, -4.4 * u + wind * 1.6, -6.2 * u)
-        nvgQuadTo(vg, -3.4 * u + wind, -8.6 * u, -1.0 * u, -9.2 * u)
-        nvgClosePath(vg)
-        Fill(vg, P.hair)
-        Limb(vg, bsx, bsy, bhx, bhy, u * 1.05, P.skinShade)
-    end
-    -- 腿 + 鞋
-    Limb(vg, -0.9 * u, -3.0 * u, -0.95 * u, -0.6 * u, u * 1.15, P.skin)
-    Limb(vg, 0.9 * u, -3.0 * u, 1.0 * u, -0.6 * u, u * 1.15, P.skinShade)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, -0.8 * u, -0.35 * u, u * 0.85, u * 0.5)
-    nvgEllipse(vg, 1.25 * u, -0.35 * u, u * 0.85, u * 0.5)
-    Fill(vg, P.navyDark)
-    -- 短裤（海军蓝）
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -2.0 * u, -4.8 * u + breathe)
-    nvgLineTo(vg, 2.0 * u, -4.8 * u + breathe)
-    nvgLineTo(vg, 2.4 * u, -2.6 * u)
-    nvgLineTo(vg, -2.4 * u, -2.6 * u)
-    nvgClosePath(vg)
-    Fill(vg, P.navy)
-    Stroke(vg, P.navyDark, max(1, u * 0.3))
-    -- 上衣（白，右侧暗面）
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -2.2 * u, -7.4 * u + breathe, 4.4 * u, 3.0 * u, 1.1 * u)
-    Fill(vg, P.shirt)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, 0.8 * u, -7.4 * u + breathe, 1.4 * u, 3.0 * u, 0.7 * u)
-    Fill(vg, P.shirtShade)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, -2.2 * u, -7.4 * u + breathe, 4.4 * u, 3.0 * u, 1.1 * u)
-    Stroke(vg, P.shirtShade, max(1, u * 0.3))
-    if view == "front" then
-        -- 水手领 + 红领巾
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, -1.7 * u, -7.3 * u + breathe)
-        nvgLineTo(vg, 1.9 * u, -7.3 * u + breathe)
-        nvgLineTo(vg, 0.3 * u, -5.4 * u + breathe)
-        nvgClosePath(vg)
-        Fill(vg, P.navy)
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, -0.4 * u, -6.2 * u + breathe)
-        nvgLineTo(vg, 1.0 * u, -6.2 * u + breathe)
-        nvgLineTo(vg, 0.3 * u, -4.9 * u + breathe)
-        nvgClosePath(vg)
-        Fill(vg, P.scarf)
-    else
-        -- 背面方形水手领
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, -1.9 * u, -7.4 * u + breathe, 3.8 * u, 1.9 * u, 0.4 * u)
-        Fill(vg, P.navy)
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, -1.6 * u, -5.85 * u + breathe)
-        nvgLineTo(vg, 1.6 * u, -5.85 * u + breathe)
-        Stroke(vg, P.shirt, max(1, u * 0.3))
-        Limb(vg, bsx, bsy, bhx, bhy, u * 1.05, P.skin)
-    end
-    -- 前手臂（短袖）
-    Limb(vg, fsx, fsy, fhx, fhy, u * 1.05, P.skin)
-    nvgBeginPath(vg)
-    nvgCircle(vg, fsx, fsy + 0.2 * u, u * 0.95)
-    Fill(vg, P.shirt)
-    Stroke(vg, P.shirtShade, max(1, u * 0.25))
-
-    -- 头
-    local hx, hy = 0.3 * u, -10.3 * u + breathe
-    nvgBeginPath(vg)
-    nvgCircle(vg, hx - 0.5 * u, hy - 0.3 * u, 3.5 * u)
-    Fill(vg, P.hair)
-    if view == "front" then
-        nvgBeginPath(vg)
-        nvgEllipse(vg, hx + 0.65 * u, hy + 0.35 * u, 2.85 * u, 2.75 * u)
-        Fill(vg, P.skin)
-        -- 刘海
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, hx - 2.4 * u, hy + 0.4 * u)
-        nvgQuadTo(vg, hx - 1.6 * u, hy - 3.6 * u, hx + 1.4 * u, hy - 3.0 * u)
-        nvgQuadTo(vg, hx + 3.4 * u, hy - 2.4 * u, hx + 3.5 * u, hy + 0.2 * u)
-        nvgLineTo(vg, hx + 2.6 * u, hy - 1.0 * u)
-        nvgLineTo(vg, hx + 1.9 * u, hy - 0.4 * u)
-        nvgLineTo(vg, hx + 1.0 * u, hy - 1.3 * u)
-        nvgLineTo(vg, hx + 0.2 * u, hy - 0.5 * u)
-        nvgLineTo(vg, hx - 0.8 * u, hy - 1.2 * u)
-        nvgClosePath(vg)
-        Fill(vg, P.hair)
-        -- 鬓发
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, hx + 3.2 * u, hy - 0.6 * u)
-        nvgQuadTo(vg, hx + 3.9 * u, hy + 1.4 * u, hx + 3.2 * u, hy + 2.6 * u)
-        nvgLineTo(vg, hx + 2.8 * u, hy + 0.6 * u)
-        nvgClosePath(vg)
-        Fill(vg, P.hair)
-        -- 眼睛（约每 4 秒眨一次）
-        if (t % 4.2) < 0.12 then
-            nvgBeginPath(vg)
-            nvgMoveTo(vg, hx + 0.0 * u, hy + 0.6 * u)
-            nvgLineTo(vg, hx + 0.9 * u, hy + 0.6 * u)
-            nvgMoveTo(vg, hx + 2.0 * u, hy + 0.6 * u)
-            nvgLineTo(vg, hx + 2.8 * u, hy + 0.6 * u)
-            Stroke(vg, P.eye, max(1, u * 0.35))
+        if flip then
+            Sprites.Draw(vg, "arm_up", lx, y0 + 11, false)
+            Sprites.Draw(vg, "arm_down", rx, y0 + 16, true)
+            hx, hy = lx + 2, y0 + 12
         else
-            nvgBeginPath(vg)
-            nvgEllipse(vg, hx + 0.45 * u, hy + 0.55 * u, u * 0.5, u * 0.75)
-            nvgEllipse(vg, hx + 2.4 * u, hy + 0.55 * u, u * 0.45, u * 0.72)
-            Fill(vg, P.eye)
-            nvgBeginPath(vg)
-            nvgCircle(vg, hx + 0.3 * u, hy + 0.25 * u, u * 0.2)
-            nvgCircle(vg, hx + 2.25 * u, hy + 0.25 * u, u * 0.18)
-            Fill(vg, P.foam)
+            Sprites.Draw(vg, "arm_down", lx, y0 + 16, false)
+            Sprites.Draw(vg, "arm_up", rx, y0 + 11, true)
+            hx, hy = rx + 2, y0 + 12
         end
-        -- 腮红 + 嘴
-        nvgBeginPath(vg)
-        nvgEllipse(vg, hx - 0.4 * u, hy + 1.6 * u, u * 0.6, u * 0.32)
-        nvgEllipse(vg, hx + 3.0 * u, hy + 1.6 * u, u * 0.5, u * 0.3)
-        Fill(vg, P.blush, 150)
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, hx + 1.1 * u, hy + 1.9 * u)
-        nvgQuadTo(vg, hx + 1.45 * u, hy + 2.25 * u, hx + 1.8 * u, hy + 1.9 * u)
-        Stroke(vg, P.eye, max(1, u * 0.25), 200)
+    elseif pose == "pull" then
+        local tug = ((t_ * 8) % 2 < 1) and 1 or 0
+        Sprites.Draw(vg, "arm_pull", lx, y0 + 16 + tug, false)
+        Sprites.Draw(vg, "arm_pull", rx - 2, y0 + 16 + tug, true)
+        hx, hy = flip and (lx + 4) or (rx + 1), y0 + 19 + tug
     else
-        -- 背面：长发 + 马尾
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, hx - 2.2 * u, hy + 0.5 * u)
-        nvgQuadTo(vg, hx - 0.5 * u + wind, hy + 5.5 * u, hx + 0.2 * u + wind, hy + 4.8 * u)
-        nvgQuadTo(vg, hx + 1.2 * u, hy + 3.0 * u, hx + 1.4 * u, hy + 0.5 * u)
-        nvgClosePath(vg)
-        Fill(vg, P.hair)
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, hx - 1.6 * u, hy - 1.0 * u)
-        nvgQuadTo(vg, hx - 1.0 * u, hy + 1.2 * u, hx - 0.6 * u + wind * 0.5, hy + 3.4 * u)
-        Stroke(vg, P.hairHi, max(1, u * 0.35), 200)
+        Sprites.Draw(vg, "arm_down", lx, y0 + 16, false)
+        Sprites.Draw(vg, "arm_down", rx, y0 + 16, true)
+        hx, hy = rx + 2, y0 + 21
     end
-    -- 草帽：帽檐（下沿暗面）→ 帽顶 → 红丝带
-    local bx, by = hx - 0.2 * u, hy - 2.3 * u
-    nvgBeginPath(vg)
-    nvgEllipse(vg, bx, by + 0.25 * u, 5.0 * u, 1.9 * u)
-    Fill(vg, P.hatShade)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, bx, by, 5.0 * u, 1.8 * u)
-    Fill(vg, P.hat)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, bx, by, 3.9 * u, 1.3 * u)
-    Stroke(vg, P.hatShade, max(1, u * 0.22), 160)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, bx, by, 5.0 * u, 1.8 * u)
-    Stroke(vg, P.hatShade, max(1, u * 0.3))
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, bx - 2.6 * u, by)
-    nvgQuadTo(vg, bx - 2.6 * u, by - 3.0 * u, bx, by - 3.0 * u)
-    nvgQuadTo(vg, bx + 2.6 * u, by - 3.0 * u, bx + 2.6 * u, by)
-    nvgQuadTo(vg, bx, by + 0.9 * u, bx - 2.6 * u, by)
-    Fill(vg, P.hat)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, bx - 1.9 * u, by - 1.6 * u)
-    nvgQuadTo(vg, bx - 1.5 * u, by - 2.6 * u, bx - 0.2 * u, by - 2.7 * u)
-    Stroke(vg, P.foam, max(1, u * 0.4), 150)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, bx - 2.6 * u, by - 0.2 * u)
-    nvgQuadTo(vg, bx, by + 0.75 * u, bx + 2.6 * u, by - 0.2 * u)
-    nvgLineTo(vg, bx + 2.6 * u, by - 1.0 * u)
-    nvgQuadTo(vg, bx, by - 0.1 * u, bx - 2.6 * u, by - 1.0 * u)
-    nvgClosePath(vg)
-    Fill(vg, P.hatBand)
-    -- 丝带尾巴（飘向身后）
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, bx - 2.4 * u, by - 0.5 * u)
-    nvgQuadTo(vg, bx - 4.0 * u + wind, by + 0.2 * u, bx - 4.6 * u + wind * 1.4, by + 1.4 * u)
-    nvgLineTo(vg, bx - 3.6 * u + wind, by + 1.0 * u)
-    nvgQuadTo(vg, bx - 3.2 * u, by + 0.2 * u, bx - 2.2 * u, by + 0.1 * u)
-    nvgClosePath(vg)
-    Fill(vg, P.hatBand)
-
-    nvgRestore(vg)
-    return x + fhx * dir, y + fhy
+    return hx, hy
 end
 
--- ---------------------------------------------------------------------------
--- 9. 伙伴小猫（橘猫，大部分时间在打盹，偶尔抬头看看）
--- ---------------------------------------------------------------------------
-local function DrawCat(vg, x, y, ppm, t)
-    local u = ppm * 0.085
-    local awake = (t % 11) > 8.2
-    local br = 1 + sin(t * (awake and 3 or 1.8)) * 0.035
-    nvgBeginPath(vg)
-    nvgEllipse(vg, x + u * 0.8, y + u * 0.2, u * 3.8, u * 1.5)
-    Fill(vg, P.shadow, 65)
-    nvgSave(vg)
-    nvgTranslate(vg, x, y)
-    -- 尾巴：绕在身前，尾尖摆动
-    local sw = sin(t * 1.4) * 0.8 * u
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -2.6 * u, -1.0 * u)
-    nvgQuadTo(vg, -3.6 * u, 0.8 * u, -0.6 * u, 0.6 * u)
-    nvgQuadTo(vg, 1.0 * u + sw, 0.5 * u, 1.8 * u + sw, -0.2 * u)
-    nvgLineCap(vg, ROUND)
-    Stroke(vg, P.cat, u * 1.1)
-    nvgBeginPath(vg)
-    nvgCircle(vg, 1.8 * u + sw, -0.2 * u, u * 0.55)
-    Fill(vg, P.catLight)
-    -- 身体
-    nvgBeginPath(vg)
-    nvgEllipse(vg, -0.4 * u, -1.6 * u, 3.0 * u, 1.85 * u * br)
-    Fill(vg, P.cat)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, 0.2 * u, -0.9 * u, 1.9 * u, 0.9 * u)
-    Fill(vg, P.catLight)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, -2.0 * u, -2.9 * u)
-    nvgQuadTo(vg, -1.6 * u, -2.0 * u, -2.1 * u, -1.2 * u)
-    nvgMoveTo(vg, -0.9 * u, -3.3 * u)
-    nvgQuadTo(vg, -0.5 * u, -2.4 * u, -0.9 * u, -1.6 * u)
-    nvgMoveTo(vg, 0.3 * u, -3.3 * u)
-    nvgQuadTo(vg, 0.6 * u, -2.6 * u, 0.4 * u, -2.0 * u)
-    Stroke(vg, P.catStripe, max(1, u * 0.45))
-    nvgBeginPath(vg)
-    nvgEllipse(vg, -0.4 * u, -1.6 * u, 3.0 * u, 1.85 * u * br)
-    Stroke(vg, P.catStripe, max(1, u * 0.3))
-    -- 头（醒着时抬高一点）
-    local hx, hy = 2.3 * u, (awake and -3.2 or -2.4) * u
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 1.4 * u, hy - 0.7 * u)
-    nvgLineTo(vg, hx - 1.1 * u, hy - 2.4 * u)
-    nvgLineTo(vg, hx - 0.1 * u, hy - 1.3 * u)
-    nvgMoveTo(vg, hx + 0.3 * u, hy - 1.3 * u)
-    nvgLineTo(vg, hx + 1.3 * u, hy - 2.3 * u)
-    nvgLineTo(vg, hx + 1.5 * u, hy - 0.6 * u)
-    Fill(vg, P.cat)
-    nvgBeginPath(vg)
-    nvgCircle(vg, hx, hy, 1.6 * u)
-    Fill(vg, P.cat)
-    Stroke(vg, P.catStripe, max(1, u * 0.3))
-    nvgBeginPath(vg)
-    nvgEllipse(vg, hx + 0.1 * u, hy + 0.7 * u, u * 0.9, u * 0.6)
-    Fill(vg, P.catLight)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 1.05 * u, hy - 1.5 * u)
-    nvgLineTo(vg, hx - 0.95 * u, hy - 2.0 * u)
-    nvgLineTo(vg, hx - 0.5 * u, hy - 1.4 * u)
-    Fill(vg, P.catNose)
-    if awake then
-        nvgBeginPath(vg)
-        nvgCircle(vg, hx - 0.6 * u, hy - 0.1 * u, u * 0.3)
-        nvgCircle(vg, hx + 0.7 * u, hy - 0.1 * u, u * 0.3)
-        Fill(vg, P.eye)
-    else
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, hx - 1.0 * u, hy)
-        nvgQuadTo(vg, hx - 0.6 * u, hy + 0.35 * u, hx - 0.2 * u, hy)
-        nvgMoveTo(vg, hx + 0.3 * u, hy)
-        nvgQuadTo(vg, hx + 0.7 * u, hy + 0.35 * u, hx + 1.1 * u, hy)
-        Stroke(vg, P.eye, max(1, u * 0.28))
-        -- 打盹的 z
-        local zk = (t * 0.5) % 1
-        local zx, zy = hx + (1.6 + zk * 1.2) * u, hy - (2.0 + zk * 2.4) * u
-        local zs = u * (0.45 + zk * 0.35)
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, zx - zs, zy - zs)
-        nvgLineTo(vg, zx + zs, zy - zs)
-        nvgLineTo(vg, zx - zs, zy + zs)
-        nvgLineTo(vg, zx + zs, zy + zs)
-        Stroke(vg, P.foam, max(1, u * 0.3), 230 * (1 - zk))
+local function DrawCat(vg, cx, by)
+    Rect(vg, cx - 6, by - 1, 14, 2, P.bambooSide, 110)
+    -- 尾巴：在身后左右轻摆
+    local sw = floor(sin(t_ * 1.6) * 2 + 0.5)
+    local tx, ty = cx + 5, by - 3
+    rbReset(3)
+    rbAdd(1, tx, ty - 1, 4, 4)
+    rbAdd(1, tx + 2, ty - 5, 3, 5)
+    rbAdd(1, tx + 2 + sw, ty - 8, 3, 4)
+    rbAdd(2, tx + 1, ty, 3, 2)
+    rbAdd(2, tx + 3, ty - 4, 1, 4)
+    rbAdd(2, tx + 3 + sw, ty - 7, 1, 3)
+    rbAdd(3, tx + 3, ty - 2, 1, 1)
+    rbAdd(3, tx + 3 + sw, ty - 6, 1, 1)
+    rbFlush(vg, 3, { RGBA(P.outline), RGBA(P.cat), RGBA(P.catStripe) })
+    local blink = ((t_ * 0.35) % 1) < 0.05
+    Sprites.DrawFeet(vg, blink and "cat_blink" or "cat", cx, by, false)
+    -- 打盹的 z
+    local zk = (t_ * 0.4) % 1
+    if zk < 0.8 then
+        local zx, zy = cx - 5 - floor(zk * 4), by - 16 - floor(zk * 10)
+        local a = 230 * (1 - zk / 0.8)
+        rbReset(1)
+        rbAdd(1, zx, zy, 3, 1)
+        rbAdd(1, zx + 1, zy + 1, 1, 1)
+        rbAdd(1, zx, zy + 2, 3, 1)
+        rbFlush(vg, 1, { RGBA(P.foam, a) })
     end
-    nvgBeginPath(vg)
-    nvgCircle(vg, hx + 0.1 * u, hy + 0.45 * u, u * 0.22)
-    Fill(vg, P.catNose)
-    nvgRestore(vg)
 end
 
--- ---------------------------------------------------------------------------
--- 10. 木筏 + 甲板物件（桅帆、木箱、水桶、绳卷、小猫、主角）
--- ---------------------------------------------------------------------------
-local LOG_VAR = { 0.04, -0.06, 0.02, 0.07, -0.03, 0.05, -0.07, 0.01, -0.04, 0.06, -0.02 }
-local BEAMS = { -0.3, 0.32 }
+-- ===========================================================================
+-- 9. 木筏：竹排 + 横梁绑绳 + 帆 + 甲板物件
+-- ===========================================================================
+local LOG_VAR = { 1, -2, 0, 2, -1, 1, -2, 0, 2, -1, 1 }
+local NODE_F = { 0.2, 0.47, 0.76 }
 
-local function DrawSail(vg, mx, my, ppm, hk, t)
-    -- mx,my = 桅杆底部（局部像素，甲板面）
-    local top = my - 2.5 * hk
-    local yardY = my - 2.2 * hk
-    local footY = my - 1.05 * hk
+local function DrawSail(vg, mx, my)
+    local H = floor(2.5 * hk_)
+    local top = my - H
+    local sw = floor(1.05 * ppm_)
+    local sh = floor(1.4 * hk_)
+    local sy0 = top + 4
+    local wind = 1.6 + sin(t_ * 0.9) * 0.6
+    -- 桅杆和帆在甲板上的投影（落右下）
     nvgBeginPath(vg)
-    nvgRoundedRect(vg, mx - ppm * 0.055, top, ppm * 0.11, my - top, ppm * 0.05)
-    Fill(vg, P.wood)
-    nvgBeginPath(vg)
-    nvgRect(vg, mx + ppm * 0.01, top, ppm * 0.04, my - top)
-    Fill(vg, P.woodDark, 200)
-    -- 帆（鼓风，随风轻摆）
-    local w = ppm * 1.25
-    local billow = ppm * (0.28 + sin(t * 1.3) * 0.06)
-    local x0, x1 = mx - w * 0.55, mx + w * 0.45
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, x0, yardY)
-    nvgLineTo(vg, x1, yardY)
-    nvgQuadTo(vg, x1 + billow * 0.5, (yardY + footY) * 0.5, x1 - ppm * 0.05, footY)
-    nvgQuadTo(vg, mx, footY + billow * 0.6, x0 + ppm * 0.05, footY)
-    nvgQuadTo(vg, x0 + billow * 0.3, (yardY + footY) * 0.5, x0, yardY)
+    nvgMoveTo(vg, mx + 1, my)
+    nvgLineTo(vg, mx + floor(H * 0.5), my + floor(H * 0.32))
+    nvgLineTo(vg, mx + floor(H * 0.5) + 3, my + floor(H * 0.32))
+    nvgLineTo(vg, mx + 3, my)
     nvgClosePath(vg)
-    Fill(vg, P.canvas)
-    Stroke(vg, P.canvasShade, max(1, ppm * 0.035))
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, x1 - w * 0.28, yardY)
-    nvgLineTo(vg, x1, yardY)
-    nvgQuadTo(vg, x1 + billow * 0.5, (yardY + footY) * 0.5, x1 - ppm * 0.05, footY)
-    nvgQuadTo(vg, x1 - w * 0.2, footY + billow * 0.45, x1 - w * 0.3, footY + billow * 0.35)
-    nvgClosePath(vg)
-    Fill(vg, P.canvasShade, 200)
-    local sy1 = yardY + (footY - yardY) * 0.42
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, x0 + billow * 0.18, sy1)
-    nvgQuadTo(vg, mx, sy1 + billow * 0.3, x1 + billow * 0.35, sy1)
-    nvgLineTo(vg, x1 + billow * 0.38, sy1 + ppm * 0.16)
-    nvgQuadTo(vg, mx, sy1 + ppm * 0.16 + billow * 0.32, x0 + billow * 0.2, sy1 + ppm * 0.16)
-    nvgClosePath(vg)
-    Fill(vg, P.stripe)
-    nvgBeginPath(vg)
-    nvgRect(vg, mx - w * 0.38, yardY + ppm * 0.14, ppm * 0.22, ppm * 0.18)
-    Fill(vg, P.canvasShade)
-    Stroke(vg, P.ropeDark, max(1, ppm * 0.02), 160)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, x0 - ppm * 0.08, yardY - ppm * 0.05, (x1 - x0) + ppm * 0.16, ppm * 0.1, ppm * 0.05)
-    Fill(vg, P.woodDark)
-    -- 顶部小旗（指示风向）
-    local f = sin(t * 5) * ppm * 0.05
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, mx, top)
-    nvgQuadTo(vg, mx + ppm * 0.25, top + f, mx + ppm * 0.5, top + ppm * 0.08 - f)
-    nvgLineTo(vg, mx, top + ppm * 0.22)
-    nvgClosePath(vg)
-    Fill(vg, P.stripe)
-end
-
-local function DrawDeckCrate(vg, x, y, ppm, hk)
-    local s, h = 0.6 * ppm, 0.3 * hk
-    local half = s * 0.5
-    nvgBeginPath(vg)
-    nvgRect(vg, x - half + ppm * 0.12, y - half + ppm * 0.14, s, s)
-    Fill(vg, P.shadow, 60)
-    nvgBeginPath(vg)
-    nvgRect(vg, x - half, y + half - h, s, h)
-    Fill(vg, P.woodDark)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, x - half, y + half - h * 0.5)
-    nvgLineTo(vg, x + half, y + half - h * 0.5)
-    Stroke(vg, P.wood, max(1, ppm * 0.03), 170)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, x - half, y - half - h, s, s, s * 0.05)
-    Fill(vg, P.wood)
-    nvgBeginPath(vg)
-    nvgRect(vg, x - half, y - half - h, s, s * 0.32)
-    Fill(vg, P.woodHi)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, x - half, y - half - h + s * 0.34)
-    nvgLineTo(vg, x + half, y - half - h + s * 0.34)
-    nvgMoveTo(vg, x - half, y - half - h + s * 0.67)
-    nvgLineTo(vg, x + half, y - half - h + s * 0.67)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.03), 170)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, x + s * 0.12, y - half - h)
-    nvgLineTo(vg, x + s * 0.12, y + half)
-    Stroke(vg, P.rope, max(2, ppm * 0.06))
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, x - half, y - half - h, s, s + h, s * 0.05)
-    Stroke(vg, P.woodDark, max(1, ppm * 0.035))
-end
-
-local function DrawBucket(vg, x, y, ppm, hk, t)
-    local r, h = 0.21 * ppm, 0.3 * hk
-    nvgBeginPath(vg)
-    nvgEllipse(vg, x + ppm * 0.12, y + ppm * 0.1, r, r * 0.8)
-    Fill(vg, P.shadow, 60)
-    nvgBeginPath(vg)
-    nvgRect(vg, x - r, y - h, r * 2, h)
-    nvgEllipse(vg, x, y, r, r * 0.45)
-    nvgFillPaint(vg, nvgLinearGradient(vg, x - r, 0, x + r, 0, C(P.woodHi), C(P.woodDark)))
+    nvgFillColor(vg, RGBA(P.bambooSide, 110))
     nvgFill(vg)
     nvgBeginPath(vg)
-    nvgRect(vg, x - r, y - h * 0.55, r * 2, ppm * 0.05)
-    Fill(vg, P.metal)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, x, y - h, r, r * 0.45)
-    Fill(vg, P.woodDark)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, x, y - h + r * 0.06, r * 0.82, r * 0.34)
-    Fill(vg, P.seaLight)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, x - r * 0.25, y - h, r * 0.25, r * 0.08)
-    Fill(vg, P.foam, 200 + 40 * sin(t * 3))
-end
-
-local function DrawRopeCoil(vg, x, y, ppm)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, x + ppm * 0.08, y + ppm * 0.08, ppm * 0.27, ppm * 0.22)
-    Fill(vg, P.shadow, 55)
-    for k = 0, 2 do
-        nvgBeginPath(vg)
-        nvgEllipse(vg, x, y - k * ppm * 0.03, ppm * (0.24 - k * 0.06), ppm * (0.19 - k * 0.05))
-        Stroke(vg, (k == 1) and P.ropeDark or P.rope, max(2, ppm * 0.07))
+    nvgMoveTo(vg, mx - floor(sw / 2) + 8, my + 2)
+    nvgLineTo(vg, mx + floor(sw / 2) + 8, my + 2)
+    nvgLineTo(vg, mx + floor(sw / 2) + 20, my + 12)
+    nvgLineTo(vg, mx - floor(sw / 2) + 18, my + 12)
+    nvgClosePath(vg)
+    nvgFillColor(vg, RGBA(P.bambooSide, 70))
+    nvgFill(vg)
+    -- 桅杆
+    Rect(vg, mx - 2, top - 3, 4, H + 3, P.outline)
+    Rect(vg, mx - 1, top - 2, 2, H + 1, P.wood)
+    Rect(vg, mx - 1, top - 2, 1, H + 1, P.woodHi)
+    -- 帆：逐行像素扫描（左亮右暗、两道红条纹、一块补丁、右缘随风鼓起）
+    rbReset(6)
+    local xl0 = mx - floor(sw / 2)
+    local s1, s2 = floor(sh * 0.28), floor(sh * 0.62)
+    for row = 0, sh - 1 do
+        local k = row / sh
+        local bul = floor(sin(k * pi) * wind + 0.5)
+        local sway = floor(sin(t_ * 1.3 + k * 2.2) * k * 1.4 + 0.5)
+        local xl = xl0 + sway + floor(k * 2)
+        local xr = xl0 + sw + sway + bul
+        local y = sy0 + row
+        rbAdd(1, xl - 1, y, xr - xl + 2, 1)
+        local stripe = (row >= s1 and row < s1 + 2) or (row >= s2 and row < s2 + 2)
+        rbAdd(stripe and 4 or 2, xl, y, xr - xl, 1)
+        rbAdd(stripe and 5 or 3, xr - 3 - bul, y, 3 + bul, 1)
+        if not stripe and row > 1 then rbAdd(6, xl, y, 1, 1) end
     end
+    local sway = floor(sin(t_ * 1.3 + 2.2) * 1.4 + 0.5)
+    rbAdd(1, xl0 + sway + 1, sy0 + sh, sw + 1, 1)
+    -- 补丁 + 针脚
+    local px, py = xl0 + 5, sy0 + floor(sh * 0.4)
+    rbAdd(3, px, py, 6, 5)
+    rbAdd(1, px, py, 1, 1); rbAdd(1, px + 2, py, 1, 1); rbAdd(1, px + 4, py, 1, 1)
+    rbAdd(1, px, py + 4, 1, 1); rbAdd(1, px + 3, py + 4, 1, 1); rbAdd(1, px + 5, py + 4, 1, 1)
+    rbFlush(vg, 6, {
+        RGBA(P.outline), RGBA(P.canvas), RGBA(P.canvasShade),
+        RGBA(P.stripe), RGBA(STRIPE_DARK), RGBA(P.foam),
+    })
+    -- 横桁
+    Rect(vg, xl0 - 3, sy0 - 3, sw + 7, 4, P.outline)
+    Rect(vg, xl0 - 2, sy0 - 2, sw + 5, 2, P.wood)
+    Rect(vg, xl0 - 2, sy0 - 2, sw + 5, 1, P.woodHi)
+    -- 桅顶小旗
+    local fw = floor(sin(t_ * 6) + 0.5)
+    Rect(vg, mx + 2, top - 3, 6, 1, P.stripe)
+    Rect(vg, mx + 2, top - 2, 5 + fw, 1, P.stripe)
+    Rect(vg, mx + 2, top - 1, 3, 1, STRIPE_DARK)
 end
 
-local function DrawRaft(vg, ppm, hk, t)
+local function DrawDeckCrate(vg, x, y)
+    local s = floor(0.62 * ppm_)
+    local fh = max(4, floor(0.42 * hk_))
+    local x0, y0 = x - floor(s / 2), y - floor(s / 2) - fh
+    Rect(vg, x0 + 2, y0 + fh + 2, s + 2, s, P.bambooSide, 110)
+    Rect(vg, x0 - 1, y0 - 1, s + 2, s + fh + 2, P.outline)
+    Rect(vg, x0, y0 + s, s, fh, P.woodDark)
+    Rect(vg, x0, y0 + s, s, 1, P.outline)
+    Rect(vg, x0 + floor(s / 2), y0 + s, 1, fh, P.outline, 140)
+    Rect(vg, x0, y0, s, s, P.wood)
+    Rect(vg, x0, y0, s, 1, P.woodHi)
+    Rect(vg, x0, y0, 1, s, P.woodHi)
+    -- 斜撑（X 形板条）
+    rbReset(1)
+    for i = 1, s - 2 do
+        rbAdd(1, x0 + i, y0 + i, 1, 1)
+        rbAdd(1, x0 + s - 1 - i, y0 + i, 1, 1)
+    end
+    rbFlush(vg, 1, { RGBA(P.woodDark) })
+    -- 盖着的帆布小包
+    Rect(vg, x0 + 3, y0 - 3, s - 6, 5, P.outline)
+    Rect(vg, x0 + 4, y0 - 2, s - 8, 3, P.canvasShade)
+    Rect(vg, x0 + 4, y0 - 2, s - 8, 1, P.canvas)
+    Rect(vg, x + 1, y0 - 3, 1, 5, P.ropeDark)
+end
+
+--- 水桶（接雨 / 净水）
+local function DrawBucket(vg, x, y)
+    local r = max(4, floor(0.22 * ppm_))
+    local fh = max(4, floor(0.3 * hk_))
+    local ry = max(2, floor(r * 0.6))
+    Ell(vg, x + 3, y + 2, r + 1, ry, P.bambooSide, 110)
+    Ell(vg, x, y, r + 1, ry + 1, P.outline)
+    Ell(vg, x, y, r, ry, P.woodDark)
+    Rect(vg, x - r - 1, y - fh, r * 2 + 2, fh + 1, P.outline)
+    Rect(vg, x - r, y - fh, r * 2, fh, P.wood)
+    Rect(vg, x - r, y - fh, 1, fh, P.woodHi)
+    Rect(vg, x + r - 2, y - fh, 2, fh, P.woodDark)
+    Rect(vg, x - r, y - fh + 2, r * 2, 1, P.metalDark)
+    Ell(vg, x, y - fh, r + 1, ry + 1, P.outline)
+    Ell(vg, x, y - fh, r, ry, P.woodDark)
+    Ell(vg, x, y - fh + 1, r - 1, ry - 1, P.seaLight)
+    Rect(vg, x - 2, y - fh, 2, 1, P.foam, (sin(t_ * 2) > 0) and 230 or 120)
+end
+
+--- 发芽的小花盆（后期种植玩法的伏笔）
+local function DrawSprout(vg, x, y)
+    Rect(vg, x - 4, y - 5, 9, 6, P.outline)
+    Rect(vg, x - 3, y - 4, 7, 4, P.coral)
+    Rect(vg, x - 3, y - 1, 7, 1, Mix(P.coral, P.outline, 0.35))
+    Rect(vg, x - 3, y - 4, 7, 1, P.coconut)
+    local sw = floor(sin(t_ * 1.5) * 0.8 + 0.5)
+    Rect(vg, x, y - 9, 1, 5, P.leafDark)
+    Rect(vg, x - 3 + sw, y - 10, 3, 2, P.leafGreen)
+    Rect(vg, x + 1 + sw, y - 11, 3, 2, P.leafGreen)
+    Rect(vg, x + 2 + sw, y - 11, 1, 1, P.grassHi)
+end
+
+local function DrawRopeCoil(vg, x, y)
+    local r = max(4, floor(0.24 * ppm_))
+    local ry = floor(r * 0.7)
+    Ell(vg, x + 1, y + 1, r + 1, ry + 1, P.outline)
+    Ell(vg, x, y, r, ry, P.rope)
+    StrokeEll(vg, x, y, r - 2, ry - 2, P.ropeDark, 255)
+    Ell(vg, x, y, 1, 1, P.bambooSide)
+    Rect(vg, x - r + 1, y - 1, 2, 1, P.foam, 140)
+end
+
+local function DrawRaft(vg)
     local R = Config.Raft
     local r = World.raft
     local sx, sy = World.ToScreen(r.x, r.y)
     local n = R.logCount
-    local lw = R.logWidth * ppm
+    local lw = max(6, floor(R.logWidth * ppm_ + 0.5))
     local W = n * lw
-    local L = R.logLength * ppm
-    local deck = 0.12 * hk
-    local bob = sin(t * 1.4) * ppm * 0.03
-    -- 投影 + 浪花边 + 外扩涟漪（不随摇晃）
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, sx - W / 2 + ppm * 0.25, sy - L / 2 + ppm * 0.3, W, L, lw * 0.5)
-    Fill(vg, P.shadow, 75)
-    local fo = ppm * (0.1 + sin(t * 2.0) * 0.015 + r.speed * 0.03)
-    nvgBeginPath(vg)
-    nvgRoundedRect(vg, sx - W / 2 - fo, sy - L / 2 - fo, W + fo * 2, L + fo * 2, lw * 0.7)
-    Fill(vg, P.foam, 240)
+    local L = floor(R.logLength * ppm_ + 0.5)
+    local side = max(2, floor(0.14 * hk_ + 0.5))
+    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local x0 = sx - floor(W / 2)
+    local yN, yS = sy - floor(L / 2), sy + floor(L / 2)
+    -- 投影
+    Rect(vg, x0 + 3, yN + 5, W + 1, L + side, P.shadow, 95)
+    -- 外扩水纹（椭圆上断续的像素点，越远越淡）
+    rbReset(2)
+    local cyR = (yN + yS + side) * 0.5
     for j = 0, 1 do
-        local k = (t * 0.35 + j * 0.5) % 1
-        local e = fo + ppm * (0.1 + 0.55 * k)
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, sx - W / 2 - e, sy - L / 2 - e, W + e * 2, L + e * 2, lw * 0.7 + e)
-        Stroke(vg, P.foam, max(1, ppm * 0.04), 150 * (1 - k))
-    end
-
-    nvgSave(vg)
-    nvgTranslate(vg, sx, sy + bob)
-    nvgRotate(vg, sin(t * 0.9) * R.rockAmp * pi / 180)
-    -- 竹子：先画南端截面（露出厚度），再画竹身
-    for i = 0, n - 1 do
-        local x = -W / 2 + i * lw + lw * 0.5
-        local v = LOG_VAR[i % #LOG_VAR + 1] * ppm
-        local y1 = L / 2 + v
-        nvgBeginPath(vg)
-        nvgEllipse(vg, x, y1 - deck * 0.3, lw * 0.47, lw * 0.36)
-        Fill(vg, P.bambooDark)
-        nvgBeginPath(vg)
-        nvgEllipse(vg, x, y1 - deck * 0.3, lw * 0.3, lw * 0.22)
-        Fill(vg, P.bambooHi)
-    end
-    for i = 0, n - 1 do
-        local x = -W / 2 + i * lw
-        local v = LOG_VAR[i % #LOG_VAR + 1] * ppm
-        local y0, y1 = -L / 2 - v * 0.6 - deck, L / 2 + v - deck
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, x + 0.6, y0, lw - 1.2, y1 - y0, lw * 0.45)
-        Fill(vg, (i % 3 == 1) and P.bambooHi or P.bamboo)
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, x + lw * 0.62, y0 + lw * 0.2, lw * 0.32, y1 - y0 - lw * 0.4, lw * 0.16)
-        Fill(vg, P.bambooDark, 150)
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, x + lw * 0.18, y0 + lw * 0.3, lw * 0.16, y1 - y0 - lw * 0.6, lw * 0.08)
-        Fill(vg, P.foam, 110)
-        nvgBeginPath(vg)
-        for j = 1, 3 do
-            local yy = y0 + (y1 - y0) * (j / 4 + ((i * 13 + j * 7) % 5 - 2) * 0.03)
-            nvgMoveTo(vg, x + 1.2, yy)
-            nvgLineTo(vg, x + lw - 1.2, yy)
+        local k = (t_ * 0.35 + j * 0.5) % 1
+        local ex, ey = W * 0.62 + 6 + k * 16, (L + side) * 0.62 + 6 + k * 16
+        local m = floor((ex + ey) * 1.1)
+        local bk = (k < 0.5) and 1 or 2
+        for i = 0, m - 1 do
+            if Hash(i, j, 121) < 0.45 then
+                local a = i / m * TAU
+                rbAdd(bk, sx + cos(a) * ex, cyR + sin(a) * ey, 2, 1)
+            end
         end
-        Stroke(vg, P.bambooNode, max(1.2, ppm * 0.045))
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, x + 0.6, y0, lw - 1.2, y1 - y0, lw * 0.45)
-        Stroke(vg, P.bambooDark, max(1, ppm * 0.03))
     end
+    rbFlush(vg, 2, { RGBA(P.foam, 110), RGBA(P.foam, 50) })
+    rbReset(2)
+    local per = 2 * (W + L)
+    for i = 0, per - 1, 2 do
+        local fl = (t_ * 1.8 + Hash(i, 3, 111) * 3) % 1
+        if fl < 0.8 then
+            local x, y
+            local o = floor(fl * 2)
+            if i < W then x, y = x0 + i, yN - 3 - o
+            elseif i < W + L then x, y = x0 + W + 2 + o, yN + (i - W)
+            elseif i < 2 * W + L then x, y = x0 + W - (i - W - L), yS + side + 2 + o
+            else x, y = x0 - 2 - o, yS - (i - 2 * W - L) end
+            rbAdd((fl < 0.4) and 1 or 2, x, y + bob, (i % 6 == 0) and 2 or 1, 1)
+        end
+    end
+    rbFlush(vg, 2, { RGBA(P.foam, 235), RGBA(P.foam, 120) })
+
+    sy = sy + bob
+    yN, yS = yN + bob, yS + bob
+    -- 竹子（分桶：描边 → 侧面 → 截面 → 竹身 → 亮线/暗线 → 竹节）
+    rbReset(8)
+    for i = 0, n - 1 do
+        local x = x0 + i * lw
+        local yt = yN - LOG_VAR[i % #LOG_VAR + 1]
+        local yb = yS + LOG_VAR[(i + 4) % #LOG_VAR + 1]
+        rbAdd(1, x + 1, yt, lw - 1, 1)
+        rbAdd(1, x, yt + 1, lw + 1, yb - yt + side)
+        rbAdd(2, x + 1, yb, lw - 1, side)                 -- 侧面（厚度）
+        rbAdd(3, x + 2, yb, lw - 3, side - 1)             -- 截面亮圈
+        rbAdd(2, x + 3, yb, max(1, lw - 5), 1)            -- 截面空心
+        rbAdd(4, x + 2, yt + 1, lw - 3, 1)
+        rbAdd(4, x + 1, yt + 2, lw - 1, yb - yt - 2)      -- 竹身
+        rbAdd(5, x + 2, yt + 2, 1, yb - yt - 3)           -- 左上亮线
+        rbAdd(6, x + lw - 2, yt + 2, 1, yb - yt - 3)      -- 右侧暗线
+        for j = 1, #NODE_F do
+            local f = NODE_F[j] + ((i * 7 + j * 3) % 5 - 2) * 0.025
+            local yy = yt + floor((yb - yt) * f)
+            rbAdd(7, x + 1, yy, lw - 1, 1)
+            rbAdd(8, x + 1, yy + 1, lw - 1, 1)
+        end
+    end
+    rbFlush(vg, 8, {
+        RGBA(P.outline), RGBA(P.bambooSide), RGBA(P.bambooHi), RGBA(P.bamboo),
+        RGBA(P.bambooHi), RGBA(P.bambooDark), RGBA(P.bambooDark), RGBA(P.bambooHi, 200),
+    })
     -- 横梁 + 绑绳
-    for b = 1, #BEAMS do
-        local yy = L * BEAMS[b] - deck
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, -W / 2 - ppm * 0.14, yy - ppm * 0.085, W + ppm * 0.28, ppm * 0.17, ppm * 0.085)
-        Fill(vg, P.wood)
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, -W / 2 - ppm * 0.14, yy - ppm * 0.085, W + ppm * 0.28, ppm * 0.06, ppm * 0.03)
-        Fill(vg, P.woodHi)
-        nvgBeginPath(vg)
-        nvgRoundedRect(vg, -W / 2 - ppm * 0.14, yy - ppm * 0.085, W + ppm * 0.28, ppm * 0.17, ppm * 0.085)
-        Stroke(vg, P.woodDark, max(1, ppm * 0.03))
-        nvgBeginPath(vg)
-        for i = 0, n - 1, 2 do
-            local x = -W / 2 + i * lw + lw * 0.5
-            nvgMoveTo(vg, x - ppm * 0.07, yy - ppm * 0.12)
-            nvgLineTo(vg, x + ppm * 0.07, yy + ppm * 0.12)
-            nvgMoveTo(vg, x + ppm * 0.07, yy - ppm * 0.12)
-            nvgLineTo(vg, x - ppm * 0.07, yy + ppm * 0.12)
+    rbReset(7)
+    for _, f in ipairs({ -0.3, 0.3 }) do
+        local by = sy + floor(L * f)
+        rbAdd(1, x0 - 3, by - 2, W + 7, 6)
+        rbAdd(2, x0 - 2, by - 1, W + 5, 1)
+        rbAdd(3, x0 - 2, by, W + 5, 2)
+        rbAdd(4, x0 - 2, by + 2, W + 5, 1)
+        rbAdd(5, x0, by + 4, W + 1, 1)                    -- 梁在竹子上的投影
+        for i = 1, n - 1, 2 do
+            local x = x0 + i * lw
+            rbAdd(1, x - 2, by - 3, 5, 8)
+            rbAdd(6, x - 1, by - 2, 3, 6)
+            rbAdd(7, x - 1, by - 1, 1, 1)
+            rbAdd(7, x, by + 1, 1, 1)
+            rbAdd(7, x + 1, by + 3, 1, 1)
         end
-        nvgLineCap(vg, ROUND)
-        Stroke(vg, P.rope, max(1.5, ppm * 0.055))
     end
+    rbFlush(vg, 7, {
+        RGBA(P.outline), RGBA(P.woodHi), RGBA(P.wood), RGBA(P.woodDark),
+        RGBA(P.bambooSide, 150), RGBA(P.rope), RGBA(P.ropeDark),
+    })
 
-    -- 甲板物件按 y 从北到南（局部像素：北 = 负 y）
-    DrawSail(vg, -0.95 * ppm, -1.15 * ppm - deck, ppm, hk, t)
-    DrawDeckCrate(vg, 1.0 * ppm, -1.0 * ppm - deck, ppm, hk)
-    DrawBucket(vg, -1.05 * ppm, -0.05 * ppm - deck, ppm, hk, t)
+    -- 甲板物件按 y 从北到南
+    local deck = side
+    local function PX(mx) return sx + floor(mx * ppm_ + 0.5) end
+    local function PY(my) return sy + floor(my * ppm_ + 0.5) - deck end
+    DrawSail(vg, PX(-0.95), PY(-1.15))
+    DrawDeckCrate(vg, PX(1.0), PY(-1.0))
+    DrawSprout(vg, PX(0.1), PY(-1.3))
+    DrawBucket(vg, PX(-1.05), PY(-0.05))
 
-    -- 主角朝向：移动/抛钩时跟随 face，北向显示背面；站立时 3/4 正面
     local h = World.hook
     local pose = (h.state == "throw") and "throw" or ((h.state == "pull") and "pull" or "idle")
     local moving = r.speed > 0.3 or r.throwFace ~= nil
     local fx, fy = cos(r.face), sin(r.face)
     local view = (moving and fy > 0.55) and "back" or "front"
     local dir = (fx < -0.05) and -1 or 1
-    local hx, hy = DrawHeroine(vg, World.CHAR_X * ppm, -World.CHAR_Y * ppm - deck, ppm, t, view, dir, pose, h.k or 0)
-
-    DrawCat(vg, -0.72 * ppm, 1.02 * ppm - deck, ppm, t)
-    DrawRopeCoil(vg, 1.08 * ppm, 1.22 * ppm - deck, ppm)
-    nvgRestore(vg)
-    -- 手的屏幕坐标（绳子起点）：忽略 1.6° 摇晃的误差
-    WR.handX, WR.handY = hx + sx, hy + sy + bob
+    local hx, hy = DrawHeroine(vg, PX(World.CHAR_X), PY(-World.CHAR_Y), view, dir, pose)
+    DrawCat(vg, PX(-0.72), PY(1.02))
+    DrawRopeCoil(vg, PX(1.08), PY(1.22))
+    WR.handX, WR.handY = hx, hy
 end
 
--- ---------------------------------------------------------------------------
--- 11. 绳钩 + 目标标记
--- ---------------------------------------------------------------------------
-local function DrawHook(vg, ppm)
+-- ===========================================================================
+-- 10. 绳钩 + 目标标记
+-- ===========================================================================
+local function DrawHook(vg)
     local h = World.hook
     if h.state == "idle" or not WR.handX then return end
     local ax, ay = WR.handX, WR.handY
     local bx, by = World.ToScreen(h.x, h.y, h.h)
-    local sag = (h.state == "throw") and ppm * 0.3 or ppm * 0.1 * (1 - h.k)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, ax, ay)
-    nvgQuadTo(vg, (ax + bx) * 0.5, (ay + by) * 0.5 + sag, bx, by)
-    nvgLineCap(vg, ROUND)
-    Stroke(vg, P.ropeDark, max(2, ppm * 0.06))
-    Stroke(vg, P.rope, max(1, ppm * 0.03))
-    nvgBeginPath(vg)
-    nvgArc(vg, bx, by + ppm * 0.08, ppm * 0.12, 0.2, pi - 0.2, CW)
-    Stroke(vg, P.metal, max(2, ppm * 0.06))
-    nvgBeginPath(vg)
-    nvgCircle(vg, bx, by, ppm * 0.07)
-    Fill(vg, P.metalHi)
+    local _, wy = World.ToScreen(h.x, h.y)
+    local sag = (h.state == "throw") and ppm_ * 0.3 or ppm_ * 0.1 * (1 - h.k)
+    local mx, my = (ax + bx) * 0.5, (ay + by) * 0.5 + sag
+    local dist = sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+    local n = max(4, floor(dist / 1.2))
+    rbReset(2)
+    for i = 0, n do
+        local k = i / n
+        local u = 1 - k
+        local x = u * u * ax + 2 * u * k * mx + k * k * bx
+        local y = u * u * ay + 2 * u * k * my + k * k * by
+        rbAdd(1, x, y, 1, 1)
+        -- 绳子落在水面的影子
+        if i % 2 == 0 then rbAdd(2, x + 3, y + 4 + (wy - by) * k, 1, 1) end
+    end
+    rbFlush(vg, 2, { RGBA(P.rope), RGBA(P.shadow, 70) })
+    -- 钩子
+    Rect(vg, bx - 2, by - 2, 4, 5, P.outline)
+    Rect(vg, bx - 1, by - 1, 2, 3, P.metal)
+    Rect(vg, bx - 1, by - 1, 1, 1, P.metalHi)
+    Rect(vg, bx - 3, by + 2, 6, 2, P.outline)
+    Rect(vg, bx - 2, by + 2, 4, 1, P.metal)
 end
 
-local function DrawMarker(vg, ppm, hk)
+local function DrawMarker(vg)
     local m = World.marker
     local slot = m.slot
     if not slot then return end
@@ -1355,220 +1314,202 @@ local function DrawMarker(vg, ppm, hk)
     local t = m.t
     local on = m.inRange
     local base = on and 255 or 150
-    local rr = (FLOAT_R[slot.type] or 0.7) * ppm + ppm * 0.38
-    local p = 1 + sin(t * 3.2) * 0.04
-    -- 虚线圆环（缓慢旋转）
-    local segs = 14
-    nvgBeginPath(vg)
-    for i = 0, segs - 1 do
-        local a0 = i / segs * pi * 2 + t * 0.6
-        local a1 = a0 + pi * 2 / segs * 0.55
-        nvgMoveTo(vg, sx + cos(a0) * rr * p, sy + sin(a0) * rr * p * 0.84)
-        nvgLineTo(vg, sx + cos(a1) * rr * p, sy + sin(a1) * rr * p * 0.84)
+    local rr = (FLOAT_R[slot.type] or 0.7) * ppm_ + 6
+    local n = 28
+    local rot = floor(t * 6)
+    rbReset(2)
+    for i = 0, n - 1 do
+        if (i + rot) % 4 ~= 0 then
+            local a = i / n * TAU
+            local x, y = sx + cos(a) * rr, sy + sin(a) * rr * 0.72
+            rbAdd(1, x, y, 2, 1)
+            rbAdd(2, x, y + 1, 2, 1)
+        end
     end
-    nvgLineCap(vg, ROUND)
-    Stroke(vg, P.gold, on and 4 or 3, base)
-    local k = (t * 0.8) % 1
-    nvgBeginPath(vg)
-    nvgEllipse(vg, sx, sy, rr * (1 + 0.45 * k), rr * 0.84 * (1 + 0.45 * k))
-    Stroke(vg, P.gold, 2, base * 0.7 * (1 - k))
-    -- 下指箭头（白底金边，上下浮动）
-    local ay = sy - (1.55 + sin(t * 3.0) * 0.15) * hk - rr * 0.3
-    local s = ppm * 0.34
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, sx - s * 0.42, ay - s * 1.05)
-    nvgLineTo(vg, sx + s * 0.42, ay - s * 1.05)
-    nvgLineTo(vg, sx + s * 0.42, ay - s * 0.35)
-    nvgLineTo(vg, sx + s * 0.95, ay - s * 0.35)
-    nvgLineTo(vg, sx, ay + s * 0.6)
-    nvgLineTo(vg, sx - s * 0.95, ay - s * 0.35)
-    nvgLineTo(vg, sx - s * 0.42, ay - s * 0.35)
-    nvgClosePath(vg)
-    nvgLineJoin(vg, ROUND)
-    Stroke(vg, P.goldDeep, 5, base)
-    Fill(vg, P.foam, on and 255 or 210)
+    rbFlush(vg, 2, { RGBA(P.gold, base), RGBA(P.goldDeep, base) })
+    if on then
+        local k = (t * 0.8) % 1
+        StrokeEll(vg, sx, sy, rr * (1 + 0.4 * k), rr * 0.72 * (1 + 0.4 * k), P.gold, 200 * (1 - k))
+    end
+    local bob = floor(sin(t * 3.0) * 2 + 0.5)
+    local aw = Sprites.Size("arrow")
+    Sprites.Draw(vg, "arrow", sx - floor(aw / 2), sy - floor(rr * 0.72) - 16 + bob, false, 1, on and 255 or 200)
 end
 
--- ---------------------------------------------------------------------------
--- 12. 氛围：海鸥 / 云影 / 阳光 / 暗角
--- ---------------------------------------------------------------------------
-local function DrawGulls(vg, ppm, hk, t)
+-- ===========================================================================
+-- 11. 氛围：海鸥 / 云影 / 阳光 / 暗角
+-- ===========================================================================
+local function DrawGulls(vg)
     local r = World.raft
     for i = 0, 1 do
-        local a = t * (0.22 + i * 0.07) + i * 2.4
+        local a = t_ * (0.22 + i * 0.07) + i * 2.4
         local wx = r.x + cos(a) * (6 + i * 2)
         local wy = r.y + sin(a) * (8 + i * 1.5) + 2
-        local heading = a + pi * 0.5
         local gx, gy = World.ToScreen(wx, wy)
-        local flap = sin(t * 7 + i * 3) * 0.35
-        local span = ppm * 0.55
-        for pass = 1, 2 do
-            local x, y
-            if pass == 1 then x, y = gx + ppm * 1.4, gy + ppm * 1.6 else x, y = gx, gy - 6.0 * hk end
-            nvgSave(vg)
-            nvgTranslate(vg, x, y)
-            nvgRotate(vg, -heading + pi * 0.5)
-            nvgBeginPath(vg)
-            nvgMoveTo(vg, -span, -span * flap)
-            nvgQuadTo(vg, -span * 0.45, -span * (0.4 + flap * 0.5), 0, 0)
-            nvgQuadTo(vg, span * 0.45, -span * (0.4 + flap * 0.5), span, -span * flap)
-            nvgQuadTo(vg, span * 0.45, -span * (0.15 + flap * 0.5), 0, span * 0.18)
-            nvgQuadTo(vg, -span * 0.45, -span * (0.15 + flap * 0.5), -span, -span * flap)
-            if pass == 1 then
-                Fill(vg, P.shadow, 50)
-            else
-                Fill(vg, P.foam)
-                nvgBeginPath(vg)
-                nvgCircle(vg, 0, -span * 0.05, span * 0.16)
-                Fill(vg, P.foam)
-                nvgBeginPath(vg)
-                nvgMoveTo(vg, -span * 0.04, -span * 0.2)
-                nvgLineTo(vg, 0, -span * 0.38)
-                nvgLineTo(vg, span * 0.04, -span * 0.2)
-                Fill(vg, P.goldDeep)
-            end
-            nvgRestore(vg)
-        end
+        local up = sin(t_ * 7 + i * 3) > 0
+        local w, hh = Sprites.Size("gull_up")
+        Rect(vg, gx + floor(1.4 * ppm_) - 3, gy + floor(1.6 * ppm_), 7, 2, P.shadow, 60)
+        Sprites.Draw(vg, up and "gull_up" or "gull_down", gx - floor(w / 2), gy - floor(6 * hk_) - floor(hh / 2), false)
     end
 end
 
 local CLOUDS = { { 0, 0, 1.0 }, { 21, 17, 1.3 }, { -14, 30, 0.9 } }
 local CLOUD_TILE = 48
 
-local function DrawCloudShadows(vg, ppm, t)
+local function DrawCloudShadows(vg)
     local cam = World.cam
     for i = 1, #CLOUDS do
         local c = CLOUDS[i]
-        local wx = c[1] + t * 0.45
-        local wy = c[2] - t * 0.16
+        local wx = c[1] + t_ * 0.45
+        local wy = c[2] - t_ * 0.16
         wx = cam.x + ((wx - cam.x + CLOUD_TILE * 0.5) % CLOUD_TILE) - CLOUD_TILE * 0.5
         wy = cam.y + ((wy - cam.y + CLOUD_TILE * 0.5) % CLOUD_TILE) - CLOUD_TILE * 0.5
         local sx, sy = World.ToScreen(wx, wy)
-        local r = 4.5 * c[3] * ppm
+        local r = 4.5 * c[3] * ppm_
         if OnScreen(sx, sy, r * 2) then
             for j = 0, 1 do
                 local ox, oy, rr = j * r * 0.55, -j * r * 0.25, r * (1.2 - j * 0.35)
-                nvgBeginPath(vg)
-                nvgEllipse(vg, sx + ox, sy + oy, rr, rr * 0.7)
-                nvgFillPaint(vg, nvgRadialGradient(vg, sx + ox, sy + oy, rr * 0.2, rr,
-                    C(P.cloudShadow, 30), C(P.cloudShadow, 0)))
-                nvgFill(vg)
+                Glow(vg, sx + ox, sy + oy, rr * 0.2, rr, P.shadow, 34)
             end
         end
     end
 end
 
-local function DrawLight(vg, v)
-    -- 左上暖色阳光 + 四角淡淡的蓝色暗角
+local function DrawLight(vg)
     nvgBeginPath(vg)
-    nvgRect(vg, v.x, v.y, v.w, v.h)
-    nvgFillPaint(vg, nvgRadialGradient(vg, v.x, v.y, 0, max(v.w, v.h) * 0.75,
-        nvgRGBA(255, 244, 214, 46), nvgRGBA(255, 244, 214, 0)))
+    nvgRect(vg, 0, 0, cw_, ch_)
+    nvgFillPaint(vg, nvgRadialGradient(vg, 0, 0, 0, max(cw_, ch_) * 0.75,
+        nvgRGBA(255, 240, 200, 40), nvgRGBA(255, 240, 200, 0)))
     nvgFill(vg)
-    local cx, cy = v.x + v.w * 0.5, v.y + v.h * 0.52
-    local m = max(v.w, v.h)
+    local m = max(cw_, ch_)
     nvgBeginPath(vg)
-    nvgRect(vg, v.x, v.y, v.w, v.h)
-    nvgFillPaint(vg, nvgRadialGradient(vg, cx, cy, m * 0.45, m * 0.8, C(P.shadow, 0), C(P.shadow, 60)))
+    nvgRect(vg, 0, 0, cw_, ch_)
+    nvgFillPaint(vg, nvgRadialGradient(vg, cw_ * 0.5, ch_ * 0.52, m * 0.45, m * 0.8, RGBA(P.shadow, 0), RGBA(P.shadow, 70)))
     nvgFill(vg)
 end
 
--- ---------------------------------------------------------------------------
--- 13. 屏幕外指示：小岛方向 + 距离（徽标整体保持在安全区内）
--- ---------------------------------------------------------------------------
-local function DrawIslandHint(vg, v, ppm, t)
+-- ===========================================================================
+-- 12. 屏幕外指示：小岛方向徽标（像素）；距离文字由 UI 层叠加
+-- ===========================================================================
+local function DrawIslandHint(vg)
+    WR.hint = nil
     if not WR.showIslandHint then return end
-    local I = Config.World.island
-    local ix, iy = World.ToScreen(I.x, I.y)
-    if OnScreen(ix, iy, -I.radius * ppm * 0.5) then return end
+    local ix, iy = World.ToScreen(ISL.x, ISL.y)
+    if OnScreen(ix, iy, -ISL.radius * ppm_ * 0.5) then return end
     local rx, ry = World.ToScreen(World.raft.x, World.raft.y)
     local dx, dy = ix - rx, iy - ry
     local len = sqrt(dx * dx + dy * dy)
     if len < 1 then return end
     dx, dy = dx / len, dy / len
-    local pulse = 1 + sin(t * 4) * 0.06
-    local R = 19 * pulse
-    local m = 22 + R
-    local left, right = v.x + m, v.x + v.w - m
-    local top, bottom = v.y + v.h * 0.24, v.y + v.h * 0.72
+    local R = 9
+    local m = 12 + R
+    local left, right = m, cw_ - m
+    local top, bottom = ch_ * 0.24, ch_ * 0.72
     local tMax = 1e9
     if dx > 0 then tMax = min(tMax, (right - rx) / dx) elseif dx < 0 then tMax = min(tMax, (left - rx) / dx) end
     if dy > 0 then tMax = min(tMax, (bottom - ry) / dy) elseif dy < 0 then tMax = min(tMax, (top - ry) / dy) end
-    local px, py = rx + dx * tMax, ry + dy * tMax
-    local ax, ay = px + dx * (R + 9), py + dy * (R + 9)
+    local px, py = floor(rx + dx * tMax), floor(ry + dy * tMax)
+    local pulse = floor(sin(t_ * 4) + 0.5)
+    local ax, ay = px + dx * (R + 6 + pulse), py + dy * (R + 6 + pulse)
     local nx, ny = -dy, dx
     nvgBeginPath(vg)
-    nvgMoveTo(vg, ax, ay)
-    nvgLineTo(vg, px + dx * R + nx * 8, py + dy * R + ny * 8)
-    nvgLineTo(vg, px + dx * R - nx * 8, py + dy * R - ny * 8)
+    nvgMoveTo(vg, ax + dx, ay + dy)
+    nvgLineTo(vg, px + dx * R + nx * 6, py + dy * R + ny * 6)
+    nvgLineTo(vg, px + dx * R - nx * 6, py + dy * R - ny * 6)
     nvgClosePath(vg)
-    Fill(vg, P.gold)
+    nvgFillColor(vg, RGBA(P.goldDeep))
+    nvgFill(vg)
     nvgBeginPath(vg)
-    nvgCircle(vg, px, py, R)
-    Fill(vg, P.shallowHi)
-    Stroke(vg, P.foam, 3)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, px, py + R * 0.38, R * 0.7, R * 0.26)
-    Fill(vg, P.sand)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, px - R * 0.05, py + R * 0.35)
-    nvgQuadTo(vg, px + R * 0.1, py - R * 0.1, px - R * 0.05, py - R * 0.4)
-    Stroke(vg, P.palmTrunk, 2.5)
-    for k = -1, 1, 2 do
-        nvgBeginPath(vg)
-        nvgMoveTo(vg, px - R * 0.05, py - R * 0.4)
-        nvgQuadTo(vg, px + k * R * 0.3, py - R * 0.7, px + k * R * 0.58, py - R * 0.25)
-        Stroke(vg, P.palmLeafDark, 3.5)
-    end
-    nvgBeginPath(vg)
-    nvgCircle(vg, px, py, R)
-    Stroke(vg, P.goldDeep, 1.5, 200)
+    nvgMoveTo(vg, ax - dx, ay - dy)
+    nvgLineTo(vg, px + dx * (R - 1) + nx * 4, py + dy * (R - 1) + ny * 4)
+    nvgLineTo(vg, px + dx * (R - 1) - nx * 4, py + dy * (R - 1) - ny * 4)
+    nvgClosePath(vg)
+    nvgFillColor(vg, RGBA(P.gold))
+    nvgFill(vg)
+    Ell(vg, px, py, R + 2, R + 2, P.outline)
+    Ell(vg, px, py, R + 1, R + 1, P.foam)
+    Ell(vg, px, py, R - 1, R - 1, P.shallow)
+    Rect(vg, px - 6, py + 2, 13, 3, P.sand)
+    Rect(vg, px - 5, py + 4, 11, 1, P.sandWet)
+    Rect(vg, px, py - 4, 1, 7, P.palmTrunk)
+    Rect(vg, px - 4, py - 5, 4, 1, P.palmLeafDark)
+    Rect(vg, px + 1, py - 5, 4, 1, P.palmLeafDark)
+    Rect(vg, px - 2, py - 6, 5, 1, P.palmLeaf)
+    Rect(vg, px - 5, py - 4, 1, 1, P.palmLeafDark)
+    Rect(vg, px + 5, py - 4, 1, 1, P.palmLeafDark)
     local dist = max(0, floor(World.islandDist - Config.World.reachDist + 0.5))
+    WR.hint = { x = px, y = (dy > 0.5) and (py - R - 8) or (py + R + 8), dist = dist }
+end
+
+-- ---------------------------------------------------------------------------
+-- 总入口：在像素画布上画整个世界（w×h 画布像素，原点 0,0）
+-- ---------------------------------------------------------------------------
+function WR.DrawWorld(vg, w, h)
+    World.SetView(0, 0, w, h)
+    cw_, ch_ = w, h
+    ppm_ = World.view.ppm
+    hk_ = Config.View.heightK * ppm_
+    t_ = World.time
+    WR.handX, WR.handY = nil, nil
+    DrawOcean(vg)
+    DrawSeaLife(vg)
+    DrawIsland(vg)
+    DrawWaterMarks(vg)
+    for i, rk in ipairs(Config.World.rocks) do DrawRock(vg, rk, i) end
+    for i, wk in ipairs(Config.World.wrecks) do DrawWreck(vg, wk, i) end
+    DrawWakeAndSplash(vg)
+    DrawDebris(vg)
+    DrawRaft(vg)
+    DrawHook(vg)
+    DrawMarker(vg)
+    DrawGulls(vg)
+    DrawCloudShadows(vg)
+    DrawLight(vg)
+    DrawIslandHint(vg)
+end
+
+--- UI 层叠加（清晰文字）：小岛距离
+function WR.DrawOverlay(vg)
+    local hint = WR.hint
+    if not hint then return end
+    local u = World.ui
+    local x, y = u.ox + (hint.x + 0.5) * u.s, u.oy + hint.y * u.s
     local face = (UI.Theme and UI.Theme.FontFace) and UI.Theme.FontFace("sans", "bold") or "sans"
     nvgFontFace(vg, face)
     nvgFontSize(vg, 13)
     nvgTextAlign(vg, ALIGN_CENTER + ALIGN_MIDDLE)
-    local ty = py + R + 12
-    if dy > 0.5 then ty = py - R - 12 end
-    nvgFillColor(vg, nvgRGBA(8, 40, 80, 220))
-    nvgText(vg, px + 1, ty + 1.5, dist .. "m")
-    nvgFillColor(vg, C(P.foam))
-    nvgText(vg, px, ty, dist .. "m")
+    nvgFillColor(vg, RGBA(P.outline, 230))
+    nvgText(vg, x + 1, y + 1.5, hint.dist .. "m")
+    nvgFillColor(vg, RGBA(P.foam))
+    nvgText(vg, x, y, hint.dist .. "m")
 end
 
--- ---------------------------------------------------------------------------
--- 总入口
--- ---------------------------------------------------------------------------
+--- 画布倍率（与 PixelCanvas.PickK 一致）
+local function PickK(physW, physH)
+    local target = Config.View.pixelTarget or 300
+    return max(2, floor(min(physW, physH) / target + 0.5))
+end
+
+--- 兜底：没有像素画布（单测 / 渲染目标不可用）时直接在 UI 上下文里放大绘制
 function WR.Draw(vg, l)
-    World.SetView(l.x, l.y, l.w, l.h)
-    local v = World.view
-    local ppm = v.ppm
-    local hk = Config.View.heightK * ppm
-    local t = World.time
-    WR.drawCount = 0
-    WR.handX, WR.handY = nil, nil
+    local physW = (graphics and graphics:GetWidth()) or l.w
+    local physH = (graphics and graphics:GetHeight()) or l.h
+    local k = PickK(physW, physH)
+    local s = k * l.w / max(1, physW)
+    local w, h = math.ceil(l.w / s), math.ceil(l.h / s)
+    World.ui.ox, World.ui.oy, World.ui.s = l.x, l.y, s
     nvgSave(vg)
     nvgScissor(vg, l.x, l.y, l.w, l.h)
-    DrawOcean(vg, v)
-    DrawSeaLife(vg, ppm, t)
-    DrawIsland(vg, ppm, hk, t)
-    DrawWaterMarks(vg, ppm, t)
-    for i, rk in ipairs(Config.World.rocks) do DrawRock(vg, rk, ppm, hk, t, i) end
-    for i, w in ipairs(Config.World.wrecks) do DrawWreck(vg, w, ppm, hk, t, i) end
-    DrawWakeAndSplash(vg, ppm)
-    DrawDebris(vg, ppm, hk, t)
-    DrawRaft(vg, ppm, hk, t)
-    DrawHook(vg, ppm)
-    DrawMarker(vg, ppm, hk)
-    DrawGulls(vg, ppm, hk, t)
-    DrawCloudShadows(vg, ppm, t)
-    DrawLight(vg, v)
-    DrawIslandHint(vg, v, ppm, t)
+    nvgTranslate(vg, l.x, l.y)
+    nvgScale(vg, s, s)
+    WR.DrawWorld(vg, w, h)
     nvgRestore(vg)
+    WR.DrawOverlay(vg)
 end
 
 -- ---------------------------------------------------------------------------
 -- 全屏世界视图控件（放在 UI 根节点第一个子节点，位于 HUD 之下）
+-- 有像素画布时：世界已由画布画好，这里只登记 画布像素 → UI 像素 的映射并叠加文字
 -- ---------------------------------------------------------------------------
 local WorldView = UI.Widget:Extend("SeaWorldView")
 
@@ -1582,7 +1523,14 @@ function WorldView:Init(props)
 end
 
 function WorldView:Render(nvg)
-    WR.Draw(nvg, self:GetAbsoluteLayout())
+    local l = self:GetAbsoluteLayout()
+    local c = WR.canvas
+    if c and c.physW and c.physW > 0 then
+        World.ui.ox, World.ui.oy, World.ui.s = l.x, l.y, c.k * l.w / c.physW
+        WR.DrawOverlay(nvg)
+    else
+        WR.Draw(nvg, l)
+    end
 end
 
 WR.View = WorldView

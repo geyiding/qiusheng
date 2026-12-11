@@ -4,13 +4,15 @@
 const fs = require('fs');
 const { chromium } = require('playwright');
 
-const [, , input, output, scaleArg] = process.argv;
+const [, , input, output, scaleArg, modeArg] = process.argv;
+const pixel = modeArg === 'pixel';
 const data = JSON.parse(fs.readFileSync(input, 'utf8'));
 const scale = Number(scaleArg || 2);
 
 const replayer = function (data) {
   const cv = document.createElement('canvas');
-  const S = window.__scale;
+  const PIX = window.__pixel;
+  const S = PIX ? 4 : window.__scale;   // 像素模式：4×4 超采样后取像素中心点 = 无抗锯齿光栅化
   cv.width = data.w * S; cv.height = data.h * S;
   cv.style.width = data.w + 'px'; cv.style.height = data.h + 'px';
   document.body.style.margin = '0';
@@ -90,8 +92,29 @@ const replayer = function (data) {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: data.w, height: data.h }, deviceScaleFactor: 1 });
   await page.setContent('<html><body></body></html>');
-  await page.evaluate((s) => { window.__scale = s; }, scale);
+  await page.evaluate(([s, p]) => { window.__scale = s; window.__pixel = p; }, [scale, pixel]);
   await page.evaluate(replayer, data);
+  if (pixel) {
+    // 取每个 4×4 块的中心采样 → 低分辨率硬边像素图 → 最近邻放大 scale 倍
+    await page.evaluate((k) => {
+      const src = document.querySelector('canvas');
+      const w = src.width / 4, h = src.height / 4;
+      const sd = src.getContext('2d').getImageData(0, 0, src.width, src.height).data;
+      const out = document.createElement('canvas');
+      out.width = w * k; out.height = h * k;
+      const og = out.getContext('2d');
+      const od = og.createImageData(w * k, h * k);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const si = ((y * 4 + 2) * src.width + (x * 4 + 2)) * 4;
+        for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) {
+          const oi = ((y * k + dy) * w * k + (x * k + dx)) * 4;
+          od.data[oi] = sd[si]; od.data[oi + 1] = sd[si + 1]; od.data[oi + 2] = sd[si + 2]; od.data[oi + 3] = 255;
+        }
+      }
+      og.putImageData(od, 0, 0);
+      src.remove(); document.body.appendChild(out);
+    }, scale);
+  }
   const el = await page.$('canvas');
   const buf = await page.evaluate(() => document.querySelector('canvas').toDataURL('image/png'));
   fs.writeFileSync(output, Buffer.from(buf.split(',')[1], 'base64'));

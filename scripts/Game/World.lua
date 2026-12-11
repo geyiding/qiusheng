@@ -10,13 +10,14 @@
 --   World.TrySalvage()              -> ok, reason   （reason: "busy" / "far"）
 --   World.HasTargetInRange()        打捞按钮是否发光
 --   World.IsBusy()                  是否正在抛钩
---   World.SetView(x, y, w, h)       渲染层每帧告知视口（基准像素）
---   World.ToScreen(wx, wy, h)       世界坐标（+高度）→ 屏幕基准像素
+--   World.SetView(x, y, w, h)       渲染层每帧告知视口（像素画布的像素）
+--   World.ToScreen(wx, wy, h)       世界坐标（+高度）→ 画布像素（整数）
+--   World.ToUI(wx, wy, h)           世界坐标 → UI 基准像素（HUD 飞入动效用）
 --   World.EnsureDebrisType(t)       保证附近有某类漂流物（任务引导用）
 -- 回调（由 main 赋值）：
 --   World.onThrow()                 抛出钩子
 --   World.onSplash(wx, wy)          钩子落水
---   World.onSalvaged(type, sx, sy)  收回到木筏（屏幕坐标，用于资源飞入动效）
+--   World.onSalvaged(type, sx, sy)  收回到木筏（UI 基准像素，用于资源飞入动效）
 -- ============================================================================
 
 local Config = require("Game/Config")
@@ -292,7 +293,7 @@ local function UpdateHook(dt)
         h.x, h.y, h.h = slot.x, slot.y, 0.25 * e
         if k >= 1 then
             local t = slot.type
-            local sx, sy = World.ToScreen(slot.x, slot.y, 0.3)
+            local sx, sy = World.ToUI(slot.x, slot.y, 0.3)
             SpawnSplash(slot.x, slot.y, 0.6)
             h.state, h.slot, h.cooldown = "idle", nil, S.cooldown
             World.raft.throwFace = nil
@@ -412,15 +413,29 @@ end
 function World.SetView(x, y, w, h)
     local v = World.view
     v.x, v.y, v.w, v.h = x, y, w, h
-    v.ppm = math.max(1, math.min(w, h)) / Config.View.metersAcross
+    -- 像素画布：每米取整数像素，静物之间的相对位置逐帧不抖
+    v.ppm = math.max(1, math.floor(math.max(1, math.min(w, h)) / Config.View.metersAcross + 0.5))
 end
 
---- 世界坐标 → 屏幕基准像素（h = 离水面高度，米；2.5D 向上偏移）
+--- 世界坐标 → 画布像素（整数；h = 离水面高度，米；2.5D 向上偏移）
+--- 镜头先吸附到整像素再相减：镜头平滑移动时整片世界一起按整像素平移，不会各自抖动
 function World.ToScreen(wx, wy, h)
     local v = World.view
-    local sx = v.x + v.w * 0.5 + (wx - World.cam.x) * v.ppm
-    local sy = v.y + v.h * Config.View.focusY - (wy - World.cam.y) * v.ppm - (h or 0) * v.ppm * Config.View.heightK
+    local ppm = v.ppm
+    local floor = math.floor
+    local sx = v.x + floor(v.w * 0.5) + floor(wx * ppm + 0.5) - floor(World.cam.x * ppm + 0.5)
+    local sy = v.y + floor(v.h * Config.View.focusY) - floor(wy * ppm + 0.5) + floor(World.cam.y * ppm + 0.5)
+        - floor((h or 0) * ppm * Config.View.heightK + 0.5)
     return sx, sy
+end
+
+--- 画布像素 → UI 基准像素的映射（由 WorldRender 每帧设置）：ui = ox + px × s
+World.ui = { ox = 0, oy = 0, s = 1 }
+
+function World.ToUI(wx, wy, h)
+    local sx, sy = World.ToScreen(wx, wy, h)
+    local u = World.ui
+    return u.ox + sx * u.s, u.oy + sy * u.s
 end
 
 --- 屏幕可见的世界范围（米），供渲染裁剪：left, right, bottom, top

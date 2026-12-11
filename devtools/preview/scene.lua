@@ -3,8 +3,9 @@
 -- 由 devtools/preview/render.py 调用；不依赖引擎，复用 tests/stubs 的桩。
 -- 参数（全局变量，由 render.py 注入）：
 --   PREVIEW_W, PREVIEW_H   逻辑分辨率（默认 390×844）
---   PREVIEW_SCENE          "sea" | "island" | "salvage"
+--   PREVIEW_SCENE          "sea" | "island" | "salvage" | "sprites" | "avatar"
 --   PREVIEW_OUT            输出 JSON 路径
+--   PREVIEW_PIXEL          true = 按真机像素画布尺寸记录（逻辑尺寸 × PREVIEW_DPR / k），配合 replay 的 pixel 模式
 -- ============================================================================
 
 package.path = "scripts/?.lua;tests/?.lua;" .. package.path
@@ -54,18 +55,47 @@ local VG = {}
 local callsBefore = Stub.nvgCalls
 Stub.record = {}
 UIStub.Layout(UIStub.root, 0, 0, W, H)
+local OW, OH = W, H
+if PREVIEW_PIXEL then
+    local dpr = PREVIEW_DPR or 3
+    local physW, physH = W * dpr, H * dpr
+    local k = math.max(2, math.floor(math.min(physW, physH) / Config.View.pixelTarget + 0.5))
+    OW, OH = math.ceil(physW / k), math.ceil(physH / k)
+end
 if scene == "avatar" then
     -- 只画主角头像（检查 Icons.heroine）
     local Icons = require("Game/Icons")
-    nvgBeginPath(VG) nvgRect(VG, 0, 0, W, H) nvgFillColor(VG, nvgRGBA(12, 36, 66, 255)) nvgFill(VG)
-    Icons.Draw(VG, "heroine", 20, 20, W - 40, W - 40, 1)
-    Icons.Draw(VG, "heroine", 20, W, 52, 52, 1)
+    nvgBeginPath(VG) nvgRect(VG, 0, 0, OW, OH) nvgFillColor(VG, nvgRGBA(12, 36, 66, 255)) nvgFill(VG)
+    Icons.Draw(VG, "heroine", 20, 20, OW - 40, OW - 40, 1)
+    Icons.Draw(VG, "heroine", 20, OW, 52, 52, 1)
+elseif scene == "sprites" then
+    -- 精灵表：逐个排开（像素模式下看清每个像素）
+    local Sprites = require("Game/Sprites")
+    nvgBeginPath(VG) nvgRect(VG, 0, 0, OW, OH) nvgFillColor(VG, nvgRGBA(232, 192, 104, 255)) nvgFill(VG)
+    local x, y = 4, 4
+    for _, name in ipairs({ "girl_front", "girl_back", "cat", "cat_blink", "gull_up", "gull_down", "arrow", "arm_down", "arm_up", "arm_pull", "ribbon_a" }) do
+        local w, h = Sprites.Size(name)
+        if x + w > OW - 4 then x, y = 4, y + 34 end
+        Sprites.Draw(VG, name, x, y, false)
+        x = x + w + 4
+    end
 else
-if PREVIEW_CAM_DY then World.cam.y = World.cam.y + PREVIEW_CAM_DY end   -- 构图：镜头上移
-WR.Draw(VG, { x = 0, y = 0, w = W, h = H })
+    if PREVIEW_CAM_DY then World.cam.y = World.cam.y + PREVIEW_CAM_DY end   -- 构图：镜头上移
+    if PREVIEW_PIXEL then
+        WR.DrawWorld(VG, OW, OH)
+    else
+        WR.Draw(VG, { x = 0, y = 0, w = W, h = H })
+    end
 end
 local rec = Stub.record
 Stub.record = nil
+local fills, prims = 0, 0
+for i = 1, #rec do
+    local n = rec[i][1]
+    if n == "nvgFill" or n == "nvgStroke" then fills = fills + 1
+    elseif n == "nvgRect" or n == "nvgMoveTo" or n == "nvgLineTo" or n == "nvgEllipse" or n == "nvgQuadTo" or n == "nvgRoundedRect" or n == "nvgCircle" then prims = prims + 1 end
+end
+print(string.format("draw batches (fill+stroke) = %d, path primitives = %d", fills, prims))
 
 -- ---------------------------------------------------------------------------
 -- 极简 JSON 编码
@@ -100,10 +130,10 @@ local function Enc(v, out)
 end
 
 local out = {}
-out[#out + 1] = string.format('{"w":%d,"h":%d,"calls":', W, H)
+out[#out + 1] = string.format('{"w":%d,"h":%d,"calls":', OW, OH)
 Enc(rec, out)
 out[#out + 1] = "}"
 local f = assert(io.open(PREVIEW_OUT or "preview.json", "w"))
 f:write(table.concat(out))
 f:close()
-print(string.format("recorded %d nvg calls, %d incl. colors/paints (%s, %dx%d, quest %d)", #rec, Stub.nvgCalls - callsBefore, scene, W, H, State.data.quest))
+print(string.format("recorded %d nvg calls, %d incl. colors/paints (%s, %dx%d, quest %d)", #rec, Stub.nvgCalls - callsBefore, scene, OW, OH, State.data.quest))

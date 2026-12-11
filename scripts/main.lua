@@ -6,7 +6,9 @@
 --   Game/Config       全部数值、调色板、文案（数据驱动）
 --   Game/State        玩家数据 + 任务 + 事件总线（纯 Lua）
 --   Game/World        2D 海面世界逻辑：木筏、漂流物、打捞、镜头（纯 Lua）
---   Game/WorldRender  NanoVG 绘制世界（全屏控件，位于 HUD 之下）
+--   Game/WorldRender  像素画绘制世界（画在 PixelCanvas 低分辨率画布上，位于 HUD 之下）
+--   Game/PixelCanvas  低分辨率渲染目标 + 整数倍最近邻上屏（像素画的“像素感”来源）
+--   Game/Sprites      手点像素精灵（主角、小猫、海鸥…）
 --   Game/Hud          HUD / 弹窗 / 标题页
 --   Game/Widgets      自定义控件：属性条、摇杆、圆按钮、特效层
 --   Game/Icons        程序化图标
@@ -21,8 +23,10 @@ local WorldRender = require("Game/WorldRender")
 local Hud = require("Game/Hud")
 local Audio = require("Game/Audio")
 local Prefs = require("Game/Prefs")
+local PixelCanvas = require("Game/PixelCanvas")
 
 local scene_ = nil
+local canvas_ = nil
 local guideTimer_ = 0
 
 -- ---------------------------------------------------------------------------
@@ -47,7 +51,7 @@ function Start()
 
     Prefs.Load()
 
-    -- 场景只用于挂音源（2D 世界全部由 NanoVG 绘制，不需要相机/视口）
+    -- 场景只用于挂音源（世界由 NanoVG 画在像素画布上；画布自带一个只显示画面的正交视口）
     scene_ = Scene()
     Audio.Init(scene_)
 
@@ -59,6 +63,17 @@ function Start()
         scale = UI.Scale.DEFAULT,
     })
     print("[main] UI ready, screen=" .. graphics:GetWidth() .. "x" .. graphics:GetHeight() .. " dpr=" .. tostring(graphics:GetDPR()))
+
+    -- 像素画布：失败（如渲染目标不可用）时 WorldView 退回到 UI 上下文里放大绘制，玩法不受影响
+    local ok, c = pcall(PixelCanvas.New)
+    if ok and c then
+        canvas_ = c
+        WorldRender.canvas = c
+        SubscribeToEvent(c.low, "NanoVGRender", "HandleWorldDraw")
+        SubscribeToEvent(c.screen, "NanoVGRender", "HandleWorldPresent")
+    else
+        print("[main] PixelCanvas unavailable, fallback to UI draw: " .. tostring(c))
+    end
 
     World.Init()
     World.onThrow = function() Audio.Play("throw") end
@@ -102,6 +117,25 @@ function HandleUpdate(eventType, eventData)
     Hud.Update(dt)
 end
 
+--- 像素画布：先在低分辨率渲染目标上画世界
+function HandleWorldDraw()
+    local c = canvas_
+    if not c then return end
+    c:Begin()
+    WorldRender.DrawWorld(c.low, c.width, c.height)
+    c:Finish()
+end
+
+--- 像素画布上屏（画面由全屏四边形最近邻采样显示）
+function HandleWorldPresent()
+    if canvas_ then canvas_:Present() end
+end
+
 function Stop()
+    if canvas_ then
+        canvas_:Dispose()
+        canvas_ = nil
+        WorldRender.canvas = nil
+    end
     UI.Shutdown()
 end

@@ -261,6 +261,68 @@ end
 Check(UIStub.log.setRoot == 1, "SetRoot called exactly once")
 Check(UIStub.log.clearChildren == 0 and UIStub.log.destroy == 0, "no ClearChildren/Destroy at runtime")
 
+-- ---------------------------------------------------------------------------
+-- 9. 像素画布路径：PixelCanvas（渲染目标桩）→ WR.DrawWorld → Present；多种物理分辨率
+-- ---------------------------------------------------------------------------
+do
+    local CS = require("stubs/canvas_stub")
+    package.loaded["Game/PixelCanvas"] = nil
+    local PixelCanvas = require("Game/PixelCanvas")
+    for _, sz in ipairs({ { 1170, 2532 }, { 1080, 2400 }, { 750, 1334 }, { 2560, 1440 }, { 1280, 720 }, { 640, 1136 } }) do
+        Stub.SetScreen(sz[1], sz[2])
+        local c = PixelCanvas.New()
+        Check(c.k >= 2, "canvas k >= 2 @" .. sz[1])
+        Check(c.width * c.k >= sz[1] and (c.width - 1) * c.k < sz[1], "canvas width covers screen @" .. sz[1])
+        Check(math.min(c.width, c.height) >= 200 and math.min(c.width, c.height) <= 400, "canvas density 200~400 px @" .. sz[1] .. " (" .. c.width .. "x" .. c.height .. ")")
+        for _ = 1, 3 do
+            Frames(2)
+            c:Begin()
+            local before = Stub.nvgCalls
+            WR.DrawWorld(c.low, c.width, c.height)
+            c:Finish()
+            c:Present()
+            Check(Stub.nvgCalls > before, "world drawn on canvas @" .. sz[1])
+        end
+        Check(World.view.ppm == math.floor(math.min(c.width, c.height) / Config.View.metersAcross + 0.5), "integer ppm @" .. sz[1])
+        -- 画布像素 → UI 像素：WorldView 有画布时只叠加文字并登记映射
+        WR.canvas = c
+        UIStub.Layout(UIStub.root, 0, 0, sz[1] / 2, sz[2] / 2)
+        UIStub.RenderAll(VG)
+        Check(math.abs(World.ui.s - c.k / 2) < 1e-6, "ui mapping scale @" .. sz[1])
+        local ux, uy = World.ToUI(World.raft.x, World.raft.y)
+        Check(ux > 0 and ux < sz[1] / 2 and uy > 0 and uy < sz[2] / 2, "raft maps inside UI @" .. sz[1])
+        WR.canvas = nil
+        c:Dispose()
+        c:Dispose()   -- 幂等
+    end
+    -- 小岛方向徽标 → UI 文字
+    WR.showIslandHint = true
+    local c = PixelCanvas.New()
+    WR.canvas = c
+    c:Begin(); WR.DrawWorld(c.low, c.width, c.height); c:Finish()
+    Check(WR.hint ~= nil and WR.hint.dist >= 0, "island hint computed on canvas")
+    UIStub.RenderAll(VG)
+    WR.canvas = nil
+    c:Dispose()
+    Stub.SetScreen(390, 844)
+    Check(#CS.textures >= 7, "render targets created")
+    package.loaded["Game/PixelCanvas"] = nil
+end
+
+-- 像素精灵：全部可画、镜像 / 放大不报错
+do
+    local Sprites = require("Game/Sprites")
+    local n = 0
+    for name in pairs(Sprites.DEFS) do
+        Sprites.Draw(VG, name, 10, 10, false)
+        Sprites.Draw(VG, name, 10, 10, true, 3, 128)
+        n = n + 1
+    end
+    Check(n >= 12, "sprite count " .. n)
+    local w, h = Sprites.Size("girl_front")
+    Check(w == 16 and h == 28, "girl sprite 16x28")
+end
+
 Stop()
 print(string.format("ALL PASS · %d checks · %d frames · %d nvg calls · %d toasts",
     passed, frames, Stub.nvgCalls, #UIStub.log.toasts))

@@ -484,102 +484,19 @@ local function speaker(vg, cx, cy, s)
     end
 end
 
--- 主角头像（与 WorldRender 里的草帽少女同一套造型/配色）
+-- 主角头像：直接用世界里的像素精灵（Game/Sprites girl_bust）放大，保证 HUD 与场景同一造型
 local function heroine(vg, cx, cy, s)
-    local P = require("Game/Config").Palette
-    local function F(c, a) nvgFillColor(vg, C(c[1], c[2], c[3], a or 255)) nvgFill(vg) end
-    -- 背景：海天渐变圆
+    local Config = require("Game/Config")
+    local Sprites = require("Game/Sprites")
+    local P = Config.Palette
     nvgBeginPath(vg)
     nvgCircle(vg, cx, cy, s * 0.5)
     nvgFillPaint(vg, nvgLinearGradient(vg, cx, cy - s * 0.5, cx, cy + s * 0.5,
-        C(150, 220, 246, 255), C(P.seaBase[1], P.seaBase[2], P.seaBase[3], 255)))
+        C(P.seaLight[1], P.seaLight[2], P.seaLight[3], 255), C(P.sea[1], P.sea[2], P.sea[3], 255)))
     nvgFill(vg)
-    local u = s * 0.05
-    local hx, hy = cx, cy + s * 0.02
-    -- 肩 + 水手领
-    nvgBeginPath(vg)
-    nvgEllipse(vg, hx, hy + 7.4 * u, 5.4 * u, 2.6 * u)
-    F(P.shirt)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 3.0 * u, hy + 5.2 * u)
-    nvgLineTo(vg, hx + 3.0 * u, hy + 5.2 * u)
-    nvgLineTo(vg, hx, hy + 8.4 * u)
-    nvgClosePath(vg)
-    F(P.navy)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 1.0 * u, hy + 6.4 * u)
-    nvgLineTo(vg, hx + 1.0 * u, hy + 6.4 * u)
-    nvgLineTo(vg, hx, hy + 8.2 * u)
-    nvgClosePath(vg)
-    F(P.scarf)
-    -- 头发（后）
-    nvgBeginPath(vg)
-    nvgEllipse(vg, hx, hy - 0.4 * u, 5.6 * u, 6.0 * u)
-    nvgRoundedRect(vg, hx - 5.4 * u, hy - 0.4 * u, 10.8 * u, 5.4 * u, 2.2 * u)
-    F(P.hair)
-    -- 脸
-    nvgBeginPath(vg)
-    nvgEllipse(vg, hx, hy + 0.6 * u, 4.4 * u, 4.3 * u)
-    F(P.skin)
-    -- 刘海
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 4.8 * u, hy + 0.8 * u)
-    nvgQuadTo(vg, hx - 4.6 * u, hy - 4.4 * u, hx, hy - 4.4 * u)
-    nvgQuadTo(vg, hx + 4.6 * u, hy - 4.4 * u, hx + 4.8 * u, hy + 0.8 * u)
-    nvgLineTo(vg, hx + 3.4 * u, hy - 1.2 * u)
-    nvgLineTo(vg, hx + 2.0 * u, hy - 0.4 * u)
-    nvgLineTo(vg, hx + 0.8 * u, hy - 1.6 * u)
-    nvgLineTo(vg, hx - 0.6 * u, hy - 0.6 * u)
-    nvgLineTo(vg, hx - 2.0 * u, hy - 1.5 * u)
-    nvgLineTo(vg, hx - 3.4 * u, hy - 0.5 * u)
-    nvgClosePath(vg)
-    F(P.hair)
-    -- 眼睛 + 高光 + 腮红 + 嘴
-    nvgBeginPath(vg)
-    nvgEllipse(vg, hx - 1.7 * u, hy + 1.2 * u, 0.75 * u, 1.05 * u)
-    nvgEllipse(vg, hx + 1.7 * u, hy + 1.2 * u, 0.75 * u, 1.05 * u)
-    F(P.eye)
-    nvgBeginPath(vg)
-    nvgCircle(vg, hx - 1.95 * u, hy + 0.8 * u, 0.3 * u)
-    nvgCircle(vg, hx + 1.45 * u, hy + 0.8 * u, 0.3 * u)
-    F(P.foam)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, hx - 3.0 * u, hy + 2.8 * u, 0.9 * u, 0.45 * u)
-    nvgEllipse(vg, hx + 3.0 * u, hy + 2.8 * u, 0.9 * u, 0.45 * u)
-    F(P.blush, 150)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 0.6 * u, hy + 3.3 * u)
-    nvgQuadTo(vg, hx, hy + 3.9 * u, hx + 0.6 * u, hy + 3.3 * u)
-    nvgStrokeColor(vg, C(P.eye[1], P.eye[2], P.eye[3], 220))
-    nvgStrokeWidth(vg, math.max(1, 0.35 * u))
-    nvgStroke(vg)
-    -- 草帽
-    local by = hy - 3.6 * u
-    nvgBeginPath(vg)
-    nvgEllipse(vg, hx, by + 0.4 * u, 8.6 * u, 2.6 * u)
-    F(P.hatShade)
-    nvgBeginPath(vg)
-    nvgEllipse(vg, hx, by, 8.6 * u, 2.4 * u)
-    F(P.hat)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 4.4 * u, by)
-    nvgQuadTo(vg, hx - 4.4 * u, by - 4.6 * u, hx, by - 4.6 * u)
-    nvgQuadTo(vg, hx + 4.4 * u, by - 4.6 * u, hx + 4.4 * u, by)
-    nvgQuadTo(vg, hx, by + 1.2 * u, hx - 4.4 * u, by)
-    F(P.hat)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 4.4 * u, by - 0.3 * u)
-    nvgQuadTo(vg, hx, by + 1.0 * u, hx + 4.4 * u, by - 0.3 * u)
-    nvgLineTo(vg, hx + 4.3 * u, by - 1.5 * u)
-    nvgQuadTo(vg, hx, by - 0.2 * u, hx - 4.3 * u, by - 1.5 * u)
-    nvgClosePath(vg)
-    F(P.hatBand)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, hx - 3.0 * u, by - 2.8 * u)
-    nvgQuadTo(vg, hx - 2.2 * u, by - 4.0 * u, hx - 0.4 * u, by - 4.1 * u)
-    nvgStrokeColor(vg, C(255, 255, 255, 150))
-    nvgStrokeWidth(vg, math.max(1, 0.6 * u))
-    nvgStroke(vg)
+    local w, h = Sprites.Size("girl_bust")
+    local cell = s * 0.84 / h
+    Sprites.Draw(vg, "girl_bust", cx - w * cell * 0.5, cy - h * cell * 0.5 + s * 0.02, false, cell)
 end
 
 local DRAW = {
