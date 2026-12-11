@@ -425,7 +425,7 @@ function UIKit.TabBar(labels, onSelect, height)
         local slice = NineSlice({ preset = (i == 1) and "tab_on" or "tab_off" })
         local lbl = UI.Label({
             text = text,
-            fontSize = 14,
+            fontSize = 16,
             fontColor = (i == 1) and Config.UIColor.ink or Config.UIColor.text,
             fontWeight = "bold",
             textAlign = "center",
@@ -433,7 +433,7 @@ function UIKit.TabBar(labels, onSelect, height)
             pointerEvents = "none",
         })
         local tab = UI.Panel({
-            flexGrow = 1, flexBasis = 0, flexShrink = 1, height = height or 34,
+            flexGrow = 1, flexBasis = 0, flexShrink = 1, height = height or 38,
             flexDirection = "row", alignItems = "center", justifyContent = "center",
             onClick = function(_, e)
                 if e and e.StopPropagation then e:StopPropagation() end
@@ -445,7 +445,7 @@ function UIKit.TabBar(labels, onSelect, height)
         rowChildren[#rowChildren + 1] = tab
     end
     local bar = UI.Panel({
-        width = "100%", height = height or 34, flexShrink = 0,
+        width = "100%", height = height or 38, flexShrink = 0,
         flexDirection = "row", gap = 6,
         children = rowChildren,
     })

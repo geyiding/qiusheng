@@ -169,7 +169,7 @@ local function MakePopup(name, titleText, body, opts)
     if not opts.noClose then children[#children + 1] = closeBtn end
 
     local card = UI.Panel({
-        width = U.popupWidth, maxWidth = 420,
+        width = U.popupWidth, maxWidth = 480,
         height = opts.height,
         paddingHorizontal = 22, paddingTop = 18, paddingBottom = 20,
         flexDirection = "column", alignItems = "stretch", gap = opts.gap or 8,
@@ -206,7 +206,7 @@ local function MakePureGrid(cols, rows, onCellClick)
         for c = 1, cols do
             local idx = (r - 1) * cols + c
             local bg = UIKit.NineSlice({ preset = "cell" })
-            local icon = Widgets.Icon({ kind = "wood", size = 44 })
+            local icon = Widgets.Icon({ kind = "wood", size = 52 })
             local count = Text("", 12, UC.text, true, true, { position = "absolute", right = 5, bottom = 3 })
             local lock = Widgets.Icon({ kind = "lock", size = 18, visible = false })
             local lockWrap = UI.Panel({
@@ -356,9 +356,9 @@ local function BuildBag()
         bag_.tabBar:SetActive(idx)
         Audio.Play("click")
         RefreshBag()
-    end, 32)
+    end, 38)
 
-    bag_.capLbl = Text("容量 0/16", 12, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 18, flexShrink = 0 })
+    bag_.capLbl = Text("容量 0/16", 14, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 20, flexShrink = 0 })
 
     local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
         local realIdx = (bag_.page - 1) * bag_.pageSize + slotIdx
@@ -379,10 +379,10 @@ local function BuildBag()
     )
 
     bag_.dIcon = Widgets.Icon({ kind = "wood", size = 62 })
-    bag_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 24, overflow = "hidden" })
-    bag_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 18, whiteSpace = "normal", lineHeight = 1.25 })
+    bag_.dName = Text("", 18, UC.ink, true, false, { width = "100%", height = 28, overflow = "hidden" })
+    bag_.dDesc = Text("", 15, UC.inkDim, false, false, { width = "100%", minHeight = 22, whiteSpace = "normal", lineHeight = 1.3 })
     bag_.actBtn = UIKit.Button({
-        text = "食用", variant = "gold", width = 82, height = 38, fontSize = 15,
+        text = "食用", variant = "gold", width = 88, height = 42, fontSize = 16,
         onClick = function()
             local cur = bag_.entries[bag_.selIdx]
             if not cur then return end
@@ -446,7 +446,7 @@ local function BuildBag()
     })
 
     MakePopup("bag", "背包", { bag_.tabBar, bag_.capLbl, gridPanel, bag_.pageBar, UIKit.Divider(), detailDock }, {
-        height = 560,
+        height = 640,
         gap = 6,
         onOpen = RefreshBag,
     })
@@ -561,9 +561,9 @@ local function BuildBuild()
         build_.tabBar:SetActive(idx)
         Audio.Play("click")
         RefreshBuild()
-    end, 32)
+    end, 38)
 
-    build_.infoLbl = Text("木筏 9格 · 舒适 0", 12, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 18, flexShrink = 0 })
+    build_.infoLbl = Text("木筏 9格 · 舒适 0", 14, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 20, flexShrink = 0 })
 
     local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
         local realIdx = (build_.page - 1) * build_.pageSize + slotIdx
@@ -584,10 +584,10 @@ local function BuildBuild()
     )
 
     build_.dIcon = Widgets.Icon({ kind = "foundation", size = 62 })
-    build_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 24, overflow = "hidden" })
-    build_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 18, whiteSpace = "normal", lineHeight = 1.25 })
+    build_.dName = Text("", 18, UC.ink, true, false, { width = "100%", height = 28, overflow = "hidden" })
+    build_.dDesc = Text("", 15, UC.inkDim, false, false, { width = "100%", minHeight = 22, whiteSpace = "normal", lineHeight = 1.3 })
     build_.actBtn = UIKit.Button({
-        text = "放置", variant = "gold", width = 82, height = 38, fontSize = 15,
+        text = "放置", variant = "gold", width = 88, height = 42, fontSize = 16,
         onClick = function()
             local cur = build_.entries[build_.selIdx]
             if not cur then return end
@@ -647,7 +647,7 @@ local function BuildBuild()
     })
 
     MakePopup("build", "建造", { build_.tabBar, build_.infoLbl, gridPanel, build_.pageBar, UIKit.Divider(), detailDock }, {
-        height = 560,
+        height = 640,
         gap = 6,
         onOpen = RefreshBuild,
     })
@@ -1121,11 +1121,11 @@ local function BuildJournal()
         jrn_.tabBar:SetActive(idx)
         Audio.Play("click")
         RefreshJournal()
-    end, 32)
+    end, 38)
 
     -- 1. 阶段引导 + 中长期可选目标（L 型卡片 + 防换行按钮，自适应不腰斩）
-    jrn_.curTitle = Text("", 15, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, minWidth = 0, height = 24, overflow = "hidden" })
-    jrn_.curHint = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 22, whiteSpace = "normal", lineHeight = 1.35 })
+    jrn_.curTitle = Text("", 17, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, minWidth = 0, height = 28, overflow = "hidden" })
+    jrn_.curHint = Text("", 15, UC.inkDim, false, false, { width = "100%", minHeight = 26, whiteSpace = "normal", lineHeight = 1.35 })
     jrn_.curBtn = UIKit.Button({
         text = "前往", variant = "gold", width = 68, height = 30, fontSize = 13, paddingHorizontal = 6,
         onClick = function() RunQuestGuide() end,
@@ -1146,10 +1146,10 @@ local function BuildJournal()
     local mileKids = {}
     for _, m in ipairs(Config.Milestones or {}) do
         local icon = Widgets.Icon({ kind = m.icon, size = 28 })
-        local tLbl = Text(m.title, 14, UC.ink, true, false, { width = "100%", height = 20, overflow = "hidden" })
-        local sLbl = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
+        local tLbl = Text(m.title, 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+        local sLbl = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 20, overflow = "hidden" })
         local cBtn = UIKit.Button({
-            text = "进行中", variant = "gold", width = 76, height = 34, fontSize = 13, paddingHorizontal = 6,
+            text = "进行中", variant = "gold", width = 82, height = 38, fontSize = 14, paddingHorizontal = 6,
             onClick = function()
                 local ok, tier = State.ClaimMilestone(m.id)
                 if ok and tier then
@@ -1161,7 +1161,7 @@ local function BuildJournal()
         })
         jrn_.mileRows[m.id] = { title = tLbl, sub = sLbl, btn = cBtn }
         mileKids[#mileKids + 1] = UI.Panel({
-            width = "100%", height = 52, flexShrink = 0,
+            width = "100%", height = 58, flexShrink = 0,
             flexDirection = "row", alignItems = "center", gap = 6,
             children = {
                 UI.Panel({ width = 38, height = 38, flexShrink = 0, alignItems = "center", justifyContent = "center", children = { UIKit.NineSlice({ preset = "cell" }), icon } }),
@@ -1171,7 +1171,7 @@ local function BuildJournal()
         })
     end
     jrn_.goalBox = UI.Panel({
-        width = "100%", height = 376, flexShrink = 0,
+        width = "100%", height = 404, flexShrink = 0,
         flexDirection = "column", gap = 6,
         children = {
             curCard,
@@ -1277,7 +1277,7 @@ local function BuildJournal()
     })
 
     MakePopup("journal", "航海志", { jrn_.tabBar, jrn_.goalBox, jrn_.mapBox, jrn_.gridBox, jrn_.orderBox }, {
-        height = 524,
+        height = 600,
         onOpen = RefreshJournal,
     })
 end
@@ -1353,7 +1353,7 @@ local function BuildMerchant()
     shop_.tabBar = UIKit.TabBar({ "购买货物", "出售物资" }, function(idx)
         shop_.tab = idx; shop_.selIdx = 1; shop_.tabBar:SetActive(idx)
         Audio.Play("click"); RefreshMerchant()
-    end, 32)
+    end, 38)
     shop_.coinLbl = Text("持有金币：0", 13, UC.ink, true, false, { width = "100%", height = 20, textAlign = "right" })
     local gridPanel, cells = MakePureGrid(4, 2, function(slotIdx)
         if shop_.entries[slotIdx] then shop_.selIdx = slotIdx; Audio.Play("click"); RefreshMerchant() end
