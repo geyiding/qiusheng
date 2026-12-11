@@ -1,32 +1,105 @@
 -- ============================================================================
--- 海上求生 · 空项目入口
+-- 海上求生 · Demo 入口（2D 俯视 · 美术定调版）
 -- 竖屏 (portrait) 配置见 .project/project.json -> taptap_publish.screen_orientation
+--
+-- 模块分工（详见 docs/策划方案.md §9 技术架构）：
+--   Game/Config       全部数值、调色板、文案（数据驱动）
+--   Game/State        玩家数据 + 任务 + 事件总线（纯 Lua）
+--   Game/World        2D 海面世界逻辑：木筏、漂流物、打捞、镜头（纯 Lua）
+--   Game/WorldRender  NanoVG 绘制世界（全屏控件，位于 HUD 之下）
+--   Game/Hud          HUD / 弹窗 / 标题页
+--   Game/Widgets      自定义控件：属性条、摇杆、圆按钮、特效层
+--   Game/Icons        程序化图标
+--   Game/Audio        BGM + 音效；Game/Prefs 音乐/音效偏好
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
+local Config = require("Game/Config")
+local State = require("Game/State")
+local World = require("Game/World")
+local WorldRender = require("Game/WorldRender")
+local Hud = require("Game/Hud")
+local Audio = require("Game/Audio")
+local Prefs = require("Game/Prefs")
 
-local uiRoot_ = nil
+local scene_ = nil
+local guideTimer_ = 0
+
+-- ---------------------------------------------------------------------------
+-- 任务 → 世界引导（例如“食用椰子”时保证附近漂来椰子；“驶向小岛”时显示方向指示）
+-- ---------------------------------------------------------------------------
+local function ApplyQuestGuide()
+    local q = Config.Quests[State.data.quest]
+    if not q then return end
+    if q.type == "use" and q.item == "coconut" and State.Count("coconut") <= 0 then
+        World.EnsureDebrisType("coconut")
+    elseif q.type ~= "use" then
+        World.ClearBoost()
+    end
+    WorldRender.showIslandHint = (q.type == "reach" or q.type == "none")
+end
 
 function Start()
-    graphics.windowTitle = "海上求生"
+    print("=== [海上求生] Start ===")
+    pcall(function() graphics.windowTitle = "海上求生" end)
+    pcall(function() engine.pauseMinimized = true end)
+    math.randomseed(os.time())
+
+    Prefs.Load()
+
+    -- 场景只用于挂音源（2D 世界全部由 NanoVG 绘制，不需要相机/视口）
+    scene_ = Scene()
+    Audio.Init(scene_)
 
     UI.Init({
         theme = "default-dark",
+        fonts = {
+            { family = "sans", weights = { normal = "Fonts/MiSans-Regular.ttf", bold = "Fonts/MiSans-Bold.ttf" } },
+        },
         scale = UI.Scale.DEFAULT,
     })
+    print("[main] UI ready, screen=" .. graphics:GetWidth() .. "x" .. graphics:GetHeight() .. " dpr=" .. tostring(graphics:GetDPR()))
 
-    uiRoot_ = UI.Panel {
-        width = "100%",
-        height = "100%",
-        justifyContent = "center",
-        alignItems = "center",
-        children = {
-            UI.Label { text = "海上求生", fontSize = 28 },
-        },
-    }
-    UI.SetRoot(uiRoot_)
+    World.Init()
+    World.onThrow = function() Audio.Play("throw") end
+    World.onSplash = function() Audio.Play("splash") end
+    World.onSalvaged = function(t, sx, sy) Hud.OnSalvaged(t, sx, sy) end
 
-    print("[海上求生] 空项目启动完成，屏幕方向: portrait")
+    Hud.Init({
+        onSalvage = function()
+            if State.data.dead then return false, "busy" end
+            return World.TrySalvage()
+        end,
+    }, WorldRender.View({}))
+
+    State.On("quest", function() ApplyQuestGuide() end)
+    ApplyQuestGuide()
+
+    SubscribeToEvent("Update", "HandleUpdate")
+    print("=== [海上求生] Start complete ===")
+end
+
+function HandleUpdate(eventType, eventData)
+    local dt = eventData["TimeStep"]:GetFloat()
+    if dt > 0.05 then dt = 0.05 end   -- 切后台回来等长帧：钳制，避免穿模/瞬间饿死
+
+    local blocking = Hud.IsBlocking() or State.data.dead
+    local mx, my = 0, 0
+    if not blocking then mx, my = Hud.GetMove() end
+    World.Update(dt, mx, my)
+    State.SetIslandDist(World.islandDist)
+    if not blocking then State.Tick(dt) end
+
+    Hud.SetSalvageReady(World.HasTargetInRange() and not blocking)
+
+    guideTimer_ = guideTimer_ + dt
+    if guideTimer_ > 4 then
+        guideTimer_ = 0
+        ApplyQuestGuide()
+    end
+
+    Audio.Update(dt)
+    Hud.Update(dt)
 end
 
 function Stop()
