@@ -38,7 +38,6 @@ local function hasLocalPreviewFlag()
 end
 
 function AdminAccess.GetCurrentUserId()
-    if _G.__FAKE_UID then return tostring(_G.__FAKE_UID) end  -- DEBUG-ONLY
     -- clientCloud.userId 是文档推荐的同步属性，先读它
     local _, cloud = pcall(function() return rawget(_G, "clientCloud") end)
     if type(cloud) == "table" then
