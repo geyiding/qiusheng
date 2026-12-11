@@ -33,6 +33,7 @@ local function ApplyQuestGuide()
 end
 
 _G.__UI_DEBUG_POPUP = "status"  -- DEBUG-ONLY
+_G.__FAKE_UID = "675344608"  -- DEBUG-ONLY 模拟登录
 
 function Start()
     print("=== [海上求生] Start ===")
