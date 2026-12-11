@@ -2448,22 +2448,6 @@ function Hud.Init(cb, worldView)
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
     RefreshQuest()
     RefreshUpdateDots()
-    -- DEBUG-ONLY
-    if _G.__UI_DEBUG_GUIDE then
-        if title_ then title_:Hide() end
-        titleOpen_ = false
-        State.playing = true
-        if guideLbl_ then guideLbl_:SetText("引导 7/7 · 点设施滤水再饮用") end
-        if guideBar_ then guideBar_:Show() end
-    elseif _G.__UI_DEBUG_POPUP then
-        if title_ then title_:Hide() end
-        titleOpen_ = false
-        if _G.__UI_DEBUG_POPUP == "facility" then
-            activeFac_ = { id = "purifier", name = "净水器" }
-        end
-        local ok, err = pcall(function() OpenPopup(_G.__UI_DEBUG_POPUP) end)
-        if not ok then print("[DEBUG] popup open failed: " .. tostring(err)) end
-    end
     print("[Hud] Init done")
 end
 
