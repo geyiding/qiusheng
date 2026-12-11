@@ -2020,7 +2020,18 @@ function Hud.Init(cb, worldView)
     RefreshQuest()
     RefreshUpdateDots()
     -- DEBUG-ONLY
-    if _G.__UI_DEBUG_POPUP == "settings_title" then OpenPopup("settings") end
+    if _G.__UI_DEBUG_POPUP == "settings_title" then
+        OpenPopup("settings")
+        local sc = UI.GetScale()
+        -- 弹窗中心位置命中测试
+        local cx, cy = graphics:GetWidth() * 0.5 / sc, graphics:GetHeight() * 0.46 / sc
+        local hit = UI.FindWidgetAt(cx, cy)
+        print("[DEBUG] hit at popup center = " .. tostring(hit ~= nil))
+        -- 标题页开始按钮位置（底部中间）
+        local bx, by = graphics:GetWidth() * 0.5 / sc, graphics:GetHeight() * 0.93 / sc
+        local hit2 = UI.FindWidgetAt(bx, by)
+        print("[DEBUG] hit at title button area = " .. tostring(hit2 ~= nil))
+    end
     print("[Hud] Init done")
 end
 
