@@ -11,6 +11,7 @@ Stub.files = {}
 Stub.subscriptions = {}
 Stub.nvgCalls = 0
 Stub.textDrawn = {}
+Stub.record = nil       -- devtools/preview 用：设为 {} 时记录每次 nvg 调用（回放成图片）
 
 -- ---------------------------------------------------------------------------
 -- NanoVG（严格）
@@ -41,6 +42,7 @@ local function Def(name, nNums, check)
         local args = { ... }
         for i = 1, nNums do Num(name, i, args[i]) end
         if check then check(name, args) end
+        if Stub.record then Stub.record[#Stub.record + 1] = { name, args } end
     end
 end
 
@@ -84,7 +86,7 @@ function nvgRGBA(r, g, b, a)
         if v < 0 or v > 255 then Fail("nvgRGBA", "channel " .. i .. " out of range: " .. v) end
         if math.type(v) ~= "integer" and v ~= math.floor(v) then Fail("nvgRGBA", "channel " .. i .. " not integral: " .. v) end
     end
-    return { __tag = COLOR }
+    return { __tag = COLOR, r, g, b, a }
 end
 
 local function Gradient(name, nNums)
@@ -94,7 +96,7 @@ local function Gradient(name, nNums)
         local a = { ... }
         for i = 1, nNums do Num(name, i, a[i]) end
         if not IsColor(a[nNums + 1]) or not IsColor(a[nNums + 2]) then Fail(name, "gradient colors invalid") end
-        return { __tag = PAINT }
+        return { __tag = PAINT, kind = name, args = a }
     end
 end
 Gradient("nvgLinearGradient", 4)

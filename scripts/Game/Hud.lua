@@ -51,8 +51,8 @@ local WHITE_EDGE = { 255, 255, 255, 230 }
 local CELL_BG = { 255, 255, 255, 18 }
 local CELL_EDGE = { 255, 255, 255, 40 }
 local LOCK_BG = { 4, 18, 36, 170 }
-local TITLE_BG = { 8, 40, 80, 255 }
-local TITLE_BG0 = { 8, 40, 80, 0 }
+local TITLE_BG = { 10, 62, 120, 215 }
+local TITLE_BG0 = { 10, 62, 120, 0 }
 local LOGO_STROKE = { 10, 60, 120, 255 }
 
 -- ---------------------------------------------------------------------------
@@ -75,8 +75,8 @@ end
 local function Toast(msg, variant)
     if msg == lastToast_ and clock_ - lastToastT_ < 1.2 then return end
     lastToast_, lastToastT_ = msg, clock_
-    local ok = pcall(UI.Toast.Show, { message = msg, variant = variant or "info", duration = 1.6 })
-    if not ok then pcall(UI.Toast.Show, msg, { variant = variant or "info", duration = 1.6 }) end
+    -- 放在底部中间（顶部会挡住资源栏）；底部中间正好是摇杆与按钮之间的空档
+    pcall(UI.Toast.Show, msg, { variant = variant or "info", duration = 1.6, position = "bottom" })
 end
 Hud.Toast = Toast
 
@@ -457,7 +457,7 @@ local function BuildTopLeft()
         width = U.avatar, height = U.avatar, borderRadius = U.avatar / 2,
         backgroundColor = UC.panel, borderWidth = 3, borderColor = UC.gold,
         flexDirection = "column", alignItems = "center", justifyContent = "center",
-        children = { UI.Avatar({ src = "image/avatar_heroine.png", size = U.avatar - 8, shape = "circle" }) },
+        children = { Widgets.Icon({ kind = "heroine", size = U.avatar - 6 }) },
     })
     lvLabel_ = Text("Lv.1", 10, DARK_TEXT, true, false)
     local lvBadge = UI.Panel({
@@ -595,32 +595,27 @@ local function BuildTitle()
             print("[Hud] start drifting")
         end,
     })
+    -- 标题页：不用插图，直接透出后面实时运行的海面（木筏、小猫、海鸥），上下两条渐变压字
     title_ = UI.Panel({
         position = "absolute", left = 0, top = 0, width = "100%", height = "100%",
-        backgroundColor = TITLE_BG,
-        flexDirection = "column", alignItems = "center",
+        flexDirection = "column", alignItems = "center", justifyContent = "space-between",
         children = {
             UI.Panel({
-                width = "100%", height = "58%",
-                backgroundImage = "image/title_keyart.jpg", backgroundFit = "cover",
-                flexDirection = "column", justifyContent = "flex-end",
+                width = "100%", paddingTop = 96, paddingBottom = 70,
+                flexDirection = "column", alignItems = "center", gap = 8,
+                backgroundGradient = { type = "linear", direction = "to-bottom", from = TITLE_BG, to = TITLE_BG0 },
                 children = {
-                    UI.Panel({
-                        width = "100%", height = 140,
-                        backgroundGradient = { type = "linear", direction = "to-bottom", from = TITLE_BG0, to = TITLE_BG },
-                    }),
+                    Text(TX.titleName, 48, UC.text, true, false, { textStroke = { width = 5, color = LOGO_STROKE } }),
+                    Text(TX.titleSub, 15, UC.text, false, false, { textStroke = { width = 3, color = LOGO_STROKE } }),
                 },
             }),
             UI.Panel({
-                width = "100%", flexGrow = 1, flexShrink = 1,
-                flexDirection = "column", alignItems = "center", justifyContent = "center", gap = 12,
-                paddingBottom = 28,
+                width = "100%", paddingTop = 80, paddingBottom = 44,
+                flexDirection = "column", alignItems = "center", gap = 10,
+                backgroundGradient = { type = "linear", direction = "to-bottom", from = TITLE_BG0, to = TITLE_BG },
                 children = {
-                    Text(TX.titleName, 46, UC.text, true, false, { textStroke = { width = 4, color = LOGO_STROKE } }),
-                    Text(TX.titleSub, 15, UC.textDim, false, false),
-                    UI.Panel({ height = 18 }),
                     startBtn,
-                    Text(Config.VERSION, 11, UC.textDim, false, false, { marginTop = 8 }),
+                    Text(Config.VERSION, 11, UC.textDim, false, false, { marginTop = 6 }),
                 },
             }),
         },
