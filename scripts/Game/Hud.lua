@@ -424,14 +424,23 @@ local function BuildBag()
 
     local detailDock = UI.Panel({
         width = "100%", flexShrink = 0,
-        flexDirection = "row", alignItems = "center", gap = 10,
+        flexDirection = "row", alignItems = "flex-start", gap = 10,
         children = {
             artStage,
             UI.Panel({
                 flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4,
-                children = { bag_.dName, bag_.dDesc },
+                children = {
+                    UI.Panel({
+                        width = "100%", height = 40, flexShrink = 0,
+                        flexDirection = "row", alignItems = "center", gap = 8,
+                        children = {
+                            UI.Panel({ flexGrow = 1, flexBasis = 0, minWidth = 0, children = { bag_.dName } }),
+                            bag_.actBtn,
+                        },
+                    }),
+                    bag_.dDesc,
+                },
             }),
-            bag_.actBtn,
         },
     })
 
@@ -616,14 +625,23 @@ local function BuildBuild()
 
     local detailDock = UI.Panel({
         width = "100%", flexShrink = 0,
-        flexDirection = "row", alignItems = "center", gap = 10,
+        flexDirection = "row", alignItems = "flex-start", gap = 10,
         children = {
             artStage,
             UI.Panel({
                 flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4,
-                children = { build_.dName, build_.dDesc },
+                children = {
+                    UI.Panel({
+                        width = "100%", height = 40, flexShrink = 0,
+                        flexDirection = "row", alignItems = "center", gap = 8,
+                        children = {
+                            UI.Panel({ flexGrow = 1, flexBasis = 0, minWidth = 0, children = { build_.dName } }),
+                            build_.actBtn,
+                        },
+                    }),
+                    build_.dDesc,
+                },
             }),
-            build_.actBtn,
         },
     })
 
