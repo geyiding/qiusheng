@@ -780,7 +780,7 @@ local function BuildFacilityPopup()
         },
     })
     fac_.title = Text("设施", 16, UC.ink, true, false, { width = "100%", height = 24, textAlign = "center", overflow = "hidden" })
-    fac_.status = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 24, textAlign = "center", overflow = "hidden" })
+    fac_.status = Text("", 15, UC.inkDim, false, false, { width = "100%", height = 26, textAlign = "center", overflow = "hidden" })
 
     fac_.subBtn = UIKit.Button({
         text = "舀水", variant = "wood", flexGrow = 1, flexBasis = 0, height = 38,
@@ -1124,8 +1124,8 @@ local function BuildJournal()
     end, 32)
 
     -- 1. 阶段引导 + 中长期可选目标（L 型卡片 + 防换行按钮，自适应不腰斩）
-    jrn_.curTitle = Text("", 12, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, minWidth = 0, height = 20, overflow = "hidden" })
-    jrn_.curHint = Text("", 12, UC.inkDim, false, false, { width = "100%", minHeight = 20, whiteSpace = "normal", lineHeight = 1.35 })
+    jrn_.curTitle = Text("", 15, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, minWidth = 0, height = 24, overflow = "hidden" })
+    jrn_.curHint = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 22, whiteSpace = "normal", lineHeight = 1.35 })
     jrn_.curBtn = UIKit.Button({
         text = "前往", variant = "gold", width = 68, height = 30, fontSize = 13, paddingHorizontal = 6,
         onClick = function() RunQuestGuide() end,
@@ -1146,10 +1146,10 @@ local function BuildJournal()
     local mileKids = {}
     for _, m in ipairs(Config.Milestones or {}) do
         local icon = Widgets.Icon({ kind = m.icon, size = 28 })
-        local tLbl = Text(m.title, 12, UC.ink, true, false, { width = "100%", height = 18, overflow = "hidden" })
-        local sLbl = Text("", 10, UC.inkDim, false, false, { width = "100%", height = 16, overflow = "hidden" })
+        local tLbl = Text(m.title, 14, UC.ink, true, false, { width = "100%", height = 20, overflow = "hidden" })
+        local sLbl = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
         local cBtn = UIKit.Button({
-            text = "进行中", variant = "gold", width = 74, height = 32, fontSize = 12, paddingHorizontal = 6,
+            text = "进行中", variant = "gold", width = 76, height = 34, fontSize = 13, paddingHorizontal = 6,
             onClick = function()
                 local ok, tier = State.ClaimMilestone(m.id)
                 if ok and tier then
@@ -1161,7 +1161,7 @@ local function BuildJournal()
         })
         jrn_.mileRows[m.id] = { title = tLbl, sub = sLbl, btn = cBtn }
         mileKids[#mileKids + 1] = UI.Panel({
-            width = "100%", height = 46, flexShrink = 0,
+            width = "100%", height = 52, flexShrink = 0,
             flexDirection = "row", alignItems = "center", gap = 6,
             children = {
                 UI.Panel({ width = 38, height = 38, flexShrink = 0, alignItems = "center", justifyContent = "center", children = { UIKit.NineSlice({ preset = "cell" }), icon } }),
@@ -1171,7 +1171,7 @@ local function BuildJournal()
         })
     end
     jrn_.goalBox = UI.Panel({
-        width = "100%", height = 356, flexShrink = 0,
+        width = "100%", height = 376, flexShrink = 0,
         flexDirection = "column", gap = 6,
         children = {
             curCard,
@@ -1277,7 +1277,7 @@ local function BuildJournal()
     })
 
     MakePopup("journal", "航海志", { jrn_.tabBar, jrn_.goalBox, jrn_.mapBox, jrn_.gridBox, jrn_.orderBox }, {
-        height = 488,
+        height = 524,
         onOpen = RefreshJournal,
     })
 end
@@ -1988,8 +1988,8 @@ local function BuildTopRight()
 end
 
 local function BuildQuest()
-    questTitle_ = Text("", 13, UC.ink, true, false)
-    questDesc_ = Text("", 12, UC.inkDim, false, false)
+    questTitle_ = Text("", 15, UC.ink, true, false)
+    questDesc_ = Text("", 13, UC.inkDim, false, false)
     questCheck_ = Widgets.Icon({ kind = "check", size = 16 })
     questCheck_:Hide()
     dayLabel_ = Text("第1天 · 昼 · 晴", 11, UC.text, true, true)
@@ -2022,7 +2022,7 @@ local function BuildQuest()
 end
 
 local function BuildGuideBar()
-    guideLbl_ = Text("", 11, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, height = 20, overflow = "hidden" })
+    guideLbl_ = Text("", 13, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, height = 22, overflow = "hidden" })
     local goBtn = UIKit.Button({
         text = "前往", variant = "gold", width = 58, height = 26, fontSize = 12, paddingHorizontal = 6,
         onClick = function() RunQuestGuide() end,
@@ -2035,7 +2035,7 @@ local function BuildGuideBar()
         end,
     })
     guideBar_ = UI.Panel({
-        position = "absolute", top = 184, left = U.edge, right = U.edge, height = 40,
+        position = "absolute", top = 184, left = U.edge, right = U.edge, height = 44,
         paddingHorizontal = 24,
         flexDirection = "row", alignItems = "center", gap = 6,
         children = {
