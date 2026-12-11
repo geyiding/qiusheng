@@ -58,8 +58,29 @@ function AdminAccess.GetCurrentUserId()
 end
 
 function AdminAccess.IsAdmin()
-    if hasLocalPreviewFlag() then return true end
+    local localFlag = hasLocalPreviewFlag()
     local uid = AdminAccess.GetCurrentUserId()
+    -- DEBUG-ONLY 诊断
+    if not _G.__ADMIN_DIAG_DONE then
+        _G.__ADMIN_DIAG_DONE = true
+        local hasFn = type(rawget(_G, "GetUserId")) == "function"
+        local directUid = "nil"
+        if hasFn then
+            local ok, v = pcall(_G.GetUserId)
+            directUid = ok and tostring(v) or ("ERR:" .. tostring(v))
+        end
+        local cloudUid = "nil"
+        local _, cc = pcall(function() return rawget(_G, "clientCloud") end)
+        if cc ~= nil then
+            local ok, v = pcall(function() return cc.userId end)
+            cloudUid = ok and tostring(v) or ("ERR:" .. tostring(v))
+        end
+        print(string.format("[ADMIN-DIAG] GetUserId存在=%s 直取=%s | clientCloud.userId=%s | 解析结果=%s | 本地参数=%s",
+            tostring(hasFn), directUid, cloudUid, tostring(uid), tostring(localFlag)))
+        print("[ADMIN-DIAG] 白名单=" .. table.concat(AdminAccess.GetAdminIds(), ","))
+        print("[ADMIN-DIAG] IsAdmin=" .. tostring(uid ~= nil and ADMIN_USER_IDS[uid] == true))
+    end
+    if localFlag then return true end
     return uid ~= nil and ADMIN_USER_IDS[uid] == true
 end
 
