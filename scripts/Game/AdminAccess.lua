@@ -38,15 +38,21 @@ local function hasLocalPreviewFlag()
 end
 
 function AdminAccess.GetCurrentUserId()
-    local _, getter = pcall(function() return rawget(_G, "GetUserId") end)
+    -- clientCloud.userId 是文档推荐的同步属性，先读它
+    local _, cloud = pcall(function() return rawget(_G, "clientCloud") end)
+    if type(cloud) == "table" then
+        local ok, value = pcall(function() return cloud.userId end)
+        local uid = ok and validId(value) or nil
+        if uid then return uid end
+    end
+    -- 引擎注入的全局函数（不能用 rawget，它取不到引擎注入的函数）
+    local getter = rawget(_G, "GetUserId")
+    if type(getter) ~= "function" then
+        local ok, fn = pcall(function() return GetUserId end)
+        getter = ok and fn or nil
+    end
     if type(getter) == "function" then
         local ok, value = pcall(getter)
-        -- 权威新接口存在时（含未登录返回 0），严禁回退读取旧全局字段
-        return ok and validId(value) or nil
-    end
-    local _, cloud = pcall(function() return rawget(_G, "clientCloud") end)
-    if cloud ~= nil then
-        local ok, value = pcall(function() return cloud.userId end)
         return ok and validId(value) or nil
     end
     local _, comm = pcall(function() return rawget(_G, "common") end)
@@ -58,29 +64,8 @@ function AdminAccess.GetCurrentUserId()
 end
 
 function AdminAccess.IsAdmin()
-    local localFlag = hasLocalPreviewFlag()
+    if hasLocalPreviewFlag() then return true end
     local uid = AdminAccess.GetCurrentUserId()
-    -- DEBUG-ONLY 诊断
-    if not _G.__ADMIN_DIAG_DONE then
-        _G.__ADMIN_DIAG_DONE = true
-        local hasFn = type(rawget(_G, "GetUserId")) == "function"
-        local directUid = "nil"
-        if hasFn then
-            local ok, v = pcall(_G.GetUserId)
-            directUid = ok and tostring(v) or ("ERR:" .. tostring(v))
-        end
-        local cloudUid = "nil"
-        local _, cc = pcall(function() return rawget(_G, "clientCloud") end)
-        if cc ~= nil then
-            local ok, v = pcall(function() return cc.userId end)
-            cloudUid = ok and tostring(v) or ("ERR:" .. tostring(v))
-        end
-        print(string.format("[ADMIN-DIAG] GetUserId存在=%s 直取=%s | clientCloud.userId=%s | 解析结果=%s | 本地参数=%s",
-            tostring(hasFn), directUid, cloudUid, tostring(uid), tostring(localFlag)))
-        print("[ADMIN-DIAG] 白名单=" .. table.concat(AdminAccess.GetAdminIds(), ","))
-        print("[ADMIN-DIAG] IsAdmin=" .. tostring(uid ~= nil and ADMIN_USER_IDS[uid] == true))
-    end
-    if localFlag then return true end
     return uid ~= nil and ADMIN_USER_IDS[uid] == true
 end
 

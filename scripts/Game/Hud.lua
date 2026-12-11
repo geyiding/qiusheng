@@ -1776,6 +1776,8 @@ local function RefreshStatus()
     st_.titleInfo:SetText(string.format("漂流少女 · Lv.%d", d.level))
     st_.expInfo:SetText(string.format("经验 %d/%d · %s %d格", d.xp, State.XPNeed(d.level), vh and vh.name or "小木筏", State.TileCount()))
     st_.raftInfo:SetText(string.format("航速 %.1fm/s · 舒适%d · %s", Build.GetSpeedBonus(), State.GetComfort(), zName))
+    local uid = AdminAccess.GetCurrentUserId()
+    st_.uidInfo:SetText(uid and ("UID " .. uid) or "UID 未登录")
 
     local vals = { hp = d.hp, water = d.water, food = d.food }
     for k, v in pairs(vals) do
@@ -1808,8 +1810,9 @@ local function BuildStatus()
     st_.titleInfo = Text("漂流少女 · Lv.1", 15, UC.ink, true, false, { width = "100%", height = 22 })
     st_.expInfo = Text("", 11, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
     st_.raftInfo = Text("", 11, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
+    st_.uidInfo = Text("", 11, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
     local header = UI.Panel({
-        width = "100%", height = 64, flexShrink = 0,
+        width = "100%", height = 82, flexShrink = 0,
         flexDirection = "row", alignItems = "center", gap = 10,
         children = {
             UI.Panel({
@@ -1818,7 +1821,7 @@ local function BuildStatus()
             }),
             UI.Panel({
                 flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 3,
-                children = { st_.titleInfo, st_.expInfo, st_.raftInfo },
+                children = { st_.titleInfo, st_.expInfo, st_.raftInfo, st_.uidInfo },
             }),
         },
     })
@@ -1885,7 +1888,7 @@ local function BuildStatus()
         UIKit.Divider(),
         catRow,
         UI.Panel({ width = "100%", height = 38, flexShrink = 0, flexDirection = "row", gap = 10, children = { supplyBtn, closeBtn } }),
-    }, { height = 456, gap = 6, onOpen = RefreshStatus })
+    }, { height = 486, gap = 6, onOpen = RefreshStatus })
 end
 
 -- ---------------------------------------------------------------------------
