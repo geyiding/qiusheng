@@ -2452,6 +2452,9 @@ function Hud.Init(cb, worldView)
     if _G.__UI_DEBUG_POPUP then
         if title_ then title_:Hide() end
         titleOpen_ = false
+        if _G.__UI_DEBUG_POPUP == "facility" then
+            activeFac_ = { id = "purifier", name = "净水器" }
+        end
         local ok, err = pcall(function() OpenPopup(_G.__UI_DEBUG_POPUP) end)
         if not ok then print("[DEBUG] popup open failed: " .. tostring(err)) end
     end
