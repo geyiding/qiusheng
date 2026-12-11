@@ -2002,10 +2002,12 @@ function Hud.Init(cb, worldView)
     if worldView then children[#children + 1] = worldView end
     children[#children + 1] = hud
     children[#children + 1] = fx_
+    -- 标题页必须排在弹窗之前，否则全屏覆盖会挡住并吞掉弹窗的点击
+    local titlePanel = BuildTitle()
+    children[#children + 1] = titlePanel
     for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "dive", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead" }) do
         children[#children + 1] = popups_[name].overlay
     end
-    children[#children + 1] = BuildTitle()
 
     root_ = UI.Panel({
         width = "100%", height = "100%",
