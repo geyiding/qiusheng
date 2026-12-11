@@ -1171,7 +1171,7 @@ local function BuildJournal()
         })
     end
     jrn_.goalBox = UI.Panel({
-        width = "100%", height = 404, flexShrink = 0,
+        width = "100%", height = 386, flexShrink = 0,
         flexDirection = "column", gap = 6,
         children = {
             curCard,
@@ -1277,7 +1277,7 @@ local function BuildJournal()
     })
 
     MakePopup("journal", "航海志", { jrn_.tabBar, jrn_.goalBox, jrn_.mapBox, jrn_.gridBox, jrn_.orderBox }, {
-        height = 600,
+        height = 540,
         onOpen = RefreshJournal,
     })
 end
