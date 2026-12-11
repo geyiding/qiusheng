@@ -32,7 +32,7 @@ local function ApplyQuestGuide()
     WorldRender.showIslandHint = (q.type == "reach" or q.type == "none" or (State.data.quest >= 10))
 end
 
-_G.__UI_DEBUG_POPUP = "bag"  -- DEBUG-ONLY
+_G.__UI_DEBUG_POPUP = "build"  -- DEBUG-ONLY
 
 function Start()
     print("=== [海上求生] Start ===")
