@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "target": "origin",
+  "project_id": "m_f3oh",
+  "version": "1.0.0",
+  "files": [
+    {
+      "uuid": "EYtrGXX-RN4wW1XYX5mxXOMM",
+      "ext": ".json",
+      "hash": "d431b3a2",
+      "size": 497,
+      "fs_path": "settings.json",
+      "prefix": "."
+    },
+    {
+      "uuid": "EihQYW9aaG0ohw0YBMGFtKkj",
+      "ext": ".json",
+      "hash": "ebe0e925",
+      "size": 2716,
+      "fs_path": "i18n.json",
+      "prefix": "."
+    },
+    {
+      "uuid": "FBg12QsntC_amamBDcqa_Xng",
+      "ext": ".lua",
+      "hash": "dc01278f",
+      "size": 876,
+      "fs_path": "main.lua",
+      "prefix": "../scripts"
+    },
+    {
+      "uuid": "FWOpwdv4vEVphiigZfw0wPGL",
+      "ext": ".json",
+      "hash": "4c76b929",
+      "size": 561,
+      "fs_path": "project.json",
+      "prefix": "."
+    },
+    {
+      "uuid": "HXn0kZdQMsTLXgSoIBf2c9iu",
+      "ext": ".json",
+      "hash": "4e2ea2bb",
+      "size": 135,
+      "fs_path": "resources.json",
+      "prefix": "."
+    }
+  ],
+  "metadata": {
+    "total_files": 5,
+    "total_size": 4785
+  }
+}

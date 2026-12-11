@@ -1,0 +1,195 @@
+{
+  "format": 1,
+  "target": "server",
+  "project_id": "m_f3oh",
+  "version": "1.0.0",
+  "sources": {
+    "engine-res": {
+      "tag": "stable",
+      "base_url": "https://tapcode-sce.spark.xd.com/src/engine-res/"
+    },
+    "urhox-libs": {
+      "tag": "1.0",
+      "base_url": "https://tapcode-sce.spark.xd.com/src/urhox-libs/"
+    },
+    "official-res": {
+      "tag": "stable",
+      "base_url": "https://tapcode-sce.spark.xd.com/src/official-res/"
+    }
+  },
+  "asset_prefixes": [
+    "assets",
+    "scripts"
+  ],
+  "entry": "main.lua",
+  "preload_groups": [
+    "#config"
+  ],
+  "files": [
+    {
+      "uuid": "BgCviebFkuFhKjMsq6Cjz4K1",
+      "ext": ".json",
+      "groups": [
+        "#blocking"
+      ],
+      "source": "official-res",
+      "refs": [
+        "AvmfQQWPOJKQln4kISbq1qsK",
+        "B9gxWZGEvJv99DLadVBNjeBm",
+        "C5TH8Um7enDvsccQp0yKaFKv",
+        "ENWpeS8aUuN3DMZ4kLZtqc6Q",
+        "EPbSsW5xhUNav0MZt0b_VGe-",
+        "Ej2uwTLda_LOVYIAw4Bs_Hog",
+        "F4ItQUiV0gmvAelLXpk5yrTs",
+        "FmD_MVX6NJVaeW9vdQ4EIlTq",
+        "FmaJEb00vYdE9vFmbO60Xkn6",
+        "Fr5sya5vN3P0bfThXYJ2XcGw",
+        "G2FlEdwwzR0rliGuXVgGpK2C",
+        "Gegssbk9ZAijVsigDH-iMHAR",
+        "HBTyuRZ6z-VATB16tjmWi3Uo",
+        "HIsCIUT7yv1mueg3KlvzX2Xz",
+        "HTriplanarTech01aB2cDe",
+        "KTriplanarShaderFinal1",
+        "XimTixnDEW7k2OzjV7sFq9vM",
+        "iV_WrtdX3cKmljRIMhn5PZlT"
+      ],
+      "fs_path": "generated/__official_pinned_refs__.json"
+    },
+    {
+      "uuid": "E-NKWcWs-7LkGruxOwz-nMzh",
+      "ext": ".lua",
+      "groups": [
+        "#blocking"
+      ],
+      "source": "urhox-libs",
+      "refs": [
+        "AIsdsbbWNrjoE9zElimJYe5G",
+        "APShKfojaiRf8OqKR9N7VJ_B",
+        "AZfdMb61aUxjjYGoUEyX8hfe",
+        "Ab3H0dB2okMemyHVR95DWiA_",
+        "AloFUewi1BI_Touz9xQWGtpA",
+        "AmvZ8f8WK6jRD9sSCsQt2CTp",
+        "AqQOCQDuqIvMC2NiEpgaLiMt",
+        "AssjwY0D0gmThCR4t55FKaPc",
+        "Av2BSUFzgxra90zL5rMJeKsk",
+        "AxhRcXZ5Zk1aCrkj5OYBcQFv",
+        "B3GHQWNIhUO9CveqYFyVpUEB",
+        "BJ_icWbrG8u5lMNLR7VhEaQw",
+        "BPFP-Q4r6TcGom2ED1q5wUa8",
+        "BTGioe9xrYnu2C9Cd0nP-pI-",
+        "BaNu2XG981PgKoKMnPby7d4_",
+        "BmjvkTcr6vfECG61vVwNUtbZ",
+        "ByTjgQGatWpGL3qJ1JIKOl79",
+        "C6eOwa2mhbjxs88K_b0TMHAJ",
+        "C6r7Mc4ts-gX88Ims8Q4pr9s",
+        "CBEMGS6gVKY0KDhGgDWHH8DT",
+        "CCVIOaDL2emUjAFLalF9ZFU_",
+        "CEZc2aOuSXb03kF6PRJ1DtCx",
+        "CGJzcYh6Qhk8pKuTXEh1qPkb",
+        "CGMDQT9tDh_T4b3zLkJtnNsu",
+        "CHmFgevsgEGxdsiZyoCnKeE6",
+        "COKLMY_e3cSZShzy3_4t29Kh",
+        "CRj2kTQ3eETYKtFKWEqStisp",
+        "ClZooWS9eQWivqFm5fV32iF7",
+        "CqGsAVqyDhH4xM2PeaWAhkw4",
+        "D0USOWCTuxhUTK2p5EmsrBOM",
+        "D2ZwwRGtJfsvfzg4R1y4iSQW",
+        "DAlzuVSN_P65ZOttvu1AHu_G",
+        "DHtzKTb_AuSb09bOipOVKG4M",
+        "DZaLyYPueXyLUPH21nZkiTgy",
+        "Dj3GSf_soVxH3PoaC-lMxgKW",
+        "Dj3hiebnExOV8G6WkV6B1oMa",
+        "E1lbGTrMbnt91bjsKsS-79g-",
+        "E2ZEMf__9BTYjxzljXxDsAXL",
+        "EHETiRQPb0ECmHQKgiM9Vtz2",
+        "EJgOwaOhdS8gT5gkB5IrALhy",
+        "EXaiycIp-XqsxiPdz3nTaD8F",
+        "EhJVwUcv3nNL4dN_VXBsuULL",
+        "F4fzkepzyoogUpkirLw01rJ-",
+        "F5h_gTCI-rWFbgOw8lVw_1y1",
+        "FDnw0f8nO_LfgF157xvQHGLh",
+        "FFrZ8YFM0aDjO1hWYs4DktM0",
+        "FJuL4etIhupRJhKD93UdifFu",
+        "FMdFyepCXF1a_016XFUoMLWr",
+        "FMwk8fszTaly-VpqnvKBBCQ4",
+        "FedBiX3KGnMFYoI0sJZ572u5",
+        "FjM-uReVCKr4JzlvffAIcOr9",
+        "FuXuOQpcCZ9N9uOWW8GCTrPP",
+        "FvgZiQjVGNDYBCnQa-mHMsOq",
+        "GC852Y_g8B8xAvqhywl4bo61",
+        "GJIzEY0suDoDd_98RCpQuBNo",
+        "GY6pCdmKk9DnjV9YOF2PGpCS",
+        "GciUeX5IvZzcSHrCaf2rqE2_",
+        "GfqYmUmhue5txIQoM34JRPV7",
+        "GjyV2bUABq0A38lHwycZ4w5D",
+        "H03e0dx-eul7AUwqKsiFGqNb",
+        "H2ww4WMaAdNY3sa4nSPdmxi2",
+        "HG9y4dAiPoANGxGr4mYdbhdD",
+        "HGmtySNizlvBV5E6iUXGia4l",
+        "HTyd4fjVXZdLVHT3reEpy-dP",
+        "HUkUyY78UNVCmcxnIi5vI6TJ",
+        "HVpGwfdt8SmKzXkuLN8Pu_XB",
+        "HZdUMeicQpJmz9DctsCBUtrM",
+        "HfbjWYNyJC7rx5pX1blshCnY",
+        "HqqN0doYg3JppLizRQSxioa8",
+        "Hwr32VbBHRxkSSuWE8G6_kp0"
+      ],
+      "fs_path": "urhox-libs/UI/init.lua"
+    },
+    {
+      "uuid": "EYtrGXX-RN4wW1XYX5mxXOMM",
+      "ext": ".json",
+      "hash": "82e0a33f",
+      "size": 47,
+      "groups": [
+        "#config",
+        "default",
+        "#blocking"
+      ],
+      "refs": [
+        "BgCviebFkuFhKjMsq6Cjz4K1"
+      ],
+      "fs_path": "settings.json"
+    },
+    {
+      "uuid": "FBg12QsntC_amamBDcqa_Xng",
+      "ext": ".lua",
+      "hash": "ec0df168",
+      "size": 880,
+      "groups": [
+        "default",
+        "#blocking"
+      ],
+      "refs": [
+        "E-NKWcWs-7LkGruxOwz-nMzh"
+      ],
+      "fs_path": "main.lua"
+    }
+  ],
+  "metadata": {
+    "total_files": 4,
+    "local_files": 2,
+    "remote_files": 2,
+    "total_size": 927,
+    "preload_files": 1,
+    "preload_size": 47,
+    "groups": {
+      "#blocking": {
+        "files": 4,
+        "size": 11943,
+        "hash": "988bf84d566f097c92e36c997bf2d60a395d7b126d04c56bc3bd540e51f6f8ba"
+      },
+      "default": {
+        "files": 2,
+        "size": 927,
+        "hash": "988bf84d566f097c92e36c997bf2d60a395d7b126d04c56bc3bd540e51f6f8ba"
+      },
+      "#config": {
+        "files": 1,
+        "size": 47,
+        "hash": "0c92fb6a99abd14057ce693c6a4d32b2fce87e760615af2e06578e90d183e6f3"
+      }
+    }
+  },
+  "assets_pak": 0
+}

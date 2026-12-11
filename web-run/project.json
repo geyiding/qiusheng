@@ -1,0 +1,24 @@
+{
+  "project_id": "m_f3oh",
+  "version": "1.0.0",
+  "author": {
+    "id": "1534563900"
+  },
+  "taptap_publish": {
+    "title": "海上求生",
+    "description": "",
+    "category": "arcade",
+    "screen_orientation": "portrait",
+    "collection_type": "sce",
+    "trial_note": "",
+    "app_platforms": "1,2",
+    "app_id": 1151022,
+    "developer_id": 393565,
+    "miniapp_id": "tapmcyikblsdteb3yu"
+  },
+  "assets": {
+    "icon": "",
+    "screenshots": [],
+    "promotional_image": ""
+  }
+}
