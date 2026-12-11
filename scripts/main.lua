@@ -92,7 +92,20 @@ function Start()
     print("=== [海上求生] Start complete ===")
 end
 
+local dbgN_ = 0  -- DEBUG-ONLY
 function HandleUpdate(eventType, eventData)
+    if _G.__UI_DEBUG_POPUP then  -- DEBUG-ONLY
+        dbgN_ = dbgN_ + 1
+        if dbgN_ == 60 then
+            local UI2 = require("urhox-libs/UI")
+            local sc = UI2.GetScale()
+            local w, h = graphics:GetWidth(), graphics:GetHeight()
+            local hit = UI2.FindWidgetAt(w*0.5/sc, h*0.46/sc)
+            local hit2 = UI2.FindWidgetAt(w*0.5/sc, h*0.93/sc)
+            print("[DEBUG] popup-center hit=" .. tostring(hit ~= nil) .. " | title-btn hit=" .. tostring(hit2 ~= nil))
+            if hit then print("[DEBUG] hit widget id=" .. tostring(hit.id) .. " class=" .. tostring(hit.__class)) end
+        end
+    end
     local dt = eventData["TimeStep"]:GetFloat()
     if dt > 0.05 then dt = 0.05 end
 
