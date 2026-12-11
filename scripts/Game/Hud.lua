@@ -2007,7 +2007,15 @@ function Hud.Init(cb, worldView)
     if _G.__UI_DEBUG_POPUP then
         if title_ then title_:Hide() end
         titleOpen_ = false
-        if _G.__UI_DEBUG_POPUP == "bag" then
+        if _G.__UI_DEBUG_POPUP == "bagcraft" then
+            if title_ then title_:Hide() end
+            titleOpen_ = false
+            bag_.catIdx = 5
+            bag_.selIdx = 1
+            bag_.tabBar:SetActive(5)
+            OpenPopup("bag")
+            RefreshBag()
+        elseif _G.__UI_DEBUG_POPUP == "bag" then
             local pp = popups_["bag"]
             print("[DEBUG] bag popup exists=" .. tostring(pp ~= nil) .. " overlay=" .. tostring(pp and pp.overlay ~= nil))
             OpenPopup("bag")
