@@ -33,6 +33,8 @@ local function ApplyQuestGuide()
 end
 
 
+_G.__FAKE_UID = "1790338816"  -- DEBUG-ONLY 模拟登录
+
 function Start()
     print("=== [海上求生] Start ===")
     pcall(function() graphics.windowTitle = "海上求生" end)
