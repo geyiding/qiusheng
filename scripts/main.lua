@@ -30,6 +30,8 @@ local function ApplyQuestGuide()
     WorldRender.showIslandHint = (q.type == "reach" or q.type == "none" or (State.data.quest >= 10))
 end
 
+_G.__UI_DEBUG_POPUP = "bag"  -- DEBUG-ONLY
+
 function Start()
     print("=== [海上求生] Start ===")
     pcall(function() graphics.windowTitle = "海上求生" end)
