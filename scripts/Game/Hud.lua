@@ -134,10 +134,6 @@ local function OpenPopup(name)
     end)
 end
 Hud.OpenPopup = OpenPopup
-function Hud.DebugSkipTitle()  -- DEBUG-ONLY
-    if title_ then title_:Hide() end
-    titleOpen_ = false
-end
 Hud.ClosePopup = ClosePopup
 
 local function MakePopup(name, titleText, body, opts)
@@ -2021,30 +2017,6 @@ function Hud.Init(cb, worldView)
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
     RefreshQuest()
     RefreshUpdateDots()
-    -- DEBUG-ONLY: 截图调试，跳过标题页并打开背包
-    if _G.__UI_DEBUG_POPUP then
-        if title_ then title_:Hide() end
-        titleOpen_ = false
-        if _G.__UI_DEBUG_POPUP == "build" then
-            if title_ then title_:Hide() end
-            titleOpen_ = false
-            OpenPopup("build")
-            RefreshBuild()
-        elseif _G.__UI_DEBUG_POPUP == "bagcraft" then
-            if title_ then title_:Hide() end
-            titleOpen_ = false
-            bag_.catIdx = 5
-            bag_.selIdx = 2
-            bag_.tabBar:SetActive(5)
-            OpenPopup("bag")
-            RefreshBag()
-        elseif _G.__UI_DEBUG_POPUP == "bag" then
-            local pp = popups_["bag"]
-            print("[DEBUG] bag popup exists=" .. tostring(pp ~= nil) .. " overlay=" .. tostring(pp and pp.overlay ~= nil))
-            OpenPopup("bag")
-            print("[DEBUG] openPopup_=" .. tostring(openPopup_ ~= nil) .. " visible=" .. tostring(pp and pp.overlay.visible))
-        end
-    end
     print("[Hud] Init done")
 end
 
