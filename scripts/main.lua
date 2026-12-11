@@ -14,6 +14,8 @@ local PixelCanvas = require("Game/PixelCanvas")
 local Save = require("Game/Save")
 local AdService = require("Game/AdService")
 local Island = require("Game/Island")
+local AdminAccess = require("Game/AdminAccess")
+local DevConsole = require("Game/DevConsole")
 
 local scene_ = nil
 local canvas_ = nil
@@ -97,9 +99,12 @@ function HandleUpdate(eventType, eventData)
     local blocking = Hud.IsBlocking() or State.data.dead
     local mx, my = 0, 0
     if not blocking then mx, my = Hud.GetMove() end
-    World.Update(dt, mx, my, State.playing and not blocking)
-    State.SetIslandDist(World.islandDist)
-    if not blocking then State.Tick(dt) end
+    local steps = (AdminAccess.IsAdmin() and not blocking) and DevConsole.GetTimeScale() or 1
+    for _ = 1, steps do
+        World.Update(dt, mx, my, State.playing and not blocking)
+        State.SetIslandDist(World.islandDist)
+        if not blocking then State.Tick(dt) end
+    end
 
     local _, _, _, primaryReady = World.GetPrimaryAction()
     local glow = (not blocking) and primaryReady

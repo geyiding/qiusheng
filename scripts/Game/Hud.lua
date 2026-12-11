@@ -25,6 +25,8 @@ local Island = require("Game/Island")
 local Save = require("Game/Save")
 local UpdateNotes = require("Game/UpdateNotes")
 local AdService = require("Game/AdService")
+local AdminAccess = require("Game/AdminAccess")
+local DevConsole = require("Game/DevConsole")
 
 local Hud = {}
 
@@ -37,7 +39,7 @@ local root_, fx_, joy_
 local bars_ = {}
 local resLabels_, resIcons_ = {}, {}
 local lvLabel_, avatarBox_, dayLabel_, questPanel_, questTitle_, questDesc_, questCheck_
-local btnMain_, btnMainLbl_, interactCol_, btnInteract_, btnInteractLbl_, btnBag_, btnBuild_, btnFish_, btnGear_, btnMap_
+local btnMain_, btnMainLbl_, interactCol_, btnInteract_, btnInteractLbl_, btnBag_, btnBuild_, btnFish_, btnGear_, btnMap_, btnAdmin_
 local guideBar_, guideLbl_
 local buildBar_, buildBarLbl_, fishBar_, fishBarTitle_, tensionBar_, fishHoldBtn_
 local popups_ = {}
@@ -118,6 +120,7 @@ local function ClosePopup()
 end
 
 local function OpenPopup(name)
+    if name == "devConsole" and not AdminAccess.IsAdmin() then return end
     local p = popups_[name]
     if not p then return end
     if openPopup_ == p then return end
@@ -355,7 +358,7 @@ local function BuildBag()
         RefreshBag()
     end, 32)
 
-    bag_.capLbl = Text("容量 0/16", 12, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 16, flexShrink = 0 })
+    bag_.capLbl = Text("容量 0/16", 12, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 18, flexShrink = 0 })
 
     local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
         local realIdx = (bag_.page - 1) * bag_.pageSize + slotIdx
@@ -376,7 +379,7 @@ local function BuildBag()
     )
 
     bag_.dIcon = Widgets.Icon({ kind = "wood", size = 62 })
-    bag_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+    bag_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 24, overflow = "hidden" })
     bag_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 18, whiteSpace = "normal", lineHeight = 1.25 })
     bag_.actBtn = UIKit.Button({
         text = "食用", variant = "gold", width = 82, height = 38, fontSize = 15,
@@ -560,7 +563,7 @@ local function BuildBuild()
         RefreshBuild()
     end, 32)
 
-    build_.infoLbl = Text("木筏 9格 · 舒适 0", 12, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 16, flexShrink = 0 })
+    build_.infoLbl = Text("木筏 9格 · 舒适 0", 12, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 18, flexShrink = 0 })
 
     local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
         local realIdx = (build_.page - 1) * build_.pageSize + slotIdx
@@ -581,7 +584,7 @@ local function BuildBuild()
     )
 
     build_.dIcon = Widgets.Icon({ kind = "foundation", size = 62 })
-    build_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+    build_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 24, overflow = "hidden" })
     build_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 18, whiteSpace = "normal", lineHeight = 1.25 })
     build_.actBtn = UIKit.Button({
         text = "放置", variant = "gold", width = 82, height = 38, fontSize = 15,
@@ -776,7 +779,7 @@ local function BuildFacilityPopup()
             nextFacBtn,
         },
     })
-    fac_.title = Text("设施", 16, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center", overflow = "hidden" })
+    fac_.title = Text("设施", 16, UC.ink, true, false, { width = "100%", height = 24, textAlign = "center", overflow = "hidden" })
     fac_.status = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 24, textAlign = "center", overflow = "hidden" })
 
     fac_.subBtn = UIKit.Button({
@@ -1008,7 +1011,7 @@ local function RefreshJournal()
         local q = Config.Quests[State.data.quest]
         if q then
             local p, n = State.QuestProgress()
-            local prog = (n > 0) and string.format(" (%d/%d)", p, n) or ""
+            local prog = (n > 0) and string.format(" %d/%d", p, n) or ""
             local tag = ({ ["新手引导"] = "新手", ["荒海立足"] = "立足", ["中期建设"] = "中期", ["远海长线"] = "远航" })[q.stage] or "目标"
             jrn_.curTitle:SetText("[" .. tag .. "] " .. q.desc .. prog)
             local rw = ""
@@ -1020,7 +1023,7 @@ local function RefreshJournal()
                         parts[#parts + 1] = Config.Items[it[1]].name .. "×" .. it[2]
                     end
                 end
-                rw = " · 奖" .. table.concat(parts, " ")
+                rw = "\n奖励：" .. table.concat(parts, " ")
             end
             jrn_.curHint:SetText((q.hint or "") .. rw)
             jrn_.curBtn:SetVisible(q.type ~= "none")
@@ -1031,12 +1034,12 @@ local function RefreshJournal()
                 local claimed, nxt, cur, canClaim = State.MilestoneStatus(m.id)
                 if nxt then
                     row.title:SetText(nxt.label)
-                    row.sub:SetText(string.format("%s %d/%d · %d金+%d经", m.title, math.min(cur, nxt.target), nxt.target, nxt.coin, nxt.xp))
+                    row.sub:SetText(string.format("%s %d/%d · %d金", m.title, math.min(cur, nxt.target), nxt.target, nxt.coin))
                     row.btn:SetText(canClaim and "领取" or "进行中")
                     row.btn:SetDisabled(not canClaim)
                 else
                     row.title:SetText(m.title .. " · 已达成")
-                    row.sub:SetText(string.format("已完成 %d/%d 阶里程碑", claimed, #m.tiers))
+                    row.sub:SetText(string.format("完成 %d/%d 阶", claimed, #m.tiers))
                     row.btn:SetText("已满阶")
                     row.btn:SetDisabled(true)
                 end
@@ -1120,29 +1123,33 @@ local function BuildJournal()
         RefreshJournal()
     end, 32)
 
-    -- 1. 阶段引导 + 中长期可选目标
-    jrn_.curTitle = Text("", 14, UC.ink, true, false, { width = "100%", height = 20, overflow = "hidden" })
-    jrn_.curHint = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 34, whiteSpace = "normal", lineHeight = 1.25 })
+    -- 1. 阶段引导 + 中长期可选目标（L 型卡片 + 防换行按钮，自适应不腰斩）
+    jrn_.curTitle = Text("", 12, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, minWidth = 0, height = 20, overflow = "hidden" })
+    jrn_.curHint = Text("", 12, UC.inkDim, false, false, { width = "100%", minHeight = 20, whiteSpace = "normal", lineHeight = 1.35 })
     jrn_.curBtn = UIKit.Button({
-        text = "前往", variant = "gold", width = 62, height = 32, fontSize = 13,
+        text = "前往", variant = "gold", width = 68, height = 30, fontSize = 13, paddingHorizontal = 6,
         onClick = function() RunQuestGuide() end,
     })
     local curCard = UI.Panel({
-        width = "100%", height = 74, flexShrink = 0,
-        flexDirection = "row", alignItems = "center", gap = 8,
+        width = "100%", minHeight = 76, flexShrink = 0,
+        flexDirection = "column", gap = 4,
         children = {
-            UI.Panel({ flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4, children = { jrn_.curTitle, jrn_.curHint } }),
-            jrn_.curBtn,
+            UI.Panel({
+                width = "100%", height = 32, flexShrink = 0,
+                flexDirection = "row", alignItems = "center", gap = 8,
+                children = { jrn_.curTitle, jrn_.curBtn },
+            }),
+            jrn_.curHint,
         },
     })
     local mileTitle = Text("中长期自由目标（按偏好自选领取）", 12, UC.inkDim, true, false, { width = "100%", height = 18 })
     local mileKids = {}
     for _, m in ipairs(Config.Milestones or {}) do
         local icon = Widgets.Icon({ kind = m.icon, size = 28 })
-        local tLbl = Text(m.title, 13, UC.ink, true, false, { width = "100%", height = 18, overflow = "hidden" })
-        local sLbl = Text("", 11, UC.inkDim, false, false, { width = "100%", height = 16, overflow = "hidden" })
+        local tLbl = Text(m.title, 12, UC.ink, true, false, { width = "100%", height = 18, overflow = "hidden" })
+        local sLbl = Text("", 10, UC.inkDim, false, false, { width = "100%", height = 16, overflow = "hidden" })
         local cBtn = UIKit.Button({
-            text = "进行中", variant = "gold", width = 60, height = 30, fontSize = 12,
+            text = "进行中", variant = "gold", width = 74, height = 32, fontSize = 12, paddingHorizontal = 6,
             onClick = function()
                 local ok, tier = State.ClaimMilestone(m.id)
                 if ok and tier then
@@ -1164,22 +1171,22 @@ local function BuildJournal()
         })
     end
     jrn_.goalBox = UI.Panel({
-        width = "100%", height = 336, flexShrink = 0,
+        width = "100%", height = 356, flexShrink = 0,
         flexDirection = "column", gap = 6,
         children = {
             curCard,
             UIKit.Divider(),
             mileTitle,
-            UI.Panel({ width = "100%", flexDirection = "column", gap = 6, children = mileKids }),
+            UI.Panel({ width = "100%", flexDirection = "column", gap = 5, children = mileKids }),
         },
     })
 
     -- 2. 海图内容
     jrn_.mapArt = Widgets.Icon({ kind = "compass", size = 96 })
-    jrn_.mapInfo = Text("", 15, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center", overflow = "hidden" })
-    jrn_.mapList = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 110, whiteSpace = "normal", textAlign = "center", lineHeight = 1.45, overflow = "hidden" })
+    jrn_.mapInfo = Text("", 15, UC.ink, true, false, { width = "100%", height = 24, textAlign = "center", overflow = "hidden" })
+    jrn_.mapList = Text("", 14, UC.inkDim, false, false, { width = "100%", minHeight = 96, whiteSpace = "normal", textAlign = "center", lineHeight = 1.45 })
     jrn_.mapBox = UI.Panel({
-        width = "100%", height = 336, flexShrink = 0, visible = false,
+        width = "100%", height = 356, flexShrink = 0, visible = false,
         flexDirection = "column", alignItems = "center", justifyContent = "center", gap = 12,
         children = {
             UI.Panel({
@@ -1201,10 +1208,10 @@ local function BuildJournal()
     end)
     jrn_.cells = cells
     jrn_.dIcon = Widgets.Icon({ kind = "fish_sardine", size = 60 })
-    jrn_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+    jrn_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 24, overflow = "hidden" })
     jrn_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 18, whiteSpace = "normal", lineHeight = 1.25 })
     jrn_.gridBox = UI.Panel({
-        width = "100%", height = 336, flexShrink = 0, visible = false,
+        width = "100%", height = 356, flexShrink = 0, visible = false,
         flexDirection = "column", justifyContent = "space-between", gap = 10,
         children = {
             gridPanel,
@@ -1230,10 +1237,10 @@ local function BuildJournal()
     local ordKids = {}
     for i = 1, 3 do
         local icon = Widgets.Icon({ kind = "fish_cooked", size = 48 })
-        local title = Text("", 14, UC.ink, true, false, { width = "100%", height = 20, overflow = "hidden" })
+        local title = Text("", 14, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
         local reward = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
         local btn = UIKit.Button({
-            text = "交付", variant = "gold", width = 70, height = 34, fontSize = 14,
+            text = "交付", variant = "gold", width = 76, height = 34, fontSize = 14, paddingHorizontal = 6,
             onClick = function()
                 local ok, coin = Island.CompleteOrder(i)
                 if ok then
@@ -1264,13 +1271,13 @@ local function BuildJournal()
         if i < 3 then ordKids[#ordKids + 1] = UIKit.Divider() end
     end
     jrn_.orderBox = UI.Panel({
-        width = "100%", height = 336, flexShrink = 0, visible = false,
+        width = "100%", height = 356, flexShrink = 0, visible = false,
         flexDirection = "column", justifyContent = "center", gap = 6,
         children = ordKids,
     })
 
     MakePopup("journal", "航海志", { jrn_.tabBar, jrn_.goalBox, jrn_.mapBox, jrn_.gridBox, jrn_.orderBox }, {
-        height = 468,
+        height = 488,
         onOpen = RefreshJournal,
     })
 end
@@ -1347,16 +1354,16 @@ local function BuildMerchant()
         shop_.tab = idx; shop_.selIdx = 1; shop_.tabBar:SetActive(idx)
         Audio.Play("click"); RefreshMerchant()
     end, 32)
-    shop_.coinLbl = Text("持有金币：0", 13, UC.ink, true, false, { width = "100%", height = 18, textAlign = "right" })
+    shop_.coinLbl = Text("持有金币：0", 13, UC.ink, true, false, { width = "100%", height = 20, textAlign = "right" })
     local gridPanel, cells = MakePureGrid(4, 2, function(slotIdx)
         if shop_.entries[slotIdx] then shop_.selIdx = slotIdx; Audio.Play("click"); RefreshMerchant() end
     end)
     shop_.cells = cells
-    shop_.dIcon = Widgets.Icon({ kind = "coin", size = 60 })
-    shop_.dName = Text("", 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
-    shop_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", height = 20, overflow = "hidden" })
+    shop_.dIcon = Widgets.Icon({ kind = "coin", size = 54 })
+    shop_.dName = Text("", 14, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
+    shop_.dDesc = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
     shop_.actBtn = UIKit.Button({
-        text = "购买", variant = "gold", width = 76, height = 36,
+        text = "购买", variant = "gold", width = 68, height = 36, fontSize = 14, paddingHorizontal = 6,
         onClick = function()
             local cur = shop_.entries[shop_.selIdx]
             if not cur then return end
@@ -1369,9 +1376,8 @@ local function BuildMerchant()
             RefreshMerchant()
         end,
     })
-    local refreshIdle = "刷新货架"
     shop_.refBtn = UIKit.Button({
-        text = refreshIdle, variant = "wood", width = 92, height = 36,
+        text = "刷新货架", variant = "wood", width = 108, height = 36, fontSize = 13, paddingHorizontal = 8,
         onClick = function()
             if AdService.inFlight then return end
             shop_.refBtn:SetDisabled(true)
@@ -1379,7 +1385,7 @@ local function BuildMerchant()
             AdService.ShowRewarded({
                 placement = "refreshShop",
                 onRestore = function()
-                    shop_.refBtn:SetText(refreshIdle)
+                    shop_.refBtn:SetText("刷新货架")
                     shop_.refBtn:SetDisabled(false)
                 end,
                 onReward = function()
@@ -1394,12 +1400,12 @@ local function BuildMerchant()
         end,
     })
     local dock = UI.Panel({
-        width = "100%", height = 78, flexShrink = 0,
-        flexDirection = "row", alignItems = "center", gap = 10,
+        width = "100%", height = 74, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 8,
         children = {
             UI.Panel({
-                width = 68, height = 68, flexShrink = 0, alignItems = "center", justifyContent = "center",
-                children = { UIKit.GlowStage({ position = "absolute", width = 68, height = 68 }), shop_.dIcon },
+                width = 60, height = 60, flexShrink = 0, alignItems = "center", justifyContent = "center",
+                children = { UIKit.GlowStage({ position = "absolute", width = 60, height = 60 }), shop_.dIcon },
             }),
             UI.Panel({
                 flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = "column", gap = 4,
@@ -1409,8 +1415,8 @@ local function BuildMerchant()
         },
     })
     local npcArt = Widgets.Icon({ kind = "merchant", size = 50 })
-    shop_.npcTitle = Text((Config.Merchant.name or "老海叔") .. " · 海上行商", 15, UC.ink, true, false, { width = "100%", height = 20 })
-    shop_.npcTalk = Text("刚靠岸的新鲜补给，随便挑！", 12, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
+    shop_.npcTitle = Text((Config.Merchant.name or "老海叔") .. " · 海上行商", 14, UC.ink, true, false, { width = "100%", height = 22 })
+    shop_.npcTalk = Text("新鲜补给，随便挑！", 11, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
     local npcStrip = UI.Panel({
         width = "100%", height = 60, flexShrink = 0,
         flexDirection = "row", alignItems = "center", gap = 10,
@@ -1506,8 +1512,8 @@ end
 
 local function BuildSettings()
     set_.toggles = {}
-    set_.saveLbl = Text("本地：未保存 · 云端：未保存", 12, UC.inkDim, false, false, {
-        width = "100%", height = 20, textAlign = "center", overflow = "hidden",
+    set_.saveLbl = Text("本地：未保存 · 云端：未保存", 11, UC.inkDim, false, false, {
+        width = "100%", height = 18, textAlign = "center", overflow = "hidden",
     })
     local saveBtn = UIKit.Button({
         text = "保存", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 14,
@@ -1555,7 +1561,7 @@ local function BuildSettings()
         UIKit.Divider(),
         actionRow,
         set_.saveLbl,
-        Text(Config.VERSION, 11, UC.inkDim, false, false, { width = "100%", height = 16, textAlign = "center" }),
+        Text(Config.VERSION, 11, UC.inkDim, false, false, { width = "100%", height = 18, textAlign = "center" }),
         okBtn,
     }, { height = 376, gap = 6, onOpen = RefreshSettings })
     p.noteBtn = noteBtn
@@ -1656,8 +1662,8 @@ end
 
 local function BuildResetModals()
     MakePopup("reset1", "重置确认", {
-        Text("危险警告（1/2）", 17, UC.bad, true, false, { width = "100%", height = 24, textAlign = "center" }),
-        Text("此操作将清除本地与云端存档，且无法恢复", 13, UC.bad, false, false, { width = "100%", height = 40, whiteSpace = "normal", textAlign = "center" }),
+        Text("危险警告（1/2）", 17, UC.bad, true, false, { width = "100%", height = 26, textAlign = "center" }),
+        Text("此操作将清除本地与云端存档，且无法恢复", 13, UC.bad, false, false, { width = "100%", minHeight = 36, whiteSpace = "normal", textAlign = "center" }),
         UI.Panel({
             width = "100%", height = 40, flexShrink = 0, flexDirection = "row", gap = 10,
             children = {
@@ -1668,8 +1674,8 @@ local function BuildResetModals()
     }, { height = 220, noClose = true })
 
     MakePopup("reset2", "最后确认", {
-        Text("最终红色警告（2/2）", 17, UC.bad, true, false, { width = "100%", height = 24, textAlign = "center" }),
-        Text("点击彻底清空后将立即从零开始，绝无撤销机会", 13, UC.bad, true, false, { width = "100%", height = 40, whiteSpace = "normal", textAlign = "center" }),
+        Text("最终红色警告（2/2）", 17, UC.bad, true, false, { width = "100%", height = 26, textAlign = "center" }),
+        Text("点击彻底清空后将立即从零开始，绝无撤销机会", 13, UC.bad, true, false, { width = "100%", minHeight = 36, whiteSpace = "normal", textAlign = "center" }),
         UI.Panel({
             width = "100%", height = 40, flexShrink = 0, flexDirection = "row", gap = 10,
             children = {
@@ -1689,7 +1695,7 @@ end
 
 local function BuildCloudFail()
     MakePopup("cloudFail", TX.cloudFailTitle, {
-        Text(TX.cloudFailDesc, 14, UC.inkDim, false, false, { width = "100%", height = 44, whiteSpace = "normal", textAlign = "center" }),
+        Text(TX.cloudFailDesc, 14, UC.inkDim, false, false, { width = "100%", minHeight = 36, whiteSpace = "normal", textAlign = "center" }),
         UI.Panel({
             width = "100%", height = 40, flexShrink = 0, flexDirection = "row", gap = 10,
             children = {
@@ -1741,7 +1747,7 @@ local function BuildDeath()
         end,
     })
     MakePopup("dead", TX.deadTitle, {
-        Text(TX.deadDesc, 14, UC.inkDim, false, false, { width = "100%", height = 44, whiteSpace = "normal", textAlign = "center" }),
+        Text(TX.deadDesc, 14, UC.inkDim, false, false, { width = "100%", minHeight = 36, whiteSpace = "normal", textAlign = "center" }),
         UI.Panel({
             width = "100%", height = 42, flexShrink = 0, flexDirection = "row", gap = 10,
             children = { freeBtn, adBtn },
@@ -1768,8 +1774,8 @@ local function RefreshStatus()
     local zone = World.GetSeaZone()
     local zName = (zone == "far" and "远海") or (zone == "mid" and "中海") or "近海"
     st_.titleInfo:SetText(string.format("漂流少女 · Lv.%d", d.level))
-    st_.expInfo:SetText(string.format("经验 %d/%d · %s（%d格）", d.xp, State.XPNeed(d.level), vh and vh.name or "小木筏", State.TileCount()))
-    st_.raftInfo:SetText(string.format("航速 %.1fm/s · 舒适 %d · %s", Build.GetSpeedBonus(), State.GetComfort(), zName))
+    st_.expInfo:SetText(string.format("经验 %d/%d · %s %d格", d.xp, State.XPNeed(d.level), vh and vh.name or "小木筏", State.TileCount()))
+    st_.raftInfo:SetText(string.format("航速 %.1fm/s · 舒适%d · %s", Build.GetSpeedBonus(), State.GetComfort(), zName))
 
     local vals = { hp = d.hp, water = d.water, food = d.food }
     for k, v in pairs(vals) do
@@ -1794,14 +1800,14 @@ local function RefreshStatus()
     st_.effLbl:SetText("当前状态：" .. table.concat(effList, " · "))
 
     local cat = d.cat or {}
-    st_.catLbl:SetText(string.format("%s · 心情%d/20 · Lv.%d", cat.name or "橘子", cat.mood or 10, cat.affinity or 1))
+    st_.catLbl:SetText(string.format("%s · 心情%d/20", cat.name or "橘子", cat.mood or 10))
 end
 
 local function BuildStatus()
     local heroArt = Widgets.Icon({ kind = "heroine", size = 54 })
-    st_.titleInfo = Text("漂流少女 · Lv.1", 16, UC.ink, true, false, { width = "100%", height = 20 })
-    st_.expInfo = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 17, overflow = "hidden" })
-    st_.raftInfo = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 17, overflow = "hidden" })
+    st_.titleInfo = Text("漂流少女 · Lv.1", 15, UC.ink, true, false, { width = "100%", height = 22 })
+    st_.expInfo = Text("", 11, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
+    st_.raftInfo = Text("", 11, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
     local header = UI.Panel({
         width = "100%", height = 64, flexShrink = 0,
         flexDirection = "row", alignItems = "center", gap = 10,
@@ -1818,26 +1824,26 @@ local function BuildStatus()
     })
 
     local function DetailRow(key, iconKind, label, c1, c2)
-        local bar = Widgets.StatBar({ width = 104, height = 11, color = c1, color2 = c2, initial = 1 })
-        local vLbl = Text("100/100", 12, UC.ink, true, false, { width = 54, textAlign = "right" })
-        local tLbl = Text("充沛", 12, UC.good, true, false, { width = 32, textAlign = "right" })
+        local bar = Widgets.StatBar({ width = 88, height = 11, color = c1, color2 = c2, initial = 1 })
+        local vLbl = Text("100/100", 11, UC.ink, true, false, { width = 64, textAlign = "right" })
+        local tLbl = Text("充沛", 12, UC.good, true, false, { width = 36, textAlign = "right" })
         st_.bars[key], st_.vals[key], st_.tags[key] = bar, vLbl, tLbl
         return UI.Panel({
             width = "100%", height = 24, flexShrink = 0,
-            flexDirection = "row", alignItems = "center", gap = 6,
+            flexDirection = "row", alignItems = "center", gap = 4,
             children = {
                 Widgets.Icon({ kind = iconKind, size = 18 }),
-                Text(label, 13, UC.ink, true, false, { width = 32 }),
+                Text(label, 12, UC.ink, true, false, { width = 32 }),
                 bar, vLbl, tLbl,
             },
         })
     end
 
-    st_.effLbl = Text("", 12, UC.inkDim, false, false, { width = "100%", height = 34, whiteSpace = "normal", lineHeight = 1.25 })
+    st_.effLbl = Text("", 12, UC.inkDim, false, false, { width = "100%", minHeight = 34, whiteSpace = "normal", lineHeight = 1.25 })
 
-    st_.catLbl = Text("", 12, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, overflow = "hidden" })
+    st_.catLbl = Text("", 11, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, overflow = "hidden" })
     local petBtn = UIKit.Button({
-        text = "抚摸", variant = "gold", width = 64, height = 30, fontSize = 13,
+        text = "抚摸", variant = "gold", width = 68, height = 30, fontSize = 13, paddingHorizontal = 6,
         onClick = function()
             local _, gift = Island.PetCat()
             Audio.Play("pickup")
@@ -1938,8 +1944,8 @@ end
 local function BuildTopRight()
     local children = { UIKit.NineSlice({ preset = "hud_pill" }) }
     for _, id in ipairs(Config.HudResources) do
-        local icon = Widgets.Icon({ kind = Config.Items[id].icon, size = 16 })
-        local label = Text("0", 13, UC.text, true, true, { minWidth = 16 })
+        local icon = Widgets.Icon({ kind = Config.Items[id].icon, size = 15 })
+        local label = Text("0", 12, UC.text, true, true, { minWidth = 14 })
         resIcons_[id], resLabels_[id] = icon, label
         children[#children + 1] = UI.Panel({
             flexDirection = "row", alignItems = "center", gap = 3,
@@ -1947,20 +1953,37 @@ local function BuildTopRight()
         })
     end
     local pill = UI.Panel({
-        height = 34, paddingHorizontal = 10,
-        flexDirection = "row", alignItems = "center", gap = 6,
+        height = 34, paddingHorizontal = 18,
+        flexDirection = "row", alignItems = "center", gap = 5,
         onClick = function() OpenPopup("bag") end,
         children = children,
     })
     btnGear_ = Widgets.RoundButton({ kind = "gear", size = 38, redDot = true, onClick = function() OpenPopup("settings") end })
     btnMap_ = Widgets.RoundButton({ kind = "compass", size = 36, onClick = function() OpenJournalTab(2) end })
+    local kids = {
+        pill,
+        UI.Panel({ flexDirection = "row", gap = 8, children = { btnMap_, btnGear_ } }),
+    }
+    btnAdmin_ = nil
+    if AdminAccess.IsAdmin() then
+        btnAdmin_ = UIKit.Button({
+            id = "adminConsoleEntry",
+            text = "调试",
+            variant = "red",
+            width = 62,
+            height = 28,
+            fontSize = 12,
+            paddingHorizontal = 6,
+            onClick = function()
+                if AdminAccess.IsAdmin() then OpenPopup("devConsole") end
+            end,
+        })
+        kids[#kids + 1] = btnAdmin_
+    end
     return UI.Panel({
         position = "absolute", top = U.edge + U.capsuleReserve, right = U.edge,
-        flexDirection = "column", alignItems = "flex-end", gap = 8,
-        children = {
-            pill,
-            UI.Panel({ flexDirection = "row", gap = 8, children = { btnMap_, btnGear_ } }),
-        },
+        flexDirection = "column", alignItems = "flex-end", gap = 6,
+        children = kids,
     })
 end
 
@@ -1971,12 +1994,12 @@ local function BuildQuest()
     questCheck_:Hide()
     dayLabel_ = Text("第1天 · 昼 · 晴", 11, UC.text, true, true)
     local dayPill = UI.Panel({
-        height = 22, paddingHorizontal = 10, alignSelf = "flex-start",
+        height = 24, paddingHorizontal = 18, alignSelf = "flex-start",
         flexDirection = "row", alignItems = "center", justifyContent = "center",
         children = { UIKit.NineSlice({ preset = "hud_pill" }), dayLabel_ },
     })
     questPanel_ = UI.Panel({
-        minWidth = 174, paddingVertical = 8, paddingHorizontal = 16,
+        minWidth = 194, paddingVertical = 10, paddingHorizontal = 26,
         flexDirection = "column", gap = 3,
         onClick = function() OpenJournalTab(1) end,
         children = {
@@ -1999,21 +2022,21 @@ local function BuildQuest()
 end
 
 local function BuildGuideBar()
-    guideLbl_ = Text("", 12, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, height = 18, overflow = "hidden" })
+    guideLbl_ = Text("", 11, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, height = 20, overflow = "hidden" })
     local goBtn = UIKit.Button({
-        text = "前往", variant = "gold", width = 48, height = 26, fontSize = 12,
+        text = "前往", variant = "gold", width = 58, height = 26, fontSize = 12, paddingHorizontal = 6,
         onClick = function() RunQuestGuide() end,
     })
     local hideBtn = UIKit.Button({
-        text = "×", variant = "wood", width = 24, height = 24, fontSize = 12,
+        text = "×", variant = "wood", width = 26, height = 26, fontSize = 12, paddingHorizontal = 4,
         onClick = function()
             State.data.guideDismissed = true
             guideBar_:Hide()
         end,
     })
     guideBar_ = UI.Panel({
-        position = "absolute", top = 176, left = U.edge, right = U.edge, height = 38,
-        paddingHorizontal = 12,
+        position = "absolute", top = 184, left = U.edge, right = U.edge, height = 40,
+        paddingHorizontal = 24,
         flexDirection = "row", alignItems = "center", gap = 6,
         children = {
             UIKit.NineSlice({ preset = "quest_scroll" }),
@@ -2090,7 +2113,7 @@ end
 -- 建造放置浮动条 & 钓鱼拉扯条（一次创建，按需 Show/Hide）
 -- ---------------------------------------------------------------------------
 local function BuildPlacementAndFishingBars()
-    buildBarLbl_ = Text("放置：木筏地基", 14, UC.ink, true, false, { width = "100%", height = 20, textAlign = "center" })
+    buildBarLbl_ = Text("放置：木筏地基", 14, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center" })
     buildBar_ = UI.Panel({
         position = "absolute", bottom = 22, left = "5%", width = "90%", height = 104,
         paddingHorizontal = 16, paddingVertical = 12,
@@ -2128,7 +2151,7 @@ local function BuildPlacementAndFishingBars()
     })
     buildBar_:Hide()
 
-    fishBarTitle_ = Text("等待鱼儿上钩……", 14, UC.ink, true, false, { width = "100%", height = 20, textAlign = "center" })
+    fishBarTitle_ = Text("等待鱼儿上钩……", 14, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center" })
     tensionBar_ = Widgets.TensionBar({ width = 260, height = 48 })
     fishHoldBtn_ = UIKit.Button({
         text = "按住收线", flexGrow = 1, flexBasis = 0, height = 38, variant = "gold",
@@ -2327,11 +2350,29 @@ local function Subscribe()
     end
 end
 
+local function RefreshAll()
+    if lvLabel_ then lvLabel_:SetText("Lv." .. (State.data.level or 1)) end
+    for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
+    RefreshQuest()
+    RefreshUpdateDots()
+    if openPopup_ == popups_.bag then RefreshBag()
+    elseif openPopup_ == popups_.build then RefreshBuild()
+    elseif openPopup_ == popups_.journal then RefreshJournal()
+    elseif openPopup_ == popups_.merchant then RefreshMerchant()
+    elseif openPopup_ == popups_.status then RefreshStatus()
+    elseif openPopup_ == popups_.settings then RefreshSettings() end
+end
+Hud.RefreshAll = RefreshAll
+
 -- ---------------------------------------------------------------------------
 -- 初始化
 -- ---------------------------------------------------------------------------
 function Hud.Init(cb, worldView)
     cb_ = cb or {}
+    popups_.devConsole = nil
+    btnAdmin_ = nil
+    openPopup_ = nil
+    titleOpen_ = true
     print("[Hud] Init")
     pcall(function()
         UI.Theme.SetTheme(UI.Theme.ExtendTheme(UI.Theme.GetTheme(), { colors = Config.ThemeColors }))
@@ -2383,6 +2424,18 @@ function Hud.Init(cb, worldView)
     children[#children + 1] = titlePanel
     for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "dive", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status" }) do
         children[#children + 1] = popups_[name].overlay
+    end
+    if AdminAccess.IsAdmin() then
+        local dc = DevConsole.BuildOverlay({
+            openPopup = OpenPopup,
+            closePopup = ClosePopup,
+            toast = Toast,
+            refreshAll = RefreshAll,
+        })
+        if dc then
+            popups_.devConsole = dc
+            children[#children + 1] = dc.overlay
+        end
     end
 
     root_ = UI.Panel({
@@ -2444,6 +2497,10 @@ end
 
 local function HandleKeys()
     if not input then return end
+    if KEY_F9 ~= nil and KeyPress(KEY_F9) and AdminAccess.IsAdmin() then
+        if openPopup_ == popups_.devConsole then ClosePopup() else OpenPopup("devConsole") end
+        return
+    end
     if KeyPress(KEY_ESCAPE) and openPopup_ and openPopup_.name ~= "dead" and openPopup_.name ~= "reset1" and openPopup_.name ~= "reset2" then
         ClosePopup()
         return

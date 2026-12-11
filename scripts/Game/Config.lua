@@ -502,9 +502,9 @@ C.Merchant = {
     intervalDay = 2,
     staySec     = 180,
     greetings   = {
-        "刚靠岸的新鲜补给，随便挑！",
-        "远海淘来的好货，童叟无欺！",
-        "富余物资我这儿照单全收！",
+        "新鲜补给，随便挑！",
+        "远海好货，童叟无欺！",
+        "富余物资照单全收！",
     },
     pool = {
         { id = "seed_potato",     price = 4,  n = 2 },
@@ -547,13 +547,13 @@ C.Ads = {
 -- ---------------------------------------------------------------------------
 C.Quests = {
     -- 一、新手引导（1-7：熟悉打捞、补给、扩建、钓鱼、净水后移交充分自由）
-    { stage = "新手引导", title = "生存下去", desc = "打捞漂流物",   type = "salvage",     count = 1,  guide = "salvage",   hint = "划船靠近漂流物点右下打捞",   reward = { xp = 20 } },
-    { stage = "新手引导", title = "生存下去", desc = "收集木材",     type = "item",        item = "wood", count = 10, guide = "salvage", hint = "多捞木板和木箱攒足十木材", reward = { xp = 30 } },
-    { stage = "新手引导", title = "补充体力", desc = "食用椰子",     type = "use",         item = "coconut", count = 1, guide = "bag_food", hint = "打开背包食物栏选中椰子食用", reward = { xp = 20 } },
-    { stage = "新手引导", title = "扩建木筏", desc = "建造木筏地基", type = "build",       target = "foundation", count = 1, guide = "build", hint = "点建造放一块地基拓宽甲板", reward = { xp = 30, items = { { "rod", 1 } } } },
-    { stage = "新手引导", title = "海的馈赠", desc = "钓到一条海鱼", type = "fish",        count = 1,  guide = "fish",      hint = "点钓鱼甩竿咬钩后按住收线",   reward = { xp = 40 } },
-    { stage = "新手引导", title = "干净的水", desc = "建造净水器",   type = "build",       target = "purifier", count = 1, guide = "build_fac", hint = "在建造设施栏放置净水器",     reward = { xp = 35, items = { { "cup_empty", 2 } } } },
-    { stage = "新手引导", title = "蒸馏饮水", desc = "饮用淡水杯",   type = "use",         item = "cup_freshwater", count = 1, guide = "interact", hint = "点右上设施过滤海水再饮用", reward = { xp = 35 } },
+    { stage = "新手引导", title = "生存下去", desc = "打捞漂流物",   type = "salvage",     count = 1,  guide = "salvage",   hint = "靠近漂流物点打捞",     reward = { xp = 20 } },
+    { stage = "新手引导", title = "生存下去", desc = "收集木材",     type = "item",        item = "wood", count = 10, guide = "salvage", hint = "多捞木板攒10木材", reward = { xp = 30 } },
+    { stage = "新手引导", title = "补充体力", desc = "食用椰子",     type = "use",         item = "coconut", count = 1, guide = "bag_food", hint = "背包食物栏吃椰子", reward = { xp = 20 } },
+    { stage = "新手引导", title = "扩建木筏", desc = "建造木筏地基", type = "build",       target = "foundation", count = 1, guide = "build", hint = "点建造放木筏地基", reward = { xp = 30, items = { { "rod", 1 } } } },
+    { stage = "新手引导", title = "海的馈赠", desc = "钓到一条海鱼", type = "fish",        count = 1,  guide = "fish",      hint = "点钓鱼甩竿并收线",     reward = { xp = 40 } },
+    { stage = "新手引导", title = "干净的水", desc = "建造净水器",   type = "build",       target = "purifier", count = 1, guide = "build_fac", hint = "建造设施放净水器",   reward = { xp = 35, items = { { "cup_empty", 2 } } } },
+    { stage = "新手引导", title = "蒸馏饮水", desc = "饮用淡水杯",   type = "use",         item = "cup_freshwater", count = 1, guide = "interact", hint = "点设施滤水再饮用", reward = { xp = 35 } },
     -- 二、荒海立足（8-14：农田、海岛与护筏，引导渐隐保留目标可选）
     { stage = "荒海立足", title = "生火烤鱼", desc = "建造烤架",     type = "build",       target = "grill", count = 1, guide = "build_fac", hint = "造烤架把生鱼烤熟更顶饿", reward = { xp = 35 } },
     { stage = "荒海立足", title = "海上菜园", desc = "建造种植箱",   type = "build",       target = "planter", count = 1, guide = "build_fac", hint = "放置种植箱开启甲板种菜", reward = { xp = 40, items = { { "seed_potato", 3 } } } },

@@ -414,7 +414,7 @@ def layout_node(w, x: float, y: float, pw: float, ph: float, parent_w_hint=None,
 
     if name == "Label":
         txt = str(prop(w, "text") or "")
-        fs = float(prop(w, "fontSize") or 14) * 1.1
+        fs = float(prop(w, "fontSize") or 14) * (96.0 / 72.0)
         bold = (prop(w, "fontWeight") == "bold")
         ws = prop(w, "whiteSpace")
         if lw is None:
@@ -651,7 +651,7 @@ def render_tree(w, r: PILNvgRenderer, lua_vg, clips: list, card_check: list):
     elif name == "Label":
         txt = str(prop(w, "text") or "")
         if txt:
-            fs = float(prop(w, "fontSize") or 14) * 1.1
+            fs = float(prop(w, "fontSize") or 14) * (96.0 / 72.0)
             bold = (prop(w, "fontWeight") == "bold")
             col = parse_color(prop(w, "fontColor") or {1: 255, 2: 255, 3: 255, 4: 255})
             ta = prop(w, "textAlign") or "left"
@@ -659,10 +659,13 @@ def render_tree(w, r: PILNvgRenderer, lua_vg, clips: list, card_check: list):
             stroke = prop(w, "textStroke")
             lh_k = float(prop(w, "lineHeight") or 1.25)
             lines = wrap_text(txt, max(20, ww), fs, bold) if ws == "normal" else [txt]
+            stroke_pad = 4.0 if stroke is not None else 0.0
             for ln in lines:
                 tw, _ = measure_text(ln, fs, bold)
-                if tw > ww + 12 and ww > 12 and ws != "normal":
-                    clips.append(f"Label overflow: '{ln}' tw={tw:.1f} > w={ww:.1f}")
+                if tw + stroke_pad > ww + 3 and ww > 12 and ws != "normal":
+                    clips.append(f"Label overflow: '{ln}' tw={tw + stroke_pad:.1f} > w={ww:.1f}")
+            if hh > 0 and len(lines) * fs * lh_k > hh + 4:
+                clips.append(f"Label vertical clip: '{txt[:18]}' need={len(lines)*fs*lh_k:.1f} > h={hh:.1f}")
             for li, ln in enumerate(lines):
                 ly = y + li * fs * lh_k + fs * 0.5
                 if ta == "center":
@@ -839,7 +842,14 @@ def main():
     ]
 
     all_clips = []
+    # Assert normal player HUD does NOT instantiate admin entry
+    admin_entry_normal = rt.eval('require("stubs/ui_stub").Find(function(w) return w.props.id == "adminConsoleEntry" end)')
+    if admin_entry_normal is not None:
+        raise RuntimeError("SECURITY REGRESSION: adminConsoleEntry created for non-admin user!")
+
     for tag, popup_name, targets in shots:
+        if popup_name == "journal":
+            rt.execute("require('Game/State').data.quest = 4; require('Game/State').Emit('quest')")
         if popup_name:
             Hud.OpenPopup(popup_name)
             rt.execute('HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))')
@@ -866,6 +876,36 @@ def main():
     """)
     _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_fishing_night_390x844.png")
     all_clips.extend(clips)
+
+    # Admin user runtime (authorized developer UID 366429660): persistent HUD entry + opened DevConsole
+    art = lua54.LuaRuntime(unpack_returned_tuples=True)
+    art.execute("""
+    package.path = "scripts/?.lua;tests/?.lua;" .. package.path
+    local Stub = require("stubs/engine_stub")
+    local UIStub = require("stubs/ui_stub")
+    package.preload["urhox-libs/UI"] = function() return UIStub end
+    _G.GetUserId = function() return 366429660 end
+    dofile("scripts/main.lua")
+    Start()
+    local Config = require('Game/Config')
+    local State = require('Game/State')
+    local startBtn = UIStub.Find(function(w) return w.props.text == Config.Text.start and w.props.onClick ~= nil end)
+    UIStub.Click(startBtn)
+    State.AddItem("coin", 150)
+    local fn = _G["HandleUpdate"]
+    for i = 1, 15 do fn("Update", Stub.EventData(0.016)) end
+    """)
+    AStub = art.eval("require('stubs/engine_stub')")
+    AHud = art.eval("require('Game/Hud')")
+    aroot = AHud._GetRoot()
+    for w, h, fname in [(390, 844, "qa_admin_hud_390x844.png"), (360, 667, "qa_admin_hud_360x667.png")]:
+        _, clips, _ = capture_shot(art, AStub, aroot, w, h, fname)
+        all_clips.extend(clips)
+    AHud.OpenPopup("devConsole")
+    art.execute('HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))')
+    for w, h, fname in [(390, 844, "qa_admin_console_390x844.png"), (360, 667, "qa_admin_console_360x667.png")]:
+        _, clips, _ = capture_shot(art, AStub, aroot, w, h, fname)
+        all_clips.extend(clips)
 
     print(f"QA_DONE total_clips={len(all_clips)}")
 

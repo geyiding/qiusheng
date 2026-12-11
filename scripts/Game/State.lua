@@ -99,11 +99,13 @@ end
 
 State.data = FreshData()
 State.playing = false
+State.godMode = false
 State.islandDist = 999
 
 function State.Reset()
     State.data = FreshData()
     State.playing = false
+    State.godMode = false
     State.islandDist = 999
     State.Emit("reset")
     State.Emit("stats")
@@ -478,6 +480,11 @@ function State.Tick(dt)
     if not State.playing then return end
     local d = State.data
     if d.dead then return end
+    if State.godMode then
+        d.hp, d.water, d.food = Config.Survival.max, Config.Survival.max, Config.Survival.max
+        State.Emit("stats")
+        return
+    end
     local S = Config.Survival
     local eff = State.GetEffects()
     local decayK = eff.casual and 0.5 or 1.0

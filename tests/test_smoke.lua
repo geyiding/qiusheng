@@ -468,6 +468,71 @@ do
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- 10. 管理员白名单 Fail-Closed 鉴权 & 常驻调试控制台双态回归
+-- ---------------------------------------------------------------------------
+do
+    local AdminAccess = require("Game/AdminAccess")
+    local DevConsole = require("Game/DevConsole")
+
+    -- 非管理员 / 游客(0) 默认拒绝且 UI 树无任何控制台入口
+    _G.GetUserId = nil
+    _G.clientCloud = nil
+    Check(not AdminAccess.IsAdmin(), "guest nil userId rejected")
+    Check(UIStub.Find(function(w) return w.props.id == "adminConsoleEntry" end) == nil, "normal player HUD has zero admin button")
+    local okDenied, errDenied = DevConsole.Exec(1, 2)
+    Check((not okDenied) and errDenied == "denied", "non-admin DevConsole.Exec denied")
+
+    -- Fail-Closed：GetUserId 存在且返回 0 时，绝不回退到旧 clientCloud.userId
+    _G.clientCloud = { userId = 366429660 }
+    _G.GetUserId = function() return 0 end
+    Check(not AdminAccess.IsAdmin(), "fail-closed ignores fallback clientCloud when GetUserId returns 0")
+    _G.GetUserId = function() return 99999999 end
+    Check(not AdminAccess.IsAdmin(), "random non-whitelisted userId rejected")
+    _G.GetUserId = function() error("sdk unavailable") end
+    Check(not AdminAccess.IsAdmin(), "error inside GetUserId fails closed")
+
+    -- 四个授权开发者账号全部放行
+    for _, uid in ipairs({ 366429660, "51273782", 126058168, "675344608" }) do
+        _G.GetUserId = function() return uid end
+        Check(AdminAccess.IsAdmin(), "authorized admin uid accepted: " .. tostring(uid))
+    end
+
+    -- 管理员登录下构建 HUD：出现常驻「调试」入口并可运行 5 类测试动作
+    _G.GetUserId = function() return 366429660 end
+    Hud.Init({
+        onSalvage = function() return World.TrySalvage() end,
+    }, WR.View({}))
+    UIStub.Click(FindText(Config.Text.start))
+    Frames(2)
+    local adminBtn = UIStub.Find(function(w) return w.props.id == "adminConsoleEntry" end)
+    Check(adminBtn ~= nil, "admin HUD exposes persistent adminConsoleEntry button")
+    UIStub.Click(adminBtn)
+    Frames(1)
+    Check(Hud.IsBlocking(), "clicking admin button opens DevConsole")
+
+    local c0 = State.Count("coin")
+    local ok1 = DevConsole.Exec(1, 2)
+    Check(ok1 and State.Count("coin") == c0 + 500, "DevConsole tab 1 coin+500 works")
+    local ok2 = DevConsole.Exec(2, 1)
+    Check(ok2 and DevConsole.GetTimeScale() == 3, "DevConsole tab 2 timeScale cycles to 3x")
+    local ok3 = DevConsole.Exec(3, 1)
+    Check(ok3 and State.data.merchant.active, "DevConsole tab 3 summon merchant works")
+    local ok4 = DevConsole.Exec(4, 2)
+    Check(ok4 and State.data.quest >= 8, "DevConsole tab 4 skip onboarding works")
+    local ok5 = DevConsole.Exec(5, 3)
+    Check(ok5 and State.data.adLimits.revive == 0, "DevConsole tab 5 reset ad limits works")
+    RenderAll("admin devConsole opened")
+    DevConsole.Exec(5, 10)
+    Frames(1)
+    Check(not Hud.IsBlocking(), "DevConsole close action closes popup")
+
+    DevConsole.timeScale = 1
+    State.godMode = false
+    _G.GetUserId = nil
+    _G.clientCloud = nil
+end
+
 Stop()
 print(string.format("ALL PASS · %d checks · %d frames · %d nvg calls · %d toasts",
     passed, frames, Stub.nvgCalls, #UIStub.log.toasts))

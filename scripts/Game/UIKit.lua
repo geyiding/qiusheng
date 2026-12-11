@@ -354,6 +354,7 @@ function UIKit.Button(opts)
         fontWeight = (opts.bold ~= false) and "bold" or "normal",
         textStroke = { width = 2, color = { 58, 34, 18, 235 } },
         textAlign = "center",
+        whiteSpace = "nowrap",
         pointerEvents = "none",
     })
     local dot = opts.redDot and RedDot({ visible = false }) or nil
@@ -365,11 +366,12 @@ function UIKit.Button(opts)
     local userClick = opts.onClick
 
     btn = UI.Panel({
+        id = opts.id,
         text = opts.text or "",
         width = opts.width,
         minWidth = opts.minWidth,
         height = opts.height or 40,
-        paddingHorizontal = opts.paddingHorizontal or 12,
+        paddingHorizontal = opts.paddingHorizontal or 8,
         flexGrow = opts.flexGrow,
         flexBasis = opts.flexBasis,
         flexShrink = opts.flexShrink or 0,
@@ -427,6 +429,7 @@ function UIKit.TabBar(labels, onSelect, height)
             fontColor = (i == 1) and Config.UIColor.ink or Config.UIColor.text,
             fontWeight = "bold",
             textAlign = "center",
+            whiteSpace = "nowrap",
             pointerEvents = "none",
         })
         local tab = UI.Panel({
