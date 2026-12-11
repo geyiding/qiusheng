@@ -2448,13 +2448,6 @@ function Hud.Init(cb, worldView)
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
     RefreshQuest()
     RefreshUpdateDots()
-    -- DEBUG-ONLY
-    if _G.__UI_DEBUG_POPUP then
-        if title_ then title_:Hide() end
-        titleOpen_ = false
-        local ok, err = pcall(function() OpenPopup(_G.__UI_DEBUG_POPUP) end)
-        if not ok then print("[DEBUG] failed: " .. tostring(err)) end
-    end
     print("[Hud] Init done")
 end
 
