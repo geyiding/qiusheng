@@ -2019,6 +2019,8 @@ function Hud.Init(cb, worldView)
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
     RefreshQuest()
     RefreshUpdateDots()
+    -- DEBUG-ONLY
+    if _G.__UI_DEBUG_POPUP == "settings_title" then OpenPopup("settings") end
     print("[Hud] Init done")
 end
 
