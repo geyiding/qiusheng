@@ -2011,7 +2011,7 @@ function Hud.Init(cb, worldView)
             if title_ then title_:Hide() end
             titleOpen_ = false
             bag_.catIdx = 5
-            bag_.selIdx = 1
+            bag_.selIdx = 2
             bag_.tabBar:SetActive(5)
             OpenPopup("bag")
             RefreshBag()
