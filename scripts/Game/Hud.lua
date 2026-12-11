@@ -2025,7 +2025,12 @@ function Hud.Init(cb, worldView)
     if _G.__UI_DEBUG_POPUP then
         if title_ then title_:Hide() end
         titleOpen_ = false
-        if _G.__UI_DEBUG_POPUP == "bagcraft" then
+        if _G.__UI_DEBUG_POPUP == "build" then
+            if title_ then title_:Hide() end
+            titleOpen_ = false
+            OpenPopup("build")
+            RefreshBuild()
+        elseif _G.__UI_DEBUG_POPUP == "bagcraft" then
             if title_ then title_:Hide() end
             titleOpen_ = false
             bag_.catIdx = 5
