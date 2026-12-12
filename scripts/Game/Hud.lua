@@ -962,14 +962,31 @@ local function RunQuestGuide()
         bag_.catIdx = 2; bag_.page = 1; bag_.selIdx = 1
         if bag_.tabBar then bag_.tabBar:SetActive(2) end
         OpenPopup("bag")
-    elseif g == "build" then
-        local tab = (q.type == "vehicle") and 4 or 1
-        build_.catIdx = tab; build_.page = 1; build_.selIdx = 1
+    elseif g == "build" or g == "build_fac" then
+        local tab, sel = 1, 1
+        if q.type == "vehicle" then
+            tab, sel = 4, 1
+        else
+            -- 按目标建造物的实际分类定位 tab，避免硬编码跳错分类
+            local target = q.target
+            local cat
+            for _, b in ipairs(Config.Builds) do
+                if b.id == target then cat = b.cat; break end
+            end
+            for i, c in ipairs(BUILD_CATS) do
+                if c == cat then tab = i; break end
+            end
+            -- 在该分类里选中目标条目
+            local n = 0
+            for _, b in ipairs(Config.Builds) do
+                if b.cat == cat then
+                    n = n + 1
+                    if b.id == target then sel = n; break end
+                end
+            end
+        end
+        build_.catIdx = tab; build_.page = 1; build_.selIdx = sel
         if build_.tabBar then build_.tabBar:SetActive(tab) end
-        OpenPopup("build")
-    elseif g == "build_fac" then
-        build_.catIdx = 2; build_.page = 1; build_.selIdx = 1
-        if build_.tabBar then build_.tabBar:SetActive(2) end
         OpenPopup("build")
     elseif g == "fish" then
         if openPopup_ then ClosePopup() end
