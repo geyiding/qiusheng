@@ -69,12 +69,15 @@ local function GetEntry(nvg, name)
     return rec
 end
 
-local function Blit(nvg, e, sx, sy, sw, sh, dx, dy, dw, dh, alpha)
+local function BlitSlice(nvg, e, sx, sy, sw, sh, dx, dy, dw, dh, alpha, insetX, insetY, padL, padT, padR, padB)
     if sw <= 0 or sh <= 0 or dw <= 0 or dh <= 0 then return end
+    if insetX and sw >= 4 then sx = sx + 0.5; sw = sw - 1 end
+    if insetY and sh >= 4 then sy = sy + 0.5; sh = sh - 1 end
     local kx, ky = dw / sw, dh / sh
     local paint = nvgImagePattern(nvg, dx - sx * kx, dy - sy * ky, e.w * kx, e.h * ky, 0, e.handle, alpha or 1)
+    local pl, pt, pr, pb = padL or 0, padT or 0, padR or 0, padB or 0
     nvgBeginPath(nvg)
-    nvgRect(nvg, dx, dy, dw, dh)
+    nvgRect(nvg, dx - pl, dy - pt, dw + pl + pr, dh + pt + pb)
     nvgFillPaint(nvg, paint)
     nvgFill(nvg)
 end
@@ -84,7 +87,7 @@ function UIKit.Draw(nvg, name, x, y, w, h, alpha)
     if not e then return false end
     x, y, w, h = floor(x + 0.5), floor(y + 0.5), floor(w + 0.5), floor(h + 0.5)
     if w <= 0 or h <= 0 then return true end
-    Blit(nvg, e, 0, 0, e.w, e.h, x, y, w, h, alpha or 1)
+    BlitSlice(nvg, e, 0, 0, e.w, e.h, x, y, w, h, alpha or 1, false, false, 0, 0, 0, 0)
     return true
 end
 
@@ -141,23 +144,38 @@ function UIKit.Nine(nvg, name, x, y, w, h, alpha)
     local k = min(1, kw, kh)
     local L, T, R, B = floor(lD * k + 0.5), floor(tD * k + 0.5), floor(rD * k + 0.5), floor(bD * k + 0.5)
     local sw, sh = e.w - l - r, e.h - t - b
-    local dw, dh = w - L - R, h - T - B
+    local x0, x1, x2 = x, x + L, x + w - R
+    local y0, y1, y2 = y, y + T, y + h - B
+    local dw, dh = x2 - x1, y2 - y1
     local a = alpha or 1
-    if T > 0 and t > 0 then
-        if L > 0 and l > 0 then Blit(nvg, e, 0, 0, l, t, x, y, L, T, a) end
-        if dw > 0 and sw > 0 then Blit(nvg, e, l, 0, sw, t, x + L, y, dw, T, a) end
-        if R > 0 and r > 0 then Blit(nvg, e, l + sw, 0, r, t, x + w - R, y, R, T, a) end
+    -- 关闭形状 AA + 内缝微重叠 + 拉伸轴 UV 内缩，消除九宫格真机井字细线与渗色
+    local ovX = (a >= 0.99) and min(0.75, L, R) or 0
+    local ovY = (a >= 0.99) and min(0.75, T, B) or 0
+    nvgSave(nvg)
+    if nvgShapeAntiAlias then nvgShapeAntiAlias(nvg, 0) end
+    -- 1. 中心区（双向内缩 + 四向内部重叠）
+    if dw > 0 and dh > 0 and sw > 0 and sh > 0 then
+        BlitSlice(nvg, e, l, t, sw, sh, x1, y1, dw, dh, a, true, true, ovX, ovY, ovX, ovY)
+    end
+    -- 2. 四条边（仅拉伸轴内缩并向内部两角帽方向微重叠）
+    if dw > 0 and sw > 0 then
+        if T > 0 and t > 0 then BlitSlice(nvg, e, l, 0, sw, t, x1, y0, dw, T, a, true, false, ovX, 0, ovX, 0) end
+        if B > 0 and b > 0 then BlitSlice(nvg, e, l, t + sh, sw, b, x1, y2, dw, B, a, true, false, ovX, 0, ovX, 0) end
     end
     if dh > 0 and sh > 0 then
-        if L > 0 and l > 0 then Blit(nvg, e, 0, t, l, sh, x, y + T, L, dh, a) end
-        if dw > 0 and sw > 0 then Blit(nvg, e, l, t, sw, sh, x + L, y + T, dw, dh, a) end
-        if R > 0 and r > 0 then Blit(nvg, e, l + sw, t, r, sh, x + w - R, y + T, R, dh, a) end
+        if L > 0 and l > 0 then BlitSlice(nvg, e, 0, t, l, sh, x0, y1, L, dh, a, false, true, 0, ovY, 0, ovY) end
+        if R > 0 and r > 0 then BlitSlice(nvg, e, l + sw, t, r, sh, x2, y1, R, dh, a, false, true, 0, ovY, 0, ovY) end
+    end
+    -- 3. 四角帽最后绘制（无内缩、无外扩，保外廓干净无渗漏）
+    if T > 0 and t > 0 then
+        if L > 0 and l > 0 then BlitSlice(nvg, e, 0, 0, l, t, x0, y0, L, T, a, false, false, 0, 0, 0, 0) end
+        if R > 0 and r > 0 then BlitSlice(nvg, e, l + sw, 0, r, t, x2, y0, R, T, a, false, false, 0, 0, 0, 0) end
     end
     if B > 0 and b > 0 then
-        if L > 0 and l > 0 then Blit(nvg, e, 0, t + sh, l, b, x, y + h - B, L, B, a) end
-        if dw > 0 and sw > 0 then Blit(nvg, e, l, t + sh, sw, b, x + L, y + h - B, dw, B, a) end
-        if R > 0 and r > 0 then Blit(nvg, e, l + sw, t + sh, r, b, x + w - R, y + h - B, R, B, a) end
+        if L > 0 and l > 0 then BlitSlice(nvg, e, 0, t + sh, l, b, x0, y2, L, B, a, false, false, 0, 0, 0, 0) end
+        if R > 0 and r > 0 then BlitSlice(nvg, e, l + sw, t + sh, r, b, x2, y2, R, B, a, false, false, 0, 0, 0, 0) end
     end
+    nvgRestore(nvg)
     return true
 end
 

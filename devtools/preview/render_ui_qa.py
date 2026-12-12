@@ -233,8 +233,12 @@ class PILNvgRenderer:
         dx2, dy2 = self.xform(rx + rw, ry + rh)
         pw = max(1, int(round(abs(dx2 - dx))))
         ph = max(1, int(round(abs(dy2 - dy))))
-        resample = Image.Resampling.NEAREST if (pw >= crop.width and crop.width <= 64) else Image.Resampling.BILINEAR
+        resample = Image.Resampling.NEAREST if (pw >= crop.width or crop.width <= 400) else Image.Resampling.BILINEAR
         scaled = crop.resize((pw, ph), resample)
+        if dx2 < dx:
+            scaled = scaled.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        if dy2 < dy:
+            scaled = scaled.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         a_mul = float(pa) * self.alpha
         if a_mul < 0.999:
             r_, g_, b_, a_ = scaled.split()
@@ -758,6 +762,7 @@ def bind_nvg(rt, r: PILNvgRenderer):
     g.nvgScale = lambda vg, sx, sy: r.scale(sx, sy)
     g.nvgRotate = lambda vg, ang: r.rotate(ang)
     g.nvgResetTransform = lambda vg: setattr(r, "mat", [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    g.nvgShapeAntiAlias = lambda vg, en: None
     g.nvgScissor = lambda vg, *a: None
     g.nvgFontSize = lambda vg, sz: setattr(r, "font_size", float(sz))
     g.nvgFontFace = lambda vg, f: setattr(r, "font_bold", "bold" in str(f).lower())
@@ -805,21 +810,41 @@ def main():
     local Build = require('Game/Build')
     local startBtn = UIStub.Find(function(w) return w.props.text == Config.Text.start and w.props.onClick ~= nil end)
     UIStub.Click(startBtn)
-    State.AddItem("wood", 48)
-    State.AddItem("scrap", 12)
-    State.AddItem("coin", 150)
+    State.AddItem("wood", 99)
+    State.AddItem("scrap", 40)
+    State.AddItem("coin", 250)
     State.AddItem("coconut", 5)
     State.AddItem("fish_cooked", 3)
-    State.AddItem("rope", 6)
+    State.AddItem("rope", 30)
     State.AddItem("rod", 1)
     State.AddItem("cup_freshwater", 2)
     State.AddItem("potato", 4)
     State.AddItem("seed_potato", 3)
-    State.AddXP(160)
+    State.AddItem("metal", 20)
+    State.AddItem("cloth", 20)
+    State.AddItem("plastic", 20)
+    State.AddItem("straw", 20)
+    State.AddItem("glass", 20)
+    State.AddItem("leaf", 30)
+    State.AddItem("plank", 30)
+    State.AddItem("nail", 20)
+    State.AddXP(6000)
+    for _, b in ipairs(Config.Builds) do State.data.blueprints[b.id] = true end
     Build.Place("foundation", 2, 0)
+    Build.Place("foundation", 2, 1)
+    Build.Place("foundation", 2, -1)
+    Build.Place("foundation", -1, 2)
+    Build.Place("foundation", 0, 2)
+    Build.Place("foundation", 1, 2)
     Build.Place("purifier", 2, 0)
+    Build.Place("stew_pot", 2, 1)
+    Build.Place("loom", 2, -1)
+    Build.Place("hammock", -1, 2)
+    Build.Place("parasol", 0, 2)
+    Build.Place("beehive", 1, 2)
     Build.Place("planter", -1, 1)
     Build.Place("lantern", 0, -1)
+    Build.Place("sprinkler", -1, -1)
     local Island = require("Game/Island")
     local World = require("Game/World")
     Island.SpawnMerchant()
@@ -876,6 +901,76 @@ def main():
     """)
     _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_fishing_night_390x844.png")
     all_clips.extend(clips)
+
+    rt.execute("""
+    require('Game/Fishing').Cancel()
+    require('Game/State').data.dayNight.time = 0.25
+    require('Game/Hud').OpenBuildTarget("craft", "rod")
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_build_craft_390x844.png")
+    all_clips.extend(clips)
+    rt.execute("require('Game/Hud').ClosePopup(); HandleUpdate('Update', require('stubs/engine_stub').EventData(0.016))")
+
+    # Large multi-zone explorable island (dual-screen)
+    rt.execute("""
+    local Island = require('Game/Island')
+    local World = require('Game/World')
+    World.EnterIsland("near_1")
+    Island.player.x = 0
+    Island.player.y = -4.5
+    World.cam.x = 0
+    World.cam.y = -0.8
+    for i = 1, 3 do HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_island_390x844.png"), (360, 667, "qa_island_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+    rt.execute("require('Game/World').LeaveIsland()")
+
+    # Side-scrolling underwater shipwreck diving (dual-screen: active harpoon + fish + clam states + hull pry)
+    rt.execute("""
+    local Dive = require('Game/Dive')
+    local World = require('Game/World')
+    World.EnterDive(1, true)
+    for i = 1, 12 do
+        Dive.diver.x = -3.4
+        Dive.diver.y = -9.9
+        Dive.diver.face = 1
+        Dive.diver.invuln = 0
+        Dive.ox = 74
+        World.cam.x = -0.2
+        World.cam.y = -10.8
+        HandleUpdate("Update", require("stubs/engine_stub").EventData(0.08))
+    end
+    Dive.time = 3.6
+    Dive.diver.x = -3.6
+    Dive.diver.y = -9.9
+    Dive.diver.face = 1
+    Dive.diver.invuln = 0
+    Dive.ox = 74
+    Dive.fishCaught = 2
+    Dive.collectedCount = 1
+    Dive.fish[4].x = -0.3
+    Dive.fish[4].y = -9.7
+    Dive.fish[4].dir = -1
+    Dive.fish[5].x = -4.2
+    Dive.fish[5].y = -7.6
+    Dive.treasures[3].work = 2
+    Dive.harpoon.state = "out"
+    Dive.harpoon.dx = 0.99
+    Dive.harpoon.dy = 0.06
+    Dive.harpoon.x = -1.2
+    Dive.harpoon.y = -9.75
+    Dive.harpoon.dist = 2.4
+    World.cam.x = -0.4
+    World.cam.y = -10.8
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.001))
+    """)
+    for w, h, fname in [(390, 844, "qa_dive_390x844.png"), (360, 667, "qa_dive_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+    rt.execute("require('Game/World').LeaveDive('manual')")
 
     # Admin user runtime (authorized developer UID 366429660): persistent HUD entry + opened DevConsole
     art = lua54.LuaRuntime(unpack_returned_tuples=True)

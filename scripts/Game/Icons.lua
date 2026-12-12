@@ -435,13 +435,6 @@ local TEX_ALIAS = {
     berry = "strawberry",
     fish = "fish_sardine",
     gather = "leaf",
-    shark_fence = "plank",
-    loom = "cloth",
-    stew_pot = "grill",
-    beehive = "coop",
-    sprinkler = "watering_can",
-    hammock = "bed",
-    parasol = "sail",
     dish_fish_soup = "fish_cooked",
     dish_fruit_juice = "cup_freshwater",
     dish_honey_cake = "strawberry",
@@ -449,9 +442,24 @@ local TEX_ALIAS = {
     shark_meat = "fish_cooked",
     pumpkin = "watermelon",
     telescope = "glass",
+    dive = "dive_chest",
+    dive_o2 = "dive_o2",
+    dive_clam = "dive_clam",
+    dive_clam_closed = "dive_clam_closed",
+    dive_crate = "dive_crate",
+    dive_chest = "dive_chest",
+    dive_bottle = "dive_bottle",
+    dive_harpoon = "dive_harpoon",
 }
 
 Icons.KINDS = DRAW
+Icons.KINDS.dive_o2 = Icons.KINDS.dive_o2 or DRAW.chest
+Icons.KINDS.dive_clam = Icons.KINDS.dive_clam or DRAW.chest
+Icons.KINDS.dive_clam_closed = Icons.KINDS.dive_clam_closed or DRAW.chest
+Icons.KINDS.dive_crate = Icons.KINDS.dive_crate or DRAW.chest
+Icons.KINDS.dive_chest = Icons.KINDS.dive_chest or DRAW.chest
+Icons.KINDS.dive_bottle = Icons.KINDS.dive_bottle or DRAW.chest
+Icons.KINDS.dive_harpoon = Icons.KINDS.dive_harpoon or DRAW.spear
 
 function Icons.Draw(vg, kind, x, y, w, h, alpha)
     if not kind then return end

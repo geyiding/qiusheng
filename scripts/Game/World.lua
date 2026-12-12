@@ -10,6 +10,7 @@ local Fishing = require("Game/Fishing")
 local Facilities = require("Game/Facilities")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local Dive = require("Game/Dive")
 
 local World = {}
 
@@ -313,14 +314,47 @@ end
 function World.EnterIsland(id)
     World.mode = "island"
     Island.Enter(id)
+    World.cam.x, World.cam.y = Island.player.x, Island.player.y
 end
 
 function World.LeaveIsland()
     World.mode = "ocean"
+    World.cam.x, World.cam.y = World.raft.x, World.raft.y
 end
 
--- 主按钮动作（始终负责海面打捞 / 岛上采集，不与设备按钮混切）
+function World.EnterDive(wreckIdx, force)
+    local ok, reason = Dive.Start(wreckIdx, force)
+    if not ok then return false, reason end
+    World.mode = "dive"
+    World.cam.x = math.max(-6.0, math.min(6.0, Dive.diver.x))
+    World.cam.y = math.max(-11.8, math.min(-2.8, Dive.diver.y - 1.2))
+    return true
+end
+
+function World.LeaveDive(reason)
+    if Dive.active then Dive.Finish(reason or "manual") end
+    World.mode = "ocean"
+    World.cam.x, World.cam.y = World.raft.x, World.raft.y
+end
+
+-- 主按钮动作（海洋打捞 / 岛上采集 / 水下射叉与物理交互，绝不与设施按键混切）
 function World.GetPrimaryAction()
+    if World.mode == "dive" then
+        local t = Dive.NearestTreasure()
+        if t then
+            if t.kind == "clam" then
+                local open = Dive.IsClamOpen(t)
+                return "dive_interact", open and "采珠" or "闭合", open and "dive_clam" or "dive_clam_closed", open
+            elseif t.kind == "crate" then
+                return "dive_interact", "撬箱", "dive_crate", true
+            elseif t.kind == "chest" then
+                return "dive_interact", "撬锁", "dive_chest", true
+            else
+                return "dive_interact", "挖瓶", "dive_bottle", true
+            end
+        end
+        return "dive_harpoon", "射叉", "dive_harpoon", (Dive.FindAimFish() ~= nil)
+    end
     if World.mode == "island" then
         local ready = Island.NearestNode() ~= nil
         return "gather", "采集", "gather", ready
@@ -328,10 +362,13 @@ function World.GetPrimaryAction()
     return "salvage", "打捞", "hand", World.HasTargetInRange()
 end
 
--- 独立场景交互/设备按钮动作（仅在靠近设施/商人/小岛/沉船/鲨鱼或需返航时显示）
+-- 独立场景交互按钮动作（仅管外部邂逅与转场：上浮/返航/赶鲨/商人/登岛/潜水；竹筏设施改由直接点击开启）
 function World.GetInteractAction()
+    if World.mode == "dive" then
+        return "surface", "上浮", "sail", (Dive.diver.y >= -3.6 or Dive.TotalHaulCount() >= 6)
+    end
     if World.mode == "island" then
-        return "leave_island", "返航", "sail", false
+        return "leave_island", "返航", "sail", Island.NearDock()
     end
     if Shark.IsThreat() then return "shark", "赶鲨", "spear", true end
     if World.NearMerchant() then return "merchant", "交易", "merchant", true end
@@ -342,11 +379,6 @@ function World.GetInteractAction()
     local wk = World.NearWreck()
     if wk and State.data.level >= 3 then
         return "dive", "潜水", "dive", true
-    end
-    local fac = World.GetActiveFacility()
-    if fac then
-        if fac.state == "ready" then return "collect", "收取", "chest", true end
-        return "facility", "设施", fac.id or "purifier", false
     end
     return nil
 end
@@ -456,14 +488,22 @@ end
 
 local function UpdateIslandWalk(dt, mx, my)
     local p = Island.player
-    local spd = 3.2
+    local spd = 4.0
     local len = math.sqrt(mx * mx + my * my)
     if len > 1 then mx, my = mx / len, my / len end
     p.x = p.x + mx * spd * dt
     p.y = p.y + my * spd * dt
-    local lim = 7.2
-    local d = math.sqrt(p.x * p.x + p.y * p.y)
-    if d > lim then p.x, p.y = p.x / d * lim, p.y / d * lim end
+    for _, ob in ipairs(Island.GetObstacles()) do
+        local minD = ob.r + 0.42
+        local dx, dy = p.x - ob.x, p.y - ob.y
+        local d2 = dx * dx + dy * dy
+        if d2 < minD * minD and d2 > 1e-6 then
+            local d = math.sqrt(d2)
+            p.x = ob.x + (dx / d) * minD
+            p.y = ob.y + (dy / d) * minD
+        end
+    end
+    p.x, p.y = Island.ClampPlayer(p.x, p.y)
     if len > 0.1 then p.face = math.atan(my, mx) end
 end
 
@@ -500,8 +540,20 @@ local function UpdateMarker(dt)
 end
 
 local function UpdateCamera(dt)
+    if World.mode == "dive" then
+        local d = Dive.diver
+        local tx = math.max(-6.2, math.min(6.2, d.x))
+        local ty = math.max(-11.8, math.min(-2.5, d.y - 0.8))
+        local k = math.min(1, 7 * dt)
+        World.cam.x = World.cam.x + (tx - World.cam.x) * k
+        World.cam.y = World.cam.y + (ty - World.cam.y) * k
+        return
+    end
     if World.mode == "island" then
-        World.cam.x, World.cam.y = Island.player.x, Island.player.y
+        local tx, ty = Island.player.x, Island.player.y
+        local k = math.min(1, 7 * dt)
+        World.cam.x = World.cam.x + (tx - World.cam.x) * k
+        World.cam.y = World.cam.y + (ty - World.cam.y) * k
         return
     end
     local V = Config.View
@@ -516,6 +568,18 @@ end
 
 function World.Update(dt, mx, my, playing)
     World.time = World.time + dt
+    if World.mode == "dive" then
+        if playing then
+            local ended = Dive.Update(dt, mx or 0, my or 0)
+            if ended then
+                World.mode = "ocean"
+                World.cam.x, World.cam.y = World.raft.x, World.raft.y
+                return
+            end
+        end
+        UpdateCamera(dt)
+        return
+    end
     if World.mode == "island" then
         UpdateIslandWalk(dt, mx or 0, my or 0)
         UpdateCamera(dt)
@@ -533,7 +597,6 @@ function World.Update(dt, mx, my, playing)
         Facilities.Update(dt, os.time())
         Shark.Update(dt, World.raft.x, World.raft.y)
         Island.UpdateCatAndMerchant(dt)
-        Island.UpdateDive(dt)
     end
 end
 
@@ -560,6 +623,54 @@ function World.ToUI(wx, wy, h)
     local sx, sy = World.ToScreen(wx, wy, h)
     local u = World.ui
     return u.ox + sx * u.s, u.oy + sy * u.s
+end
+
+function World.UIToWorld(ux, uy)
+    local u = World.ui
+    local v = World.view
+    local s = (u.s and u.s > 0) and u.s or 1
+    local sx = (ux - (u.ox or 0)) / s
+    local sy = (uy - (u.oy or 0)) / s
+    local ppm = (v.ppm and v.ppm > 0) and v.ppm or 29
+    local wx = World.cam.x + (sx - v.x - v.w * 0.5) / ppm
+    local wy = World.cam.y - (sy - v.y - v.h * Config.View.focusY) / ppm
+    return wx, wy
+end
+
+function World.PickFacilityAtUI(ux, uy)
+    if World.mode ~= "ocean" then return nil end
+    local wx, wy = World.UIToWorld(ux, uy)
+    local r = World.raft
+    local lx, ly = wx - r.x, wy - r.y
+    local g = Config.Raft.gridSize
+    local maxR2 = (g * 0.85) ^ 2
+    local best, bestD = nil, maxR2
+    for _, f in pairs(State.data.raft.facilities) do
+        local fx, fy = Build.GridToLocal(f.gx, f.gy)
+        -- 设施贴图视觉重心在格心略偏上（~0.16m），兼顾脚底与顶部的点选
+        local dx, dy = lx - fx, ly - (fy + g * 0.16)
+        local d2 = dx * dx + dy * dy
+        if d2 < bestD then best, bestD = f, d2 end
+    end
+    return best
+end
+
+function World.PickGridAtUI(ux, uy)
+    local wx, wy = World.UIToWorld(ux, uy)
+    local r = World.raft
+    local g = Config.Raft.gridSize
+    local gx = math.floor((wx - r.x) / g + 0.5)
+    local gy = math.floor((wy - r.y) / g + 0.5)
+    local maxR = Build.MaxRadius()
+    gx = math.max(-maxR, math.min(maxR, gx))
+    gy = math.max(-maxR, math.min(maxR, gy))
+    return gx, gy
+end
+
+function World.PickMerchantAtUI(ux, uy)
+    if World.mode ~= "ocean" or not State.data.merchant.active then return false end
+    local wx, wy = World.UIToWorld(ux, uy)
+    return Dist2(wx, wy, World.merchantPos.x, World.merchantPos.y) <= (1.9 * 1.9)
 end
 
 function World.VisibleBounds(margin)

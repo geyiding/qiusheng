@@ -67,6 +67,7 @@ Def("nvgStrokeWidth", 1, function(n, a) if a[1] < 0 then Fail(n, "negative width
 Def("nvgFontSize", 1, function(n, a) if a[1] <= 0 then Fail(n, "non-positive font size") end end)
 Def("nvgLineCap", 1)
 Def("nvgLineJoin", 1)
+Def("nvgShapeAntiAlias", 1)
 Def("nvgTextAlign", 1)
 Def("nvgPathWinding", 1)
 Def("nvgFontFace", 0, function(n, a) if type(a[1]) ~= "string" then Fail(n, "face must be string") end end)

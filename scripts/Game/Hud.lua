@@ -11,6 +11,7 @@ local UI = require("urhox-libs/UI")
 local Config = require("Game/Config")
 local State = require("Game/State")
 local World = require("Game/World")
+local WorldRender = require("Game/WorldRender")
 local Widgets = require("Game/Widgets")
 local UIKit = require("Game/UIKit")
 local Audio = require("Game/Audio")
@@ -22,6 +23,7 @@ local Facilities = require("Game/Facilities")
 local DayNight = require("Game/DayNight")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local Dive = require("Game/Dive")
 local Save = require("Game/Save")
 local UpdateNotes = require("Game/UpdateNotes")
 local AdService = require("Game/AdService")
@@ -40,7 +42,9 @@ local bars_ = {}
 local resLabels_, resIcons_ = {}, {}
 local lvLabel_, avatarBox_, dayLabel_, questPanel_, questTitle_, questDesc_, questCheck_
 local btnMain_, btnMainLbl_, interactCol_, btnInteract_, btnInteractLbl_, btnBag_, btnBuild_, btnFish_, btnGear_, btnMap_, btnAdmin_
+local bagCol_, buildCol_, fishCol_, leftActionCol_
 local guideBar_, guideLbl_
+local diveBar_, diveOxBar_, diveOxLbl_, diveInfoLbl_
 local buildBar_, buildBarLbl_, fishBar_, fishBarTitle_, tensionBar_, fishHoldBtn_
 local popups_ = {}
 local openPopup_ = nil
@@ -239,31 +243,25 @@ local function MakePureGrid(cols, rows, onCellClick)
 end
 
 -- ---------------------------------------------------------------------------
--- 1. 背包 & 制作（主从 4×3 纯图网格，0px 跳变）
+-- 1. 背包：仅负责存储与直接使用（主从 4×3 纯图网格，0px 跳变）
 -- ---------------------------------------------------------------------------
-local BAG_CATS = { "mat", "food", "tool", "seed", "craft" }
-local BAG_TAB_NAMES = { "材料", "食物", "工具", "种子", "制作" }
+local BAG_CATS = { "food", "mat", "tool", "seed" }
+local BAG_TAB_NAMES = { "食物", "材料", "工具", "种子" }
 local bag_ = { catIdx = 1, page = 1, selIdx = 1, entries = {}, cells = {}, pageSize = 12 }
 
 local function CollectBagEntries()
     local cat = BAG_CATS[bag_.catIdx]
     local list = {}
-    if cat == "craft" then
-        for _, r in ipairs(Config.Recipes) do
-            list[#list + 1] = { kind = "recipe", id = r.id, def = r, item = Config.Items[r.out] }
+    for _, id in ipairs(Config.ItemOrder) do
+        local def = Config.Items[id]
+        if def and def.cat == cat then
+            list[#list + 1] = { kind = "item", id = id, def = def, count = State.Count(id) }
         end
-    else
-        for _, id in ipairs(Config.ItemOrder) do
-            local def = Config.Items[id]
-            if def and def.cat == cat then
-                list[#list + 1] = { kind = "item", id = id, def = def, count = State.Count(id) }
-            end
-        end
-        table.sort(list, function(a, b)
-            if (a.count > 0) ~= (b.count > 0) then return a.count > 0 end
-            return a.id < b.id
-        end)
     end
+    table.sort(list, function(a, b)
+        if (a.count > 0) ~= (b.count > 0) then return a.count > 0 end
+        return a.id < b.id
+    end)
     bag_.entries = list
 end
 
@@ -289,18 +287,10 @@ local function RefreshBag()
             local sel = (offset + i) == bag_.selIdx
             c.bg:SetPreset(sel and "cell_sel" or "cell")
             c.bg:SetSliceAlpha(1)
-            if ent.kind == "recipe" then
-                c.icon:SetKind(ent.item and ent.item.icon or "wood")
-                local ok = Craft.CanCraft(ent.id)
-                c.icon:SetIconAlpha(ok and 1 or 0.45)
-                c.count:SetText(ent.def.n > 1 and ("×" .. ent.def.n) or "")
-                c.lockWrap:SetVisible((ent.def.wb or 0) > Craft.GetWorkbenchLevel())
-            else
-                c.icon:SetKind(ent.def.icon)
-                c.icon:SetIconAlpha(ent.count > 0 and 1 or 0.32)
-                c.count:SetText(ent.count > 0 and tostring(ent.count) or "")
-                c.lockWrap:SetVisible(false)
-            end
+            c.icon:SetKind(ent.def.icon)
+            c.icon:SetIconAlpha(ent.count > 0 and 1 or 0.32)
+            c.count:SetText(ent.count > 0 and tostring(ent.count) or "")
+            c.lockWrap:SetVisible(false)
         else
             c.active = false
             c.bg:SetPreset("cell")
@@ -313,33 +303,19 @@ local function RefreshBag()
 
     local cur = bag_.entries[bag_.selIdx]
     if cur then
-        if cur.kind == "recipe" then
-            local it = cur.item or Config.Items.wood
-            bag_.dIcon:SetKind(it.icon)
-            bag_.dName:SetText(it.name .. " ×" .. (cur.def.n or 1))
-            local costStr = {}
-            for _, cs in ipairs(cur.def.cost) do
-                costStr[#costStr + 1] = Config.Items[cs[1]].name .. State.Count(cs[1]) .. "/" .. cs[2]
-            end
-            bag_.dDesc:SetText(table.concat(costStr, "  "))
+        bag_.dIcon:SetKind(cur.def.icon)
+        bag_.dName:SetText(cur.def.name .. " ×" .. cur.count)
+        bag_.dDesc:SetText(cur.def.desc)
+        if cur.def.use then
             bag_.actBtn:SetVisible(true)
-            bag_.actBtn:SetText("制作")
-            bag_.actBtn:SetDisabled(not Craft.CanCraft(cur.id))
+            bag_.actBtn:SetText("食用")
+            bag_.actBtn:SetDisabled(cur.count <= 0)
+        elseif cur.def.scoopable then
+            bag_.actBtn:SetVisible(true)
+            bag_.actBtn:SetText("舀水")
+            bag_.actBtn:SetDisabled(cur.count <= 0)
         else
-            bag_.dIcon:SetKind(cur.def.icon)
-            bag_.dName:SetText(cur.def.name .. " ×" .. cur.count)
-            bag_.dDesc:SetText(cur.def.desc)
-            if cur.def.use then
-                bag_.actBtn:SetVisible(true)
-                bag_.actBtn:SetText("食用")
-                bag_.actBtn:SetDisabled(cur.count <= 0)
-            elseif cur.def.scoopable then
-                bag_.actBtn:SetVisible(true)
-                bag_.actBtn:SetText("舀水")
-                bag_.actBtn:SetDisabled(cur.count <= 0)
-            else
-                bag_.actBtn:SetVisible(false)
-            end
+            bag_.actBtn:SetVisible(false)
         end
     else
         bag_.dName:SetText("暂无物品")
@@ -358,7 +334,7 @@ local function BuildBag()
         RefreshBag()
     end, 38)
 
-    bag_.capLbl = Text("容量 0/16", 14, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 20, flexShrink = 0 })
+    bag_.capLbl = Text("容量 0/16", 14, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 22, flexShrink = 0 })
 
     local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
         local realIdx = (bag_.page - 1) * bag_.pageSize + slotIdx
@@ -379,24 +355,14 @@ local function BuildBag()
     )
 
     bag_.dIcon = Widgets.Icon({ kind = "wood", size = 62 })
-    bag_.dName = Text("", 18, UC.ink, true, false, { width = "100%", height = 28, overflow = "hidden" })
+    bag_.dName = Text("", 15, UC.ink, true, false, { width = "100%", height = 24, overflow = "hidden" })
     bag_.dDesc = Text("", 15, UC.inkDim, false, false, { width = "100%", minHeight = 22, whiteSpace = "normal", lineHeight = 1.3 })
     bag_.actBtn = UIKit.Button({
-        text = "食用", variant = "gold", width = 88, height = 42, fontSize = 16,
+        text = "食用", variant = "gold", width = 76, height = 38, fontSize = 15, paddingHorizontal = 6,
         onClick = function()
             local cur = bag_.entries[bag_.selIdx]
             if not cur then return end
-            if cur.kind == "recipe" then
-                local ok, reason = Craft.Execute(cur.id)
-                if ok then
-                    Audio.Play("build")
-                    Toast("制作成功！", "success")
-                elseif reason == "workbench" then
-                    Toast("需建造或升级工作台", "warning")
-                else
-                    Toast(TX.lack, "warning")
-                end
-            elseif cur.def.use then
+            if cur.def.use then
                 local ok, reason = State.UseItem(cur.id)
                 if ok then
                     Audio.Play("pickup")
@@ -453,10 +419,10 @@ local function BuildBag()
 end
 
 -- ---------------------------------------------------------------------------
--- 2. 建造 & 载具升级（4×3 纯图网格 + 无框底座，0px 跳变）
+-- 2. 建造 & 制作 & 载具升级（4×3 纯图网格 + 无框底座，0px 跳变）
 -- ---------------------------------------------------------------------------
-local BUILD_CATS = { "base", "facility", "home", "vehicle" }
-local BUILD_TAB_NAMES = { "基础", "设施", "家园", "载具" }
+local BUILD_CATS = { "base", "facility", "home", "craft", "vehicle" }
+local BUILD_TAB_NAMES = { "基础", "设施", "家园", "制作", "载具" }
 local build_ = { catIdx = 1, page = 1, selIdx = 1, entries = {}, cells = {}, pageSize = 12 }
 
 local function CollectBuildEntries()
@@ -466,6 +432,10 @@ local function CollectBuildEntries()
         for i = 2, #Config.Vehicles do
             local v = Config.Vehicles[i]
             list[#list + 1] = { kind = "vehicle", idx = i, def = v }
+        end
+    elseif cat == "craft" then
+        for _, r in ipairs(Config.Recipes) do
+            list[#list + 1] = { kind = "recipe", id = r.id, def = r, item = Config.Items[r.out] }
         end
     else
         for _, b in ipairs(Config.Builds) do
@@ -506,6 +476,12 @@ local function RefreshBuild()
                 c.icon:SetIconAlpha(owned and 1 or (lv >= ent.def.level and 0.85 or 0.4))
                 c.count:SetText(owned and "已升" or ("Lv." .. ent.def.level))
                 c.lockWrap:SetVisible(lv < ent.def.level)
+            elseif ent.kind == "recipe" then
+                c.icon:SetKind(ent.item and ent.item.icon or "wood")
+                local ok = Craft.CanCraft(ent.id)
+                c.icon:SetIconAlpha(ok and 1 or 0.45)
+                c.count:SetText(ent.def.n > 1 and ("×" .. ent.def.n) or "")
+                c.lockWrap:SetVisible((ent.def.wb or 0) > Craft.GetWorkbenchLevel())
             else
                 c.icon:SetKind(ent.def.icon)
                 local locked = lv < ent.def.level or not State.data.blueprints[ent.def.id]
@@ -537,6 +513,20 @@ local function RefreshBuild()
             local curV = State.data.raft.vehicle or 1
             build_.actBtn:SetText(curV >= cur.idx and "已拥有" or "升级")
             build_.actBtn:SetDisabled(curV >= cur.idx or cur.idx ~= curV + 1 or lv < v.level or not State.HasCost(v.cost))
+        elseif cur.kind == "recipe" then
+            local it = cur.item or Config.Items.wood
+            build_.dIcon:SetKind(it.icon)
+            build_.dName:SetText(it.name .. (cur.def.n > 1 and (" ×" .. cur.def.n) or ""))
+            local parts = {}
+            if (cur.def.wb or 0) > Craft.GetWorkbenchLevel() then
+                parts[#parts + 1] = "需Lv." .. cur.def.wb .. "工作台"
+            end
+            for _, cs in ipairs(cur.def.cost) do
+                parts[#parts + 1] = Config.Items[cs[1]].name .. State.Count(cs[1]) .. "/" .. cs[2]
+            end
+            build_.dDesc:SetText(table.concat(parts, " · "))
+            build_.actBtn:SetText("制作")
+            build_.actBtn:SetDisabled(not Craft.CanCraft(cur.id))
         else
             local b = cur.def
             build_.dIcon:SetKind(b.icon)
@@ -563,7 +553,7 @@ local function BuildBuild()
         RefreshBuild()
     end, 38)
 
-    build_.infoLbl = Text("木筏 9格 · 舒适 0", 14, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 20, flexShrink = 0 })
+    build_.infoLbl = Text("木筏 9格 · 舒适 0", 14, UC.inkDim, true, false, { width = "100%", textAlign = "right", height = 22, flexShrink = 0 })
 
     local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
         local realIdx = (build_.page - 1) * build_.pageSize + slotIdx
@@ -584,10 +574,10 @@ local function BuildBuild()
     )
 
     build_.dIcon = Widgets.Icon({ kind = "foundation", size = 62 })
-    build_.dName = Text("", 18, UC.ink, true, false, { width = "100%", height = 28, overflow = "hidden" })
+    build_.dName = Text("", 15, UC.ink, true, false, { width = "100%", height = 24, overflow = "hidden" })
     build_.dDesc = Text("", 15, UC.inkDim, false, false, { width = "100%", minHeight = 22, whiteSpace = "normal", lineHeight = 1.3 })
     build_.actBtn = UIKit.Button({
-        text = "放置", variant = "gold", width = 88, height = 42, fontSize = 16,
+        text = "放置", variant = "gold", width = 76, height = 38, fontSize = 15, paddingHorizontal = 6,
         onClick = function()
             local cur = build_.entries[build_.selIdx]
             if not cur then return end
@@ -602,6 +592,17 @@ local function BuildBuild()
                 else
                     Toast(TX.lack, "warning")
                 end
+            elseif cur.kind == "recipe" then
+                local ok, reason = Craft.Execute(cur.id)
+                if ok then
+                    Audio.Play("build")
+                    Toast("制作成功！", "success")
+                elseif reason == "workbench" then
+                    Toast("需建造或升级工作台", "warning")
+                else
+                    Toast(TX.lack, "warning")
+                end
+                RefreshBuild()
             else
                 local b = cur.def
                 if State.data.level < b.level then
@@ -729,7 +730,7 @@ local function RefreshFacilityPopup()
         fac_.mainBtn:SetDisabled(false)
     elseif f.id == "workbench" then
         local lv = f.level or 1
-        fac_.status:SetText(string.format("工作台 Lv.%d（在背包制作页使用）", lv))
+        fac_.status:SetText(string.format("工作台 Lv.%d（在建造·制作页使用）", lv))
         fac_.mainBtn:SetText(lv >= 3 and "已满级" or "升级")
         fac_.mainBtn:SetDisabled(lv >= 3)
     else
@@ -915,7 +916,11 @@ end
 
 local function PerformInteract()
     local kind = World.GetInteractAction()
-    if kind == "gather" then
+    if kind == "surface" then
+        World.LeaveDive("manual")
+        Audio.Play("splash")
+        Toast("已上浮回到木筏")
+    elseif kind == "gather" then
         local ok, loot = Island.GatherNearest()
         if ok and loot and loot[1] then
             Audio.Play("harvest")
@@ -936,67 +941,120 @@ local function PerformInteract()
         Toast("登上 " .. (isl and isl.name or "小岛"), "success")
     elseif kind == "dive" then
         local idx = World.NearWreck()
-        if idx and Island.StartDive(idx) then
-            OpenPopup("dive")
+        if idx and World.EnterDive(idx) then
+            Audio.Play("splash")
+            Toast("潜入沉船遗迹！注意氧气与海怪")
         else
             Toast("沉船近期已搜刮")
         end
     elseif kind == "merchant" then
         OpenPopup("merchant")
-    elseif kind == "collect" or kind == "facility" then
-        local fac = World.GetActiveFacility()
-        if fac then
-            activeFac_ = fac
-            OpenPopup("facility")
-        end
     else
         Toast("附近没有可交互目标")
     end
 end
 
+local function OpenBuildTarget(catName, targetId)
+    local tab = 1
+    for i, c in ipairs(BUILD_CATS) do
+        if c == catName then tab = i; break end
+    end
+    build_.catIdx = tab
+    if build_.tabBar then build_.tabBar:SetActive(tab) end
+    CollectBuildEntries()
+    local sel = 1
+    if targetId ~= nil then
+        for i, ent in ipairs(build_.entries) do
+            local id = (ent.kind == "build" and ent.def.id)
+                or (ent.kind == "recipe" and ent.id)
+                or (ent.kind == "vehicle" and ent.idx)
+            if id == targetId then sel = i; break end
+        end
+    end
+    build_.selIdx = sel
+    build_.page = math.max(1, math.ceil(sel / build_.pageSize))
+    OpenPopup("build")
+end
+
+local function OpenBagTarget(catName, itemId)
+    local tab = 1
+    for i, c in ipairs(BAG_CATS) do
+        if c == catName then tab = i; break end
+    end
+    bag_.catIdx = tab
+    if bag_.tabBar then bag_.tabBar:SetActive(tab) end
+    CollectBagEntries()
+    local sel = 1
+    if itemId ~= nil then
+        for i, ent in ipairs(bag_.entries) do
+            if ent.id == itemId then sel = i; break end
+        end
+    end
+    bag_.selIdx = sel
+    bag_.page = math.max(1, math.ceil(sel / bag_.pageSize))
+    OpenPopup("bag")
+end
+
+local function FindRaftFacility(idA, idB)
+    for _, f in pairs(State.data.raft.facilities) do
+        if f.id == idA or (idB and f.id == idB) then return f end
+    end
+    return nil
+end
+
 local function RunQuestGuide()
     local q = Config.Quests[State.data.quest]
     if not q then return end
-    local g = q.guide
-    if g == "bag_food" then
-        bag_.catIdx = 2; bag_.page = 1; bag_.selIdx = 1
-        if bag_.tabBar then bag_.tabBar:SetActive(2) end
-        OpenPopup("bag")
-    elseif g == "build" or g == "build_fac" then
-        local tab, sel = 1, 1
-        if q.type == "vehicle" then
-            tab, sel = 4, 1
+    local g, qt = q.guide, q.type
+    if g == "bag_food" or (qt == "use" and q.item) then
+        if q.item == "cup_freshwater" and State.Count("cup_freshwater") <= 0 then
+            local pf = FindRaftFacility("purifier")
+            if pf and World.mode == "ocean" then
+                activeFac_ = pf
+                OpenPopup("facility")
+                Toast("蒸馏海水并收取淡水杯")
+            else
+                OpenBuildTarget("facility", "purifier")
+            end
         else
-            -- 按目标建造物的实际分类定位 tab，避免硬编码跳错分类
-            local target = q.target
-            local cat
-            for _, b in ipairs(Config.Builds) do
-                if b.id == target then cat = b.cat; break end
-            end
-            for i, c in ipairs(BUILD_CATS) do
-                if c == cat then tab = i; break end
-            end
-            -- 在该分类里选中目标条目
-            local n = 0
-            for _, b in ipairs(Config.Builds) do
-                if b.cat == cat then
-                    n = n + 1
-                    if b.id == target then sel = n; break end
-                end
-            end
+            OpenBagTarget("food", q.item)
         end
-        build_.catIdx = tab; build_.page = 1; build_.selIdx = sel
-        if build_.tabBar then build_.tabBar:SetActive(tab) end
-        OpenPopup("build")
-    elseif g == "fish" then
+    elseif qt == "vehicle" then
+        local idx = math.min(#Config.Vehicles, math.max(2, q.count or ((State.data.raft.vehicle or 1) + 1)))
+        OpenBuildTarget("vehicle", idx)
+    elseif qt == "craft" then
+        OpenBuildTarget("craft", q.target)
+    elseif qt == "raft_size" then
+        OpenBuildTarget("base", "foundation")
+    elseif qt == "comfort" then
+        OpenBuildTarget("home", "lantern")
+    elseif g == "build" or g == "build_fac" or qt == "build" then
+        local target = q.target
+        local cat = "base"
+        for _, b in ipairs(Config.Builds) do
+            if b.id == target then cat = b.cat; break end
+        end
+        OpenBuildTarget(cat, target)
+    elseif qt == "plant" then
+        local pl = FindRaftFacility("planter", "greenhouse")
+        if pl and World.mode == "ocean" then
+            activeFac_ = pl
+            OpenPopup("facility")
+        else
+            OpenBuildTarget("home", "planter")
+        end
+    elseif g == "fish" or qt == "fish" or qt == "codex_fish" then
+        if State.RodLevel() == 0 then
+            OpenBuildTarget("craft", "rod")
+            Toast("请先在制作页打造鱼竿")
+            return
+        end
         if openPopup_ then ClosePopup() end
         if World.mode ~= "ocean" then Toast("先返回木筏再钓鱼"); return end
-        local ok, reason = World.StartFishing()
+        local ok = World.StartFishing()
         if ok then
             fishBarTitle_:SetText("等待鱼儿上钩……")
             fishBar_:Show()
-        elseif reason == "no_rod" then
-            Toast("请先在背包制作页打造鱼竿")
         else
             Toast(q.hint or TX.busy)
         end
@@ -1006,16 +1064,19 @@ local function RunQuestGuide()
             PerformInteract()
         else
             if interactCol_ and interactCol_:IsVisible() then Bounce(interactCol_, 1.15) end
-            Toast(q.hint or "靠近目标后点击交互键")
+            Toast(q.hint or "点击木筏设施或靠近目标")
         end
     elseif g == "journal" then
-        OpenJournalTab((q.type == "order") and 5 or 2)
+        OpenJournalTab((qt == "order") and 5 or 2)
     else
         if openPopup_ then ClosePopup() end
         if btnMain_ then Bounce(btnMain_, 1.15) end
         Toast(q.hint or "划船靠近漂流物点击打捞")
     end
 end
+Hud.RunQuestGuide = RunQuestGuide
+Hud.OpenBuildTarget = OpenBuildTarget
+Hud.OpenBagTarget = OpenBagTarget
 
 local function RefreshJournal()
     local isCodex = (jrn_.tab == 3 or jrn_.tab == 4)
@@ -1029,8 +1090,7 @@ local function RefreshJournal()
         if q then
             local p, n = State.QuestProgress()
             local prog = (n > 0) and string.format(" %d/%d", p, n) or ""
-            local tag = ({ ["新手引导"] = "新手", ["荒海立足"] = "立足", ["中期建设"] = "中期", ["远海长线"] = "远航" })[q.stage] or "目标"
-            jrn_.curTitle:SetText("[" .. tag .. "] " .. q.desc .. prog)
+            jrn_.curTitle:SetText(q.desc .. prog)
             local rw = ""
             if q.reward then
                 local parts = {}
@@ -1051,7 +1111,7 @@ local function RefreshJournal()
                 local claimed, nxt, cur, canClaim = State.MilestoneStatus(m.id)
                 if nxt then
                     row.title:SetText(nxt.label)
-                    row.sub:SetText(string.format("%s %d/%d · %d金", m.title, math.min(cur, nxt.target), nxt.target, nxt.coin))
+                    row.sub:SetText(string.format("%d/%d · 奖%d金", math.min(cur, nxt.target), nxt.target, nxt.coin))
                     row.btn:SetText(canClaim and "领取" or "进行中")
                     row.btn:SetDisabled(not canClaim)
                 else
@@ -1141,10 +1201,10 @@ local function BuildJournal()
     end, 38)
 
     -- 1. 阶段引导 + 中长期可选目标（L 型卡片 + 防换行按钮，自适应不腰斩）
-    jrn_.curTitle = Text("", 17, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, minWidth = 0, height = 28, overflow = "hidden" })
-    jrn_.curHint = Text("", 15, UC.inkDim, false, false, { width = "100%", minHeight = 26, whiteSpace = "normal", lineHeight = 1.35 })
+    jrn_.curTitle = Text("", 14, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, minWidth = 0, height = 22, overflow = "hidden" })
+    jrn_.curHint = Text("", 14, UC.inkDim, false, false, { width = "100%", minHeight = 24, whiteSpace = "normal", lineHeight = 1.3 })
     jrn_.curBtn = UIKit.Button({
-        text = "前往", variant = "gold", width = 68, height = 30, fontSize = 13, paddingHorizontal = 6,
+        text = "前往", variant = "gold", width = 62, height = 28, fontSize = 13, paddingHorizontal = 6,
         onClick = function() RunQuestGuide() end,
     })
     local curCard = UI.Panel({
@@ -1163,10 +1223,10 @@ local function BuildJournal()
     local mileKids = {}
     for _, m in ipairs(Config.Milestones or {}) do
         local icon = Widgets.Icon({ kind = m.icon, size = 28 })
-        local tLbl = Text(m.title, 16, UC.ink, true, false, { width = "100%", height = 22, overflow = "hidden" })
-        local sLbl = Text("", 14, UC.inkDim, false, false, { width = "100%", height = 20, overflow = "hidden" })
+        local tLbl = Text(m.title, 13, UC.ink, true, false, { width = "100%", height = 20, overflow = "hidden" })
+        local sLbl = Text("", 11, UC.inkDim, false, false, { width = "100%", height = 18, overflow = "hidden" })
         local cBtn = UIKit.Button({
-            text = "进行中", variant = "gold", width = 82, height = 38, fontSize = 14, paddingHorizontal = 6,
+            text = "进行中", variant = "gold", width = 72, height = 34, fontSize = 13, paddingHorizontal = 6,
             onClick = function()
                 local ok, tier = State.ClaimMilestone(m.id)
                 if ok and tier then
@@ -1456,40 +1516,25 @@ local function BuildMerchant()
     })
 end
 
-local dive_ = { cells = {} }
-local function RefreshDive()
-    dive_.timerLbl:SetText(string.format("氧气剩余：%d 秒", math.max(0, math.ceil(Island.dive.timer or 0))))
-    for i = 1, 6 do
-        local c = dive_.cells[i]
-        local sp = Island.dive.spots[i]
-        if sp and not sp.taken then
-            c.icon:SetVisible(true); c.icon:SetKind(sp.item); c.bg:SetPreset("cell_sel")
-        else
-            c.icon:SetVisible(false); c.bg:SetPreset("cell")
-        end
-    end
-end
-
-local function BuildDive()
-    dive_.timerLbl = Text("氧气剩余：20 秒", 15, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center" })
-    local gridPanel, cells = MakePureGrid(3, 2, function(idx)
-        local ok, id, qty = Island.PickDiveSpot(idx)
-        if ok then
-            Audio.Play("pickup")
-            Toast("打捞到 " .. Config.Items[id].name .. "×" .. qty, "success")
-            if not Island.dive.active then ClosePopup() else RefreshDive() end
-        end
-    end)
-    dive_.cells = cells
-    local upBtn = UIKit.Button({
-        text = "上浮", variant = "gold", width = 120, height = 38, alignSelf = "center",
-        onClick = function() Island.FinishDive(); ClosePopup() end,
+local function BuildDiveBar()
+    diveOxBar_ = Widgets.StatBar({ color = { 86, 210, 245, 255 }, bg = { 18, 42, 68, 220 }, height = 10, width = 94 })
+    diveOxLbl_ = Text("100%", 12, UC.text, true, true, { width = 36, height = 18 })
+    diveInfoLbl_ = Text("深潜 0m · 鱼0 · 宝0/7", 12, UC.gold, true, true, { height = 18 })
+    diveBar_ = UI.Panel({
+        position = "absolute", top = U.edge + U.avatar + 54, left = U.edge,
+        paddingHorizontal = 14, paddingVertical = 8,
+        flexDirection = "column", gap = 4,
+        children = {
+            UIKit.NineSlice({ preset = "hud_pill" }),
+            UI.Panel({
+                flexDirection = "row", alignItems = "center", gap = 6,
+                children = { Widgets.Icon({ kind = "dive_o2", size = 18 }), diveOxBar_, diveOxLbl_ },
+            }),
+            diveInfoLbl_,
+        },
     })
-    MakePopup("dive", "沉船潜水", { dive_.timerLbl, gridPanel, upBtn }, {
-        height = 310,
-        onOpen = RefreshDive,
-        onClose = function() Island.FinishDive() end,
-    })
+    diveBar_:Hide()
+    return diveBar_
 end
 
 -- ---------------------------------------------------------------------------
@@ -1884,9 +1929,7 @@ local function BuildStatus()
     local supplyBtn = UIKit.Button({
         text = "背包补给", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36,
         onClick = function()
-            bag_.catIdx = 2; bag_.page = 1; bag_.selIdx = 1
-            if bag_.tabBar then bag_.tabBar:SetActive(2) end
-            OpenPopup("bag")
+            OpenBagTarget("food", nil)
         end,
     })
     local closeBtn = UIKit.Button({
@@ -2042,13 +2085,13 @@ local function BuildQuest()
 end
 
 local function BuildGuideBar()
-    guideLbl_ = Text("", 13, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, height = 22, overflow = "hidden" })
+    guideLbl_ = Text("", 11, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, height = 18, overflow = "hidden" })
     local goBtn = UIKit.Button({
-        text = "前往", variant = "gold", width = 58, height = 26, fontSize = 12, paddingHorizontal = 6,
+        text = "前往", variant = "gold", width = 52, height = 26, fontSize = 12, paddingHorizontal = 6,
         onClick = function() RunQuestGuide() end,
     })
     local hideBtn = UIKit.Button({
-        text = "×", variant = "wood", width = 26, height = 26, fontSize = 12, paddingHorizontal = 4,
+        text = "×", variant = "wood", width = 24, height = 26, fontSize = 12, paddingHorizontal = 4,
         onClick = function()
             State.data.guideDismissed = true
             guideBar_:Hide()
@@ -2056,8 +2099,8 @@ local function BuildGuideBar()
     })
     guideBar_ = UI.Panel({
         position = "absolute", top = 184, left = U.edge, right = U.edge, height = 44,
-        paddingHorizontal = 24,
-        flexDirection = "row", alignItems = "center", gap = 6,
+        paddingHorizontal = 16,
+        flexDirection = "row", alignItems = "center", gap = 5,
         children = {
             UIKit.NineSlice({ preset = "quest_scroll" }),
             Widgets.Icon({ kind = "alert", size = 15 }),
@@ -2080,6 +2123,26 @@ local function ActionButton(kind, label, size, big, onClick)
     return col, btn, lbl
 end
 
+local function RunDivePrimaryAction(targetInteractable)
+    if targetInteractable or World.GetPrimaryAction() == "dive_interact" then
+        local ok, status, a, b = targetInteractable and Dive.InteractTarget(targetInteractable) or Dive.InteractNearest()
+        if ok and a and a[1] then
+            Audio.Play("pickup")
+            Toast("获得 " .. Config.Items[a[1][1]].name .. "×" .. a[1][2], "success")
+        elseif status == "closed" then
+            Audio.Play("hit")
+            Toast("珍珠蚌紧闭夹伤！氧气-10", "warning")
+        elseif status == "progress" then
+            Audio.Play("build")
+            local verb = (targetInteractable and targetInteractable.mode == "dig") and "拨沙挖掘" or "撬开中"
+            Toast(string.format("%s %d/%d", verb, a or 1, b or 1), "info")
+        end
+    else
+        local ok = Dive.FireHarpoon()
+        if ok then Audio.Play("splash") end
+    end
+end
+
 local function BuildBottomRight()
     local bagCol, bag = ActionButton("bag", "背包", U.smallBtn, false, function() OpenPopup("bag") end)
     local buildCol, build = ActionButton("hammer", "建造", U.smallBtn, false, function() OpenPopup("build") end)
@@ -2090,11 +2153,14 @@ local function BuildBottomRight()
             fishBarTitle_:SetText("等待鱼儿上钩……")
             fishBar_:Show()
         elseif reason == "no_rod" then
-            Toast("请先在背包制作页打造鱼竿")
+            OpenBuildTarget("craft", "rod")
+            Toast("请先在制作页打造鱼竿")
         else
             Toast(TX.busy)
         end
     end)
+    bagCol_, buildCol_, fishCol_ = bagCol, buildCol, fishCol
+    leftActionCol_ = UI.Panel({ flexDirection = "column", alignItems = "center", gap = 6, marginBottom = 6, children = { buildCol, bagCol, fishCol } })
     local itCol, itBtn, itLbl = ActionButton("purifier", "设施", 58, false, function()
         Audio.Play("click", 0.5)
         PerformInteract()
@@ -2104,6 +2170,10 @@ local function BuildBottomRight()
 
     local salCol, sal, salLbl = ActionButton("hand", "打捞", U.bigBtn, true, function()
         Audio.Play("click", 0.5)
+        if World.mode == "dive" then
+            RunDivePrimaryAction()
+            return
+        end
         if World.mode == "island" then
             local ok, loot = Island.GatherNearest()
             if ok and loot and loot[1] then
@@ -2123,7 +2193,7 @@ local function BuildBottomRight()
         position = "absolute", right = U.edge + 2, bottom = U.edge + 14,
         flexDirection = "row", alignItems = "flex-end", gap = 8,
         children = {
-            UI.Panel({ flexDirection = "column", alignItems = "center", gap = 6, marginBottom = 6, children = { buildCol, bagCol, fishCol } }),
+            leftActionCol_,
             UI.Panel({ flexDirection = "column", alignItems = "center", gap = 8, children = { itCol, salCol } }),
         },
     })
@@ -2287,7 +2357,7 @@ local function RefreshQuest()
     questDesc_:SetText(questText_)
     if guideLbl_ then
         local idx = math.min(State.data.quest, 7)
-        guideLbl_:SetText(string.format("引导 %d/7 · %s", idx, q.hint or q.desc))
+        guideLbl_:SetText(string.format("%d/7 · %s", idx, q.hint or q.desc))
     end
 end
 
@@ -2349,6 +2419,39 @@ local function Subscribe()
         Audio.Play("shark")
         Toast("鲨鱼靠近木筏！点击击退", "warning")
     end)
+    State.On("diveHit", function()
+        Audio.Play("hit")
+        Toast("触碰海洋危险！氧气骤减", "warning")
+    end)
+    State.On("diveBreath", function()
+        Audio.Play("splash")
+        Toast("穿过气泡柱，氧气恢复！", "success")
+    end)
+    State.On("diveFish", function(f)
+        Audio.Play("pickup")
+        if f and f.name then
+            Toast("射叉捕获 " .. f.name, "success")
+        end
+    end)
+    State.On("divePinch", function()
+        Audio.Play("hit")
+    end)
+    State.On("diveSharkHit", function(droppedMeat)
+        Audio.Play("hit")
+        Toast(droppedMeat and "击退鲨鱼！获鲨鱼肉" or "鱼叉击晕鲨鱼！趁机探宝", "success")
+    end)
+    State.On("diveEnd", function(reason, keptCount, droppedCount)
+        if reason == "suffocate" or reason == "oxygen" then
+            if (droppedCount or 0) > 0 then
+                Toast(string.format("缺氧救援！丢失%d件战利品", droppedCount), "warning")
+            else
+                Toast("氧气耗尽！紧急上浮返回木筏", "warning")
+            end
+        elseif (keptCount or 0) > 0 then
+            Audio.Play("quest")
+            Toast(string.format("安全上浮！%d件战利品入包", keptCount), "success")
+        end
+    end)
     State.On("toast", function(msg) Toast(msg, "info") end)
     State.On("reset", function()
         lvLabel_:SetText("Lv." .. State.data.level)
@@ -2387,6 +2490,85 @@ Hud.RefreshAll = RefreshAll
 -- ---------------------------------------------------------------------------
 -- 初始化
 -- ---------------------------------------------------------------------------
+local function HandleWorldTap(ux, uy)
+    if Hud.IsBlocking() then return end
+    if World.mode == "ocean" then
+        if Build.mode.active then
+            local gx, gy = World.PickGridAtUI(ux, uy)
+            if gx and gy then
+                Build.mode.cx, Build.mode.cy = gx, gy
+                WorldRender.SetTapPulse(gx, gy)
+            end
+            return
+        end
+        local fac = World.PickFacilityAtUI(ux, uy)
+        if fac then
+            WorldRender.SetTapPulse(fac.gx, fac.gy)
+            if fac.state == "ready" then
+                local ok, out = Facilities.Collect(fac)
+                if ok and out then
+                    Audio.Play("pickup")
+                    Toast("收取 " .. Config.Items[out].name, "success")
+                    return
+                end
+            elseif (fac.id == "planter" or fac.id == "greenhouse") and fac.crop and Facilities.GetCropProgress(fac) >= 1 then
+                local ok, cid, qty = Facilities.Harvest(fac)
+                if ok and cid then
+                    Audio.Play("harvest")
+                    Toast("收获 " .. Config.Items[cid].name .. "×" .. (qty or 1), "success")
+                    return
+                end
+            end
+            activeFac_ = fac
+            OpenPopup("facility")
+            return
+        end
+        if World.PickMerchantAtUI(ux, uy) then
+            Audio.Play("click")
+            OpenPopup("merchant")
+            return
+        end
+    elseif World.mode == "island" then
+        local wx, wy = World.UIToWorld(ux, uy)
+        local node = Island.FindNodeAt(wx, wy, 1.8)
+        if node then
+            local dx = node.x - World.player.x
+            local dy = node.y - World.player.y
+            if dx * dx + dy * dy <= 2.6 * 2.6 then
+                local ok, loot = Island.GatherNode(node)
+                if ok and loot and loot[1] then
+                    Audio.Play("harvest")
+                    Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
+                end
+            else
+                Toast("请走近该资源点再采集")
+            end
+            return
+        end
+        if Island.NearDock() and wy < -10.5 then
+            World.LeaveIsland()
+            Toast("已返回木筏")
+        end
+    elseif World.mode == "dive" then
+        local wx, wy = World.UIToWorld(ux, uy)
+        local tr = Dive.FindTreasureAt(wx, wy, 1.8)
+        if tr then
+            local dx = tr.x - Dive.diver.x
+            local dy = tr.y - Dive.diver.y
+            if dx * dx + dy * dy <= 2.4 * 2.4 then
+                RunDivePrimaryAction(tr)
+            else
+                Toast("游近后点击互动撬开/采珠")
+            end
+            return
+        end
+        if Dive.FireHarpoon(wx, wy) then
+            Audio.Play("splash")
+        end
+    end
+end
+Hud.HandleWorldTap = HandleWorldTap
+
 function Hud.Init(cb, worldView)
     cb_ = cb or {}
     popups_.devConsole = nil
@@ -2402,7 +2584,6 @@ function Hud.Init(cb, worldView)
     BuildFacilityPopup()
     BuildJournal()
     BuildMerchant()
-    BuildDive()
     BuildSettings()
     BuildUpdateNotes()
     BuildRedeem()
@@ -2423,7 +2604,7 @@ function Hud.Init(cb, worldView)
         pointerEvents = "box-none",
         flexDirection = "column",
         children = {
-            joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildGuideBar(), BuildBottomRight(),
+            joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildDiveBar(), BuildGuideBar(), BuildBottomRight(),
             buildBar_, fishBar_,
         },
     })
@@ -2442,7 +2623,7 @@ function Hud.Init(cb, worldView)
     -- 标题页必须排在弹窗之前，否则全屏覆盖会挡住并吞掉弹窗的点击
     local titlePanel = BuildTitle()
     children[#children + 1] = titlePanel
-    for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "dive", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status" }) do
+    for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status" }) do
         children[#children + 1] = popups_[name].overlay
     end
     if AdminAccess.IsAdmin() then
@@ -2457,6 +2638,8 @@ function Hud.Init(cb, worldView)
             children[#children + 1] = dc.overlay
         end
     end
+
+    WorldRender.onTap = HandleWorldTap
 
     root_ = UI.Panel({
         width = "100%", height = "100%",
@@ -2526,9 +2709,16 @@ local function HandleKeys()
         return
     end
     if titleOpen_ then return end
-    if openPopup_ == nil and KeyPress(KEY_SPACE) and cb_.onSalvage then
-        local ok, reason = cb_.onSalvage()
-        if not ok and reason == "far" then Toast(TX.noTarget) end
+    if openPopup_ == nil and KeyPress(KEY_SPACE) then
+        if World.mode == "dive" then
+            RunDivePrimaryAction()
+        elseif World.mode == "island" then
+            local ok, loot = Island.GatherNearest()
+            if ok and loot and loot[1] then Audio.Play("harvest"); Toast("采集 " .. Config.Items[loot[1][1]].name, "success") end
+        elseif cb_.onSalvage then
+            local ok, reason = cb_.onSalvage()
+            if not ok and reason == "far" then Toast(TX.noTarget) end
+        end
     end
     if openPopup_ == nil and KeyPress(KEY_E) then
         if World.GetInteractAction() then
@@ -2589,15 +2779,51 @@ function Hud.Update(dt)
                 btnInteractLbl_:SetText(iTxt)
             end
             btnInteract_:SetGlow(iGlow == true)
-            btnInteract_:SetRedDot(iKind == "collect" or iKind == "shark" or iKind == "merchant")
+            btnInteract_:SetRedDot(iKind == "shark" or iKind == "merchant")
         else
             if interactCol_:IsVisible() then interactCol_:Hide() end
             interactKind_, interactText_ = nil, nil
         end
     end
 
+    local inDive = (World.mode == "dive")
+    if diveBar_ then
+        if inDive then
+            if not diveBar_:IsVisible() then diveBar_:Show() end
+            local ratio = math.max(0, math.min(1, Dive.ox / math.max(1, Dive.oxMax)))
+            diveOxBar_:SetValue(ratio)
+            diveOxBar_:Step(dt)
+            diveOxLbl_:SetText(string.format("%d%%", math.max(0, math.ceil(ratio * 100))))
+            diveInfoLbl_:SetText(string.format("深潜 %.0fm · 鱼%d · 宝%d/%d", math.abs(Dive.diver.y), Dive.fishCaught or 0, Dive.collectedCount, Dive.totalCount))
+        else
+            if diveBar_:IsVisible() then diveBar_:Hide() end
+        end
+    end
+    if questPanel_ then
+        local showQ = not inDive
+        if showQ and not questPanel_:IsVisible() then questPanel_:Show()
+        elseif not showQ and questPanel_:IsVisible() then questPanel_:Hide() end
+    end
+    if bagCol_ and buildCol_ and fishCol_ and leftActionCol_ then
+        if inDive then
+            if leftActionCol_:IsVisible() then leftActionCol_:Hide() end
+            if bagCol_:IsVisible() then bagCol_:Hide() end
+            if buildCol_:IsVisible() then buildCol_:Hide() end
+            if fishCol_:IsVisible() then fishCol_:Hide() end
+        else
+            if not leftActionCol_:IsVisible() then leftActionCol_:Show() end
+            if not bagCol_:IsVisible() then bagCol_:Show() end
+            if not buildCol_:IsVisible() then buildCol_:Show() end
+            if World.mode ~= "island" then
+                if not fishCol_:IsVisible() then fishCol_:Show() end
+            else
+                if fishCol_:IsVisible() then fishCol_:Hide() end
+            end
+        end
+    end
+
     if guideBar_ then
-        local showGuide = (not titleOpen_) and (openPopup_ == nil) and (d.quest <= 7) and (not d.guideDismissed)
+        local showGuide = (not titleOpen_) and (openPopup_ == nil) and (not inDive) and (d.quest <= 7) and (not d.guideDismissed)
         if showGuide and not guideBar_:IsVisible() then guideBar_:Show()
         elseif not showGuide and guideBar_:IsVisible() then guideBar_:Hide() end
     end
@@ -2606,16 +2832,14 @@ function Hud.Update(dt)
         RefreshStatus()
     end
 
-    -- 钓鱼拉扯条实时同步
+    -- 钓鱼拉扯条实时同步（非钓鱼状态自动收起，防止残留遮挡）
     if Fishing.IsActive() then
         tensionBar_:SetStateValues(Fishing.fishX, Fishing.zoneX, Fishing.zoneW, Fishing.prog)
         if Fishing.state == "reel" then
             fishBarTitle_:SetText("保持绿区罩住鱼！")
         end
-    end
-
-    if openPopup_ == popups_.dive and Island.dive.active then
-        dive_.timerLbl:SetText(string.format("氧气剩余：%d 秒", math.max(0, math.ceil(Island.dive.timer or 0))))
+    else
+        if fishBar_ and fishBar_:IsVisible() then fishBar_:Hide() end
     end
 
     local q = Config.Quests[d.quest]

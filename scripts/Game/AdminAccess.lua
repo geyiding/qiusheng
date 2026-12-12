@@ -10,9 +10,8 @@ local AdminAccess = {}
 local ADMIN_USER_IDS = {
     ["366429660"]  = true, -- 开发者账号
     ["51273782"]   = true, -- 开发者账号
-    ["126058168"]  = true, -- 开发者账号
-    ["675344608"]  = true, -- 开发者账号
     ["1790338816"] = true, -- 开发者账号
+    ["675344608"]  = true, -- 开发者账号
 }
 
 local function validId(value)
@@ -39,25 +38,19 @@ local function hasLocalPreviewFlag()
 end
 
 function AdminAccess.GetCurrentUserId()
-    -- clientCloud.userId 是文档推荐的同步属性，先读它
-    local _, cloud = pcall(function() return rawget(_G, "clientCloud") end)
-    if type(cloud) == "table" then
-        local ok, value = pcall(function() return cloud.userId end)
-        local uid = ok and validId(value) or nil
-        if uid then return uid end
-    end
-    -- 引擎注入的全局函数（不能用 rawget，它取不到引擎注入的函数）
-    local getter = rawget(_G, "GetUserId")
-    if type(getter) ~= "function" then
-        local ok, fn = pcall(function() return GetUserId end)
-        getter = ok and fn or nil
-    end
-    if type(getter) == "function" then
+    -- 引擎注入的全局函数可能挂载在 _G metatable 上，必须直接求值而非 rawget(_G, ...)
+    local okFn, getter = pcall(function() return GetUserId end)
+    if okFn and type(getter) == "function" then
         local ok, value = pcall(getter)
         return ok and validId(value) or nil
     end
-    local _, comm = pcall(function() return rawget(_G, "common") end)
-    if type(comm) == "table" and type(comm.get_user_id) == "function" then
+    local okCloud, cloud = pcall(function() return clientCloud end)
+    if okCloud and cloud ~= nil then
+        local ok, value = pcall(function() return cloud.userId end)
+        return ok and validId(value) or nil
+    end
+    local okComm, comm = pcall(function() return common end)
+    if okComm and type(comm) == "table" and type(comm.get_user_id) == "function" then
         local ok, value = pcall(comm.get_user_id)
         return ok and validId(value) or nil
     end

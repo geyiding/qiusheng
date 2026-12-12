@@ -397,9 +397,9 @@ local ACTIONS = {
             variant = "wood",
             fn = function(ctx)
                 State.data.wrecks.cooldowns["1"] = 0
-                Island.StartDive(1)
-                if ctx.openPopup then ctx.openPopup("dive") end
-                return "已开启沉船潜水测试"
+                World.EnterDive(1, true)
+                if ctx.closePopup then ctx.closePopup() end
+                return "已下潜至沉船海域"
             end,
         },
         {

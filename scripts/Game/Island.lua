@@ -1,5 +1,11 @@
 -- ============================================================================
--- Game/Island.lua · M5+M6+M7 登岛探索、沉船潜水、海上商人、订单、载具与橘猫
+-- Game/Island.lua · 大型多区域可探索海岛、海上商人、订单板、载具与橘猫
+-- 空间布局（26m × 22m，中心 0,0，海岸半径 ~11.5m）：
+--   · 南岸泊船木栈桥 (0, -7.8)：停靠玩家竹木筏，走回栈桥可「返航」
+--   · 东侧椰林坡地 (x > +3.5)：椰子树与漂流木
+--   · 西侧礁石采石滩 (x < -3.5)：岩石矿脉与沙黏土堆
+--   · 北侧淡水池塘 & 浆果林 (-4..+4, y = +2..+6.8)：淡水塘 + 浆果/种子灌木
+--   · 北端高地遗迹台 (+0.5..+3.5, y = +6.5..+8.5)：古代遗迹石台与双宝箱
 -- ============================================================================
 
 local Config = require("Game/Config")
@@ -7,39 +13,97 @@ local State = require("Game/State")
 
 local Island = {}
 
-Island.player = { x = 0, y = -4.5, face = math.pi * 0.5 }
+Island.RADIUS = 11.5
+Island.PIER = { x = 0, y = -8.4, w = 2.6, h = 2.4 }
+Island.POND = { x = -2.4, y = 4.2, r = 1.65 }
+Island.player = { x = 0, y = -6.8, face = math.pi * 0.5 }
 Island.activeId = "near_1"
 
-Island.dive = {
-    active = false,
-    wreckIdx = 1,
-    timer = 20,
-    spots = {},
+-- 保留兼容性空表字段（新潜水主逻辑已移至 Game/Dive.lua）
+Island.dive = { active = false, wreckIdx = 1, timer = 0, spots = {} }
+
+-- 14 个具真实空间分区与地形关联的资源点（含采集后残桩视觉保留）
+local NODE_TEMPLATES = {
+    -- 东侧椰林坡地（4 棵椰子树）
+    { id = 1,  kind = "palm",  name = "东坡椰树", x = 5.4,  y = -4.2, zone = "palm",   loot = { { "coconut", 2 }, { "wood", 2 } } },
+    { id = 2,  kind = "palm",  name = "高大椰树", x = 8.0,  y = -0.8, zone = "palm",   loot = { { "coconut", 2 }, { "leaf", 3 } } },
+    { id = 3,  kind = "palm",  name = "海风椰林", x = 6.2,  y = 2.8,  zone = "palm",   loot = { { "coconut", 1 }, { "straw", 3 }, { "wood", 1 } } },
+    { id = 4,  kind = "palm",  name = "北坡棕榈", x = 4.2,  y = 5.6,  zone = "palm",   loot = { { "leaf", 3 }, { "wood", 2 } } },
+    -- 西侧礁石采石滩（3 块矿岩 + 2 处沙黏土堆）
+    { id = 5,  kind = "rock",  name = "礁石矿脉", x = -6.4, y = -3.8, zone = "quarry", loot = { { "stone", 3 }, { "scrap", 1 } } },
+    { id = 6,  kind = "rock",  name = "玄武岩块", x = -8.6, y = 0.2,  zone = "quarry", loot = { { "stone", 4 }, { "clay", 2 } } },
+    { id = 7,  kind = "rock",  name = "铁矿露头", x = -6.8, y = 3.2,  zone = "quarry", loot = { { "stone", 2 }, { "scrap", 2 }, { "metal", 1 } } },
+    { id = 8,  kind = "sand",  name = "潮汐沙堆", x = -4.6, y = -5.8, zone = "beach",  loot = { { "sand", 4 }, { "clay", 2 } } },
+    { id = 9,  kind = "sand",  name = "白沙窝",   x = 3.8,  y = -6.2, zone = "beach",  loot = { { "sand", 3 }, { "straw", 2 } } },
+    -- 北侧丛林与淡水池畔（3 丛浆果/种子灌木）
+    { id = 10, kind = "bush",  name = "野果灌木", x = -5.2, y = 5.4,  zone = "grove",  loot = { { "berry", 3 }, { "seed_tomato", 1 } } },
+    { id = 11, kind = "bush",  name = "翠绿浆果", x = 0.6,  y = 3.2,  zone = "grove",  loot = { { "berry", 2 }, { "seed_carrot", 1 }, { "seed_potato", 1 } } },
+    { id = 12, kind = "bush",  name = "蜜果花丛", x = -0.8, y = 6.2,  zone = "grove",  loot = { { "berry", 3 }, { "leaf", 2 } } },
+    -- 北端高地遗迹宝箱台（2 个探险宝箱）
+    { id = 13, kind = "chest", name = "遗迹木箱", x = 0.8,  y = 8.0,  zone = "ruins",  loot = { { "coin", 18 }, { "metal", 2 }, { "glass", 1 } }, isChest = true },
+    { id = 14, kind = "chest", name = "船长秘藏", x = 2.8,  y = 8.4,  zone = "ruins",  loot = { { "coin", 24 }, { "chart_piece", 1 }, { "metal", 2 } }, isChest = true },
 }
 
-local NODE_TEMPLATES = {
-    { kind = "palm",  x = -2.4, y = 2.6,  loot = { { "coconut", 2 }, { "wood", 2 } } },
-    { kind = "palm",  x = 1.6,  y = 3.4,  loot = { { "coconut", 2 }, { "leaf", 2 } } },
-    { kind = "palm",  x = 3.6,  y = -0.4, loot = { { "coconut", 1 }, { "straw", 2 } } },
-    { kind = "bush",  x = -2.2, y = -1.2, loot = { { "berry", 3 }, { "seed_tomato", 1 } } },
-    { kind = "bush",  x = 2.1,  y = 1.1,  loot = { { "berry", 2 }, { "seed_carrot", 1 } } },
-    { kind = "rock",  x = -4.0, y = 0.6,  loot = { { "stone", 3 }, { "clay", 2 } } },
-    { kind = "sand",  x = 0.4,  y = -3.4, loot = { { "sand", 4 }, { "clay", 1 } } },
-    { kind = "sand",  x = -3.2, y = -2.8, loot = { { "sand", 3 }, { "straw", 2 } } },
-    { kind = "chest", x = 0.2,  y = 0.8,  loot = { { "coin", 15 }, { "chart_piece", 1 }, { "metal", 2 } }, isChest = true },
+-- 岛内实体碰撞障碍物（淡水池塘、陡岩、遗迹石柱）
+local OBSTACLES = {
+    { x = -2.4, y = 4.2, r = 1.55, kind = "pond" },
+    { x = -8.4, y = 3.8, r = 1.15, kind = "boulder" },
+    { x = 8.6,  y = 3.8, r = 1.10, kind = "boulder" },
+    { x = -1.6, y = 8.4, r = 0.85, kind = "pillar" },
+    { x = 4.4,  y = 8.0, r = 0.85, kind = "pillar" },
 }
+
+local function Hash01(a, b)
+    local n = (a * 374761393 + b * 668265263) & 0xffffffff
+    n = ((n ~ (n >> 13)) * 1274126177) & 0xffffffff
+    return (n & 0xffff) / 65535
+end
+
+--- 计算各角度海岸安全半径（与 WorldRender 海岸轮廓基本吻合，南岸码头处向外延展）
+function Island.CoastRadiusAt(x, y)
+    local ang = math.atan(y, x)
+    local south = math.sin(ang)
+    local pierBoost = (south < -0.65 and math.abs(x) < 2.2) and 1.2 or 0
+    local lobe = 0.88 + 0.14 * math.sin(ang * 3 + 0.6) + 0.08 * math.cos(ang * 5 - 0.4)
+    return Island.RADIUS * lobe - 0.9 + pierBoost
+end
+
+function Island.ClampPlayer(x, y)
+    -- 允许站上南岸泊船木栈桥
+    if y >= -9.8 and y <= -5.8 and math.abs(x) <= 1.25 then
+        return x, math.max(-9.4, y)
+    end
+    local d = math.sqrt(x * x + y * y)
+    local maxR = Island.CoastRadiusAt(x, y)
+    if d > maxR and d > 1e-5 then
+        local k = maxR / d
+        x, y = x * k, y * k
+    end
+    return x, y
+end
+
+function Island.GetObstacles()
+    return OBSTACLES
+end
+
+function Island.NearDock()
+    local p = Island.player
+    return p.y <= -6.2 and math.abs(p.x) <= 2.6
+end
 
 function Island.EnsureNodes()
     local now = os.time()
     local isl = State.data.island
-    if not isl.nodes or #isl.nodes == 0 or (isl.resetAt or 0) <= now then
+    if not isl.nodes or #isl.nodes < #NODE_TEMPLATES or (isl.resetAt or 0) <= now then
         isl.nodes = {}
         for i, t in ipairs(NODE_TEMPLATES) do
             isl.nodes[i] = {
-                id = i,
+                id = t.id or i,
                 kind = t.kind,
+                name = t.name,
                 x = t.x,
                 y = t.y,
+                zone = t.zone,
                 taken = false,
                 isChest = t.isChest == true,
             }
@@ -52,14 +116,16 @@ function Island.Enter(id)
     Island.EnsureNodes()
     Island.activeId = id or "near_1"
     State.data.island.discovered[Island.activeId] = true
-    Island.player.x, Island.player.y = 0, -5.2
+    -- 总是出生在南岸泊船木栈桥上、面朝北面岛屿腹地，位置关系一目了然
+    Island.player.x, Island.player.y = 0, -7.2
     Island.player.face = math.pi * 0.5
 end
 
-function Island.NearestNode()
+function Island.NearestNode(maxDist)
     Island.EnsureNodes()
     local px, py = Island.player.x, Island.player.y
-    local best, bestD = nil, 2.2 * 2.2
+    local r = maxDist or 2.2
+    local best, bestD = nil, r * r
     for _, n in ipairs(State.data.island.nodes) do
         if not n.taken then
             local dx, dy = n.x - px, n.y - py
@@ -70,14 +136,31 @@ function Island.NearestNode()
     return best
 end
 
-function Island.GatherNearest()
-    local n = Island.NearestNode()
-    if not n then return false, "far" end
+function Island.FindNodeAt(wx, wy, radius)
+    Island.EnsureNodes()
+    local r = radius or 1.45
+    local best, bestD = nil, r * r
+    for _, n in ipairs(State.data.island.nodes) do
+        if not n.taken then
+            local dx, dy = n.x - wx, n.y - wy
+            local d2 = dx * dx + dy * dy
+            if d2 < bestD then best, bestD = n, d2 end
+        end
+    end
+    return best
+end
+
+function Island.GatherNode(n)
+    if not n or n.taken then return false, "taken" end
     n.taken = true
     local tpl = NODE_TEMPLATES[n.id]
     local loot = tpl and tpl.loot or { { "wood", 1 } }
+    local bonus = (Island.activeId == "mid_1") and 2 or 1
+    local granted = {}
     for _, it in ipairs(loot) do
-        State.AddItem(it[1], it[2])
+        local qty = (it[1] == "chart_piece") and it[2] or (it[2] * bonus)
+        State.AddItem(it[1], qty)
+        granted[#granted + 1] = { it[1], qty }
     end
     if n.isChest then
         for _, b in ipairs(Config.Builds) do
@@ -87,61 +170,29 @@ function Island.GatherNearest()
             end
         end
     end
-    State.AddXP(18)
+    State.AddXP(n.isChest and 35 or 18)
     State.RecordStat("gather", n.kind, 1)
-    return true, loot
+    return true, granted, n
 end
 
--- ---------------------------------------------------------------------------
--- 沉船潜水（20 秒气泡拾取）
--- ---------------------------------------------------------------------------
-function Island.StartDive(wreckIdx)
-    local now = os.time()
-    local cd = State.data.wrecks.cooldowns[tostring(wreckIdx)] or 0
-    if cd > now then return false, "cooldown" end
-    Island.dive.active = true
-    Island.dive.wreckIdx = wreckIdx
-    Island.dive.timer = 20
-    Island.dive.spots = {}
-    local pool = { "metal", "scrap", "glass", "coin", "chart_piece", "seed_watermelon" }
-    for i = 1, 6 do
-        Island.dive.spots[i] = {
-            id = i,
-            item = pool[((i + wreckIdx) % #pool) + 1],
-            qty = (i == 4) and 8 or 2,
-            taken = false,
-        }
+function Island.GatherNearest()
+    local n = Island.NearestNode()
+    if not n then return false, "far" end
+    return Island.GatherNode(n)
+end
+
+function Island.GetProgress()
+    Island.EnsureNodes()
+    local total = #State.data.island.nodes
+    local left = 0
+    for _, n in ipairs(State.data.island.nodes) do
+        if not n.taken then left = left + 1 end
     end
-    return true
-end
-
-function Island.PickDiveSpot(idx)
-    if not Island.dive.active then return false end
-    local sp = Island.dive.spots[idx]
-    if not sp or sp.taken then return false end
-    sp.taken = true
-    State.AddItem(sp.item, sp.qty)
-    State.AddXP(15)
-    local allTaken = true
-    for _, s in ipairs(Island.dive.spots) do
-        if not s.taken then allTaken = false; break end
+    local islName = "椰林小岛"
+    for _, I in ipairs(Config.World.islands or {}) do
+        if I.id == Island.activeId then islName = I.name; break end
     end
-    if allTaken then Island.FinishDive() end
-    return true, sp.item, sp.qty
-end
-
-function Island.FinishDive()
-    if not Island.dive.active then return end
-    State.data.wrecks.cooldowns[tostring(Island.dive.wreckIdx)] = os.time() + 1800
-    Island.dive.active = false
-end
-
-function Island.UpdateDive(dt)
-    if not Island.dive.active then return end
-    Island.dive.timer = Island.dive.timer - dt
-    if Island.dive.timer <= 0 then
-        Island.FinishDive()
-    end
+    return total - left, total, islName
 end
 
 -- ---------------------------------------------------------------------------
@@ -193,7 +244,6 @@ function Island.EnsureOrders()
         local pool = Config.Orders
         for i = 1, 3 do
             local idx = ((i + math.floor(now / 60)) % #pool) + 1
-            local tpl = pool[idx]
             ord.slots[i] = { tplIdx = idx, done = false }
         end
         ord.nextRefreshAt = now + 14400
@@ -267,4 +317,5 @@ function Island.UpdateCatAndMerchant(dt)
     end
 end
 
+_ = Hash01
 return Island

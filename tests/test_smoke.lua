@@ -57,6 +57,7 @@ local Facilities = require("Game/Facilities")
 local DayNight = require("Game/DayNight")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local Dive = require("Game/Dive")
 local Save = require("Game/Save")
 local UpdateNotes = require("Game/UpdateNotes")
 local AdService = require("Game/AdService")
@@ -229,19 +230,68 @@ for _ = 1, 3 do
 end
 Check(repelled and State.Count("shark_meat") >= 1, "shark repelled and dropped meat")
 
--- 登岛采集
+-- 登岛采集（大型 5 分区 14 资源点 + 南岸木栈桥）
 World.EnterIsland("near_1")
 Check(World.mode == "island", "entered island mode")
+Check(Island.NearDock(), "spawn at south pier near dock")
+Check(#State.data.island.nodes == 14 and #Island.GetObstacles() == 5, "14 spatial nodes & 5 obstacles initialized")
 RenderAll("island walk")
-Island.player.x, Island.player.y = 0.2, 0.8 -- 宝箱旁
-local okG, lootG = Island.GatherNearest()
-Check(okG and #lootG > 0, "island chest gathered")
+Island.player.x, Island.player.y = 0.8, 8.0 -- 遗迹木箱旁
+local okG, lootG, gNode = Island.GatherNearest()
+Check(okG and #lootG > 0 and gNode and gNode.taken, "island ruins chest gathered and marked taken")
 World.LeaveIsland()
+Check(World.mode == "ocean", "returned to raft from island")
 
--- 沉船潜水
-Check(Island.StartDive(1), "dive started")
-for i = 1, 6 do Island.PickDiveSpot(i) end
-Check(not Island.dive.active, "dive completed all spots")
+-- 横版《潜水员戴夫》式水下捕鱼与物理交互探宝（鱼叉捕鱼 / 珍珠蚌时限 / 撬箱进度 / 气泡柱 / 上浮全额入包与缺氧折损）
+Check(World.EnterDive(1, true), "entered side-scrolling dive")
+Check(World.mode == "dive" and Dive.active and #Dive.treasures == 7 and #Dive.fish == 9, "7 grounded interactables & 9 live fish active")
+Dive.ox = 40
+Dive.diver.x, Dive.diver.y = 0.5, -13.5 -- 经过中层气泡柱
+for _ = 1, 15 do Dive.Update(0.05) end
+Check(Dive.ox > 55, "bubble vent refilled diver oxygen (got " .. string.format("%.1f", Dive.ox) .. ")")
+
+-- 射叉捕获 1 条活鱼并存入战利品袋（未上浮前先计入 Dive.haul）
+local f1 = Dive.fish[1]
+f1.x, f1.y, f1.baseY = Dive.diver.x + 1.4, Dive.diver.y, Dive.diver.y
+f1.spd = 0
+Dive.harpoon.cd = 0
+Check(Dive.FireHarpoon(f1.x, f1.y), "fired tethered harpoon at live fish")
+for _ = 1, 25 do Dive.Update(0.04) end
+Check(Dive.fishCaught == 1 and not f1.alive and Dive.TotalHaulCount() >= 1, "harpoon caught live fish into dive haul")
+
+-- 左崖珍珠蚌闭合夹手 vs 张开采珠
+local leftClam = Dive.treasures[1]
+Dive.diver.x, Dive.diver.y = leftClam.x + 0.8, leftClam.y
+Dive.time = 3.6 -- 处于闭壳阶段
+local oxBeforePinch = Dive.ox
+local okClosed, stClosed = Dive.InteractNearest()
+Check((not okClosed) and stClosed == "closed" and Dive.ox < oxBeforePinch, "closed clam pinches diver (-oxygen)")
+Dive.time = 0.6 -- 处于张壳阶段
+local okClam, stClam = Dive.InteractNearest()
+Check(okClam and stClam == "collected" and Dive.collectedCount == 1, "open clam harvested")
+
+-- 沉船底舱藤壶木箱分段撬开（1/3 -> 3/3）
+local hullCrate = Dive.treasures[3]
+Dive.diver.x, Dive.diver.y = hullCrate.x, hullCrate.y
+local okP1, stP1, w1, wn1 = Dive.InteractNearest()
+Check((not okP1) and stP1 == "progress" and w1 == 1 and wn1 == 3, "crate prying step 1/3")
+Dive.InteractNearest()
+local okP3, stP3 = Dive.InteractNearest()
+Check(okP3 and stP3 == "collected" and Dive.collectedCount == 2, "crate opened on step 3/3")
+
+RenderAll("side-scrolling dive scene")
+local haulBefore = Dive.TotalHaulCount()
+local coinBefore = State.Count("coin")
+World.LeaveDive("manual")
+Check(World.mode == "ocean" and not Dive.active and haulBefore > 0 and State.Count("coin") > coinBefore, "surfaced safely and banked 100% haul")
+
+-- 缺氧救援折损 50% 战利品回归检验
+Check(World.EnterDive(1, true), "re-entered dive for suffocation drop check")
+Dive.haul = { coin = 10, metal = 3 }
+local coinB2, metalB2 = State.Count("coin"), State.Count("metal")
+Dive.Finish("suffocate")
+Check(State.Count("coin") == coinB2 + 5 and State.Count("metal") == metalB2 + 2, "suffocation rescue keeps ceil(50%) haul")
+World.mode = "ocean"
 
 -- 商人 + 订单 + 载具升级
 Island.SpawnMerchant()
@@ -439,12 +489,29 @@ do
     Frames(1)
     Check(not Hud.IsBlocking(), "status popup closed on ESC")
 
-    -- 2. 打捞主按键与设备/商人交互按键分离
+    -- 2. 打捞主按键与商人交互分离，且不再抢占木筏设施按键（须直接点木筏设施）
     State.data.merchant.active = false
     local pk, pl = World.GetPrimaryAction()
     Check(pk == "salvage" and pl == "打捞", "primary action stays salvage even with purifier built")
-    local ik, il = World.GetInteractAction()
-    Check(ik == "facility" or ik == "collect", "interact action independently exposes nearby purifier (got " .. tostring(ik) .. ")")
+    local ik = World.GetInteractAction()
+    Check(ik == nil, "interact action does NOT hijack purifier (got " .. tostring(ik) .. ")")
+    -- 直接点击木筏上的净水器格子坐标：就绪时一键收取，否则打开弹窗
+    RenderAll("before pick")
+    local pur = Build.GetFacility(2, 0)
+    Check(pur ~= nil, "purifier present at (2,0)")
+    local ux, uy = World.ToUI(World.raft.x + pur.gx * Config.Raft.gridSize, World.raft.y + pur.gy * Config.Raft.gridSize)
+    Check(World.PickFacilityAtUI(ux, uy) == pur, "PickFacilityAtUI hits purifier directly")
+    pur.state = "ready"
+    pur.output = "cup_freshwater"
+    local cupsBefore = State.Count("cup_freshwater")
+    Hud.HandleWorldTap(ux, uy)
+    Check(State.Count("cup_freshwater") == cupsBefore + 1 and not Hud.IsBlocking(), "direct tap on ready purifier 1-tap collects")
+    Hud.HandleWorldTap(ux, uy)
+    Frames(1)
+    Check(Hud.IsBlocking(), "direct tap on idle purifier opens facility popup")
+    Stub.keysPress[KEY_ESCAPE] = true
+    Frames(1)
+    Check(not Hud.IsBlocking(), "facility popup closed on ESC")
     Island.SpawnMerchant()
     World.merchantPos.x, World.merchantPos.y = World.raft.x + 2.5, World.raft.y + 1.5
     local pk2, pl2 = World.GetPrimaryAction()
@@ -487,13 +554,15 @@ do
     _G.clientCloud = { userId = 366429660 }
     _G.GetUserId = function() return 0 end
     Check(not AdminAccess.IsAdmin(), "fail-closed ignores fallback clientCloud when GetUserId returns 0")
+    _G.GetUserId = function() return 126058168 end
+    Check(not AdminAccess.IsAdmin(), "removed uid 126058168 rejected")
     _G.GetUserId = function() return 99999999 end
     Check(not AdminAccess.IsAdmin(), "random non-whitelisted userId rejected")
     _G.GetUserId = function() error("sdk unavailable") end
     Check(not AdminAccess.IsAdmin(), "error inside GetUserId fails closed")
 
     -- 四个授权开发者账号全部放行
-    for _, uid in ipairs({ 366429660, "51273782", 126058168, "675344608" }) do
+    for _, uid in ipairs({ 366429660, "51273782", 1790338816, "675344608" }) do
         _G.GetUserId = function() return uid end
         Check(AdminAccess.IsAdmin(), "authorized admin uid accepted: " .. tostring(uid))
     end
@@ -531,6 +600,87 @@ do
     State.godMode = false
     _G.GetUserId = nil
     _G.clientCloud = nil
+end
+
+-- ---------------------------------------------------------------------------
+-- 11. 新版 5 项重点：新设施立绘 / 背包与建造制作拆解 / 任务前往精确分类路由
+-- ---------------------------------------------------------------------------
+do
+    -- (1) 9 张新像素图集在 UIKitManifest 与 Icons 中注册检查
+    local UIKitManifest = require("Game/UIKitManifest")
+    for _, k in ipairs({ "stew_pot", "loom", "shark_fence", "beehive", "sprinkler", "hammock", "parasol", "dive_chest", "dive_jelly" }) do
+        Check(UIKitManifest.images["icon_" .. k] ~= nil, "new sprite manifest registered: icon_" .. k)
+    end
+    for _, k in ipairs({ "stew_pot", "loom", "shark_fence", "beehive", "sprinkler", "hammock", "parasol", "dive" }) do
+        Check(Icons.KINDS[k] ~= nil, "new sprite icon registered: " .. k)
+    end
+    State.AddItem("metal", 20); State.AddItem("cloth", 20); State.AddItem("rope", 20)
+    State.AddItem("plastic", 20); State.AddItem("straw", 20); State.AddItem("glass", 20)
+    State.AddXP(6000)
+    for _, b in ipairs(Config.Builds) do State.data.blueprints[b.id] = true end
+    Build.Place("foundation", 2, -1); Build.Place("stew_pot", 2, -1)
+    Build.Place("foundation", -1, 0); Build.Place("loom", -1, 0)
+    Build.Place("foundation", -1, 2); Build.Place("hammock", -1, 2)
+    Build.Place("foundation", 0, 2); Build.Place("parasol", 0, 2)
+    RenderAll("late-game pixel facilities")
+
+    -- (2) 背包仅负责存储/使用（无“制作”页签），建造承载所有材料制作
+    local function IsShown(w)
+        local p = w
+        while p do
+            if not p:IsVisible() then return false end
+            p = p.parent
+        end
+        return true
+    end
+    Hud.OpenPopup("bag")
+    Frames(1)
+    local bagCraftTab = UIStub.Find(function(w)
+        if not w.props.onClick or not IsShown(w) then return false end
+        for _, c in ipairs(w:GetChildren()) do
+            if c.props.text == "制作" then return true end
+        end
+        return false
+    end)
+    Check(bagCraftTab == nil, "Bag has NO craft tab")
+    Stub.keysPress[KEY_ESCAPE] = true; Frames(1)
+
+    Hud.OpenPopup("build")
+    Frames(1)
+    local buildCraftTab = UIStub.Find(function(w)
+        if not w.props.onClick or not IsShown(w) then return false end
+        for _, c in ipairs(w:GetChildren()) do
+            if c.props.text == "制作" then return true end
+        end
+        return false
+    end)
+    Check(buildCraftTab ~= nil, "Build HAS craft tab")
+    UIStub.Click(buildCraftTab)
+    Frames(1)
+    RenderAll("build craft tab")
+    Stub.keysPress[KEY_ESCAPE] = true; Frames(1)
+
+    -- (3) 任务「前往」精确路由到对应分类与目标条目
+    local origQ = State.data.quest
+    local function CheckGuideTarget(qIdx, expectedBtnOrTitle)
+        State.data.quest = qIdx
+        Hud.RunQuestGuide()
+        Frames(1)
+        local match = UIStub.Find(function(w)
+            return IsShown(w) and w.props.text == expectedBtnOrTitle
+        end)
+        Check(match ~= nil, "quest " .. qIdx .. " guide shows expected target text: " .. expectedBtnOrTitle)
+        Stub.keysPress[KEY_ESCAPE] = true; Frames(1)
+    end
+    CheckGuideTarget(3, "椰子 ×" .. State.Count("coconut")) -- bag food -> coconut
+    CheckGuideTarget(4, "木筏地基")                        -- build base -> foundation
+    CheckGuideTarget(6, "净水器")                          -- build facility -> purifier
+    CheckGuideTarget(9, "种植箱")                          -- build home -> planter
+    CheckGuideTarget(16, "大帆竹筏 (Lv.4)")                -- build vehicle -> tier 2
+    -- 无鱼竿时点击钓鱼任务前往应精准跳到制作页木制鱼竿
+    State.data.inv.rod = nil; State.data.inv.rod_2 = nil; State.data.inv.rod_3 = nil; State.data.inv.rod_4 = nil
+    CheckGuideTarget(5, "木制鱼竿")
+    State.data.quest = origQ
 end
 
 Stop()

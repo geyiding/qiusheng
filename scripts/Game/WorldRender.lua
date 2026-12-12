@@ -19,6 +19,7 @@
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
+local UIKit = require("Game/UIKit")
 local Config = require("Game/Config")
 local State = require("Game/State")
 local World = require("Game/World")
@@ -29,6 +30,7 @@ local Fishing = require("Game/Fishing")
 local Facilities = require("Game/Facilities")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local Dive = require("Game/Dive")
 
 local WR = {}
 
@@ -43,6 +45,14 @@ WR.showIslandHint = false     -- 由 main 根据任务进度打开
 WR.drawCount = 0              -- 调试：每帧绘制的漂流物数
 WR.canvas = nil               -- main 创建 PixelCanvas 成功后赋值；为 nil 时 WorldView 自己缩放绘制（兜底/测试）
 WR.hint = nil                 -- 小岛徽标位置（画布像素），供 UI 层画距离文字
+WR.onTap = nil                -- 世界点击回调（点选木筏设施 / 建造点位 / 商人 / 岛屿 / 宝藏）
+WR.tapPulse = { gx = nil, gy = nil, t = 0 }
+
+function WR.SetTapPulse(gx, gy)
+    WR.tapPulse.gx = gx
+    WR.tapPulse.gy = gy
+    WR.tapPulse.t = 0.45
+end
 
 -- 浮在水面上的物体“半径”（米）：白沫圈 / 目标标记共用
 local FLOAT_R = {
@@ -1404,6 +1414,50 @@ local function DrawFacilitySprite(vg, f, sx, sy)
 end
 
 local facDrawBuf_ = {}
+local function DrawFacilityEffectOverlay(vg, f, sx, sy, s, hs)
+    local id = f.id
+    if f.state == "working" then
+        if id == "grill" or id == "smelter" or id == "stew_pot" then
+            local fl = 0.7 + 0.3 * sin(t_ * 14 + f.gx)
+            Glow(vg, sx, sy - 4, 2, 16, P.flame, 110 * fl)
+            local sySmoke = sy - 14 - floor((t_ * 10) % 7)
+            Rect(vg, sx - 1, sySmoke, 2, 2, P.foam, 130)
+            Rect(vg, sx + 2, sySmoke - 3, 2, 2, P.foam, 85)
+        elseif id == "purifier" or id == "rain_catcher" then
+            local dy = floor((t_ * 8) % 6)
+            Rect(vg, sx - 3, sy - 11 - dy, 2, 2, P.shallowHi, 180)
+            Rect(vg, sx + 2, sy - 9 - ((dy + 3) % 6), 2, 2, P.foam, 160)
+        end
+    end
+    if (id == "planter" or id == "greenhouse") and f.crop then
+        local prog, st = Facilities.GetCropProgress(f)
+        local col = (prog >= 1) and P.gold or ((st >= 3) and P.grassHi or P.leafGreen)
+        local sz = st + 1
+        Rect(vg, sx - sz - 1, sy - sz - 6, sz * 2 + 2, sz + 2, P.outline)
+        Rect(vg, sx - sz, sy - sz - 5, sz * 2, sz, col)
+    elseif id == "beehive" then
+        for bi = 0, 1 do
+            local ang = t_ * 3.8 + bi * pi + f.gx
+            local bx = floor(sx + cos(ang) * 9 + 0.5)
+            local by = floor(sy - 13 + sin(ang * 2) * 3 + 0.5)
+            Rect(vg, bx - 1, by, 3, 2, P.outline)
+            Rect(vg, bx, by, 2, 1, P.gold)
+        end
+    elseif id == "sprinkler" then
+        local ang = t_ * 4.5 + f.gx
+        for si = 0, 2 do
+            local a = ang + si * (TAU / 3)
+            local dx = floor(sx + cos(a) * 10 + 0.5)
+            local dy = floor(sy - 6 + sin(a) * 5 + 0.5)
+            Rect(vg, dx, dy, 2, 2, P.shallowHi, 200)
+        end
+    end
+    if WR.tapPulse.t > 0 and WR.tapPulse.gx == f.gx and WR.tapPulse.gy == f.gy then
+        local k = 1 - (WR.tapPulse.t / 0.45)
+        StrokeEll(vg, sx, sy, 10 + k * 12, 6 + k * 7, P.gold, 230 * (1 - k))
+    end
+end
+
 local function DrawBuiltFacilities(vg)
     local r = World.raft
     local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
@@ -1418,7 +1472,11 @@ local function DrawBuiltFacilities(vg)
     end
     local s = max(10, floor(0.68 * ppm_))
     local hs = floor(s * 0.5)
-    -- 合批绘制常规矩形设施与头顶工作/成熟进度标识
+    local cell = floor(Config.Raft.gridSize * ppm_ + 0.5)
+    local spr = max(24, floor(cell * 1.12))
+
+    -- 先尝试使用精美高清像素贴图逐设施绘制；无贴图上下文才进合批几何兜底
+    local drewAnyFallback = false
     rbReset(#FAC_COLS)
     for i = 1, n do
         local f = facDrawBuf_[i]
@@ -1426,25 +1484,39 @@ local function DrawBuiltFacilities(vg)
         local lx, ly = Build.GridToLocal(f.gx, f.gy)
         local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
         sy = sy + bob
-        if id ~= "chest" and id ~= "sail" and id ~= "purifier" and id ~= "rain_catcher" then
-            AddFacBox(f, sx, sy, s, hs)
+        if id == "sail" then
+            DrawSail(vg, sx, sy)
+        else
+            Ell(vg, sx + 1, sy + 5, floor(cell * 0.34), floor(cell * 0.16), P.outline, 70)
+            local okTex = UIKit.Draw(vg, "icon_" .. id, sx - spr * 0.5, sy - spr * 0.64, spr, spr, 1)
+            if not okTex then
+                drewAnyFallback = true
+                if id ~= "chest" and id ~= "purifier" and id ~= "rain_catcher" then
+                    AddFacBox(f, sx, sy, s, hs)
+                end
+            end
         end
+        DrawFacilityEffectOverlay(vg, f, sx, sy, s, hs)
         if f.state == "working" then
             local k = min(1, (f.timer or 0) / max(1, f.duration or 1))
-            rbAdd(1, sx - 8, sy - 16, 16, 3)
-            rbAdd(12, sx - 7, sy - 15, floor(14 * k), 1)
+            rbAdd(1, sx - 9, sy - floor(spr * 0.68) - 4, 18, 4)
+            rbAdd(12, sx - 8, sy - floor(spr * 0.68) - 3, floor(16 * k), 2)
         elseif f.state == "ready" then
-            local pb = floor(sin(t_ * 5) + 0.5)
-            rbAdd(1, sx - 3, sy - 18 + pb, 6, 6)
-            rbAdd(12, sx - 2, sy - 17 + pb, 4, 4)
+            local pb = floor(sin(t_ * 5) * 1.5 + 0.5)
+            rbAdd(1, sx - 4, sy - floor(spr * 0.68) - 7 + pb, 8, 8)
+            rbAdd(12, sx - 3, sy - floor(spr * 0.68) - 6 + pb, 6, 6)
         end
     end
     rbFlush(vg, #FAC_COLS, FAC_COLS)
-    for i = 1, n do
-        local f = facDrawBuf_[i]
-        local lx, ly = Build.GridToLocal(f.gx, f.gy)
-        local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
-        DrawFacilitySprite(vg, f, sx, sy + bob)
+    if drewAnyFallback then
+        for i = 1, n do
+            local f = facDrawBuf_[i]
+            if f.id ~= "sail" then
+                local lx, ly = Build.GridToLocal(f.gx, f.gy)
+                local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
+                DrawFacilitySprite(vg, f, sx, sy + bob)
+            end
+        end
     end
 end
 
@@ -1753,41 +1825,527 @@ local function DrawIslandHint(vg)
     WR.hint = { x = px, y = (dy > 0.5) and (py - R - 8) or (py + R + 8), dist = dist }
 end
 
+-- 大型可探索海岛多边形半径表（半径 ~11.5m，26m×22m 多区地貌）
+local BIG_ISL_R = Island.RADIUS
+local BIG_SAND = MakeRadii(140, BIG_ISL_R, 0.24, 211, 0.025)
+local BIG_SHALLOW = Scaled(MakeRadii(120, BIG_ISL_R, 0.20, 212, 0.015), 1.32)
+local BIG_GRASS = MakeRadii(100, BIG_ISL_R * 0.62, 0.28, 213, 0.04)
+
+local function DrawIslandPathSegment(vg, x1, y1, x2, y2, w)
+    local sx1, sy1 = World.ToScreen(x1, y1)
+    local sx2, sy2 = World.ToScreen(x2, y2)
+    nvgBeginPath(vg)
+    nvgMoveTo(vg, sx1, sy1)
+    nvgLineTo(vg, sx2, sy2)
+    nvgStrokeColor(vg, RGBA(P.sandWet, 190))
+    nvgStrokeWidth(vg, w + 4)
+    nvgLineCap(vg, NVG_ROUND or 1)
+    nvgStroke(vg)
+    nvgBeginPath(vg)
+    nvgMoveTo(vg, sx1, sy1)
+    nvgLineTo(vg, sx2, sy2)
+    nvgStrokeColor(vg, RGBA(P.sandHi, 210))
+    nvgStrokeWidth(vg, w)
+    nvgLineCap(vg, NVG_ROUND or 1)
+    nvgStroke(vg)
+end
+
+local function DrawDockedMiniRaft(vg, wx, wy)
+    local sx, sy = World.ToScreen(wx, wy)
+    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local W, L = floor(2.4 * ppm_), floor(2.4 * ppm_)
+    StrokeEll(vg, sx, sy + bob, W * 0.72, L * 0.56, P.foam, 140)
+    Rect(vg, sx - floor(W / 2) + 2, sy - floor(L / 2) + 4 + bob, W, L, P.shadow, 95)
+    Rect(vg, sx - floor(W / 2) - 1, sy - floor(L / 2) - 1 + bob, W + 2, L + 2, P.outline)
+    Rect(vg, sx - floor(W / 2), sy - floor(L / 2) + bob, W, L, P.bamboo)
+    for x = -floor(W / 2) + 4, floor(W / 2) - 4, 5 do
+        Rect(vg, sx + x, sy - floor(L / 2) + bob, 1, L, P.bambooDark)
+    end
+    Rect(vg, sx - floor(W / 2), sy - 6 + bob, W, 3, P.wood)
+    Rect(vg, sx - floor(W / 2), sy + 4 + bob, W, 3, P.wood)
+end
+
+local function DrawFlipSprite(vg, key, cx, cy, w, h, dir, alpha)
+    nvgSave(vg)
+    nvgTranslate(vg, cx, cy)
+    nvgScale(vg, ((dir or 1) < 0) and -1 or 1, 1)
+    local ok = UIKit.Draw(vg, key, -w * 0.5, -h * 0.5, w, h, alpha or 1)
+    nvgRestore(vg)
+    return ok
+end
+
+local function DrawIslandNode(vg, n)
+    local nx, ny = World.ToScreen(n.x, n.y)
+    if not OnScreen(nx, ny, 64) then return end
+    if n.taken then
+        -- 采集后保留对应像素残迹（树桩 / 碎岩 / 修剪灌木 / 开盖空箱）
+        if n.kind == "palm" then
+            local s = max(20, floor(1.6 * ppm_))
+            if not UIKit.Draw(vg, "icon_isl_stump", nx - floor(s * 0.5), ny - floor(s * 0.72), s, s, 1) then
+                Ell(vg, nx + 2, ny + 2, 7, 4, P.sandWet, 140)
+                Rect(vg, nx - 4, ny - 5, 8, 7, P.outline)
+                Rect(vg, nx - 3, ny - 4, 6, 5, P.palmTrunkDark)
+            end
+        elseif n.kind == "rock" then
+            local s = max(20, floor(1.8 * ppm_))
+            if not UIKit.Draw(vg, "icon_isl_rock_mined", nx - floor(s * 0.5), ny - floor(s * 0.65), s, s, 1) then
+                Ell(vg, nx, ny, 5, 3, P.sandWet, 150)
+                Rect(vg, nx - 2, ny - 1, 2, 2, P.rockDark, 170)
+            end
+        elseif n.kind == "bush" then
+            local s = max(20, floor(1.8 * ppm_))
+            if not UIKit.Draw(vg, "icon_isl_bush_picked", nx - floor(s * 0.5), ny - floor(s * 0.68), s, s, 1) then
+                Ell(vg, nx, ny, 6, 4, P.leafDark, 180)
+            end
+        elseif n.kind == "chest" then
+            Rect(vg, nx - 7, ny - 6, 14, 10, P.outline)
+            Rect(vg, nx - 6, ny - 5, 12, 8, OLD_WOOD_DARK)
+            Rect(vg, nx - 4, ny - 3, 8, 4, P.shadow)
+        else
+            Ell(vg, nx, ny, 6, 3, P.sandWet, 150)
+        end
+        return
+    end
+    if n.kind == "palm" then
+        local sway = sin(t_ * 1.4 + n.id) * 1.2
+        local s = max(38, floor(3.7 * ppm_))
+        Ell(vg, nx + 2, ny + 2, floor(s * 0.28), floor(s * 0.14), P.shadow, 70)
+        if not UIKit.Draw(vg, "icon_isl_palm", floor(nx - s * 0.5 + sway * 0.5), floor(ny - s * 0.86), s, s, 1) then
+            Palm(vg, nx, ny, 3.6, ((n.id % 2 == 0) and 0.18 or -0.18), n.id)
+        end
+    elseif n.kind == "chest" then
+        local s = max(24, floor(2.0 * ppm_))
+        Ell(vg, nx + 1, ny + 2, floor(s * 0.4), floor(s * 0.2), P.shadow, 85)
+        if not UIKit.Draw(vg, "icon_dive_chest", nx - floor(s * 0.5), ny - floor(s * 0.72), s, s, 1) then
+            DrawDeckCrate(vg, nx, ny)
+        end
+        local sp = 140 + floor(sin(t_ * 4 + n.id) * 90)
+        Rect(vg, nx - 6, ny - floor(s * 0.65), 2, 2, P.gold, sp)
+        Rect(vg, nx + 5, ny - floor(s * 0.5), 2, 2, P.foam, sp)
+    elseif n.kind == "rock" then
+        local s = max(24, floor(2.2 * ppm_))
+        Ell(vg, nx + 1, ny + 2, floor(s * 0.42), floor(s * 0.22), P.shadow, 80)
+        if not UIKit.Draw(vg, "icon_isl_rock", nx - floor(s * 0.5), ny - floor(s * 0.72), s, s, 1) then
+            Ell(vg, nx, ny, 10, 7, P.rockDark)
+        end
+    elseif n.kind == "bush" then
+        local s = max(24, floor(2.1 * ppm_))
+        Ell(vg, nx + 1, ny + 2, floor(s * 0.38), floor(s * 0.2), P.shadow, 75)
+        if not UIKit.Draw(vg, "icon_isl_bush", nx - floor(s * 0.5), ny - floor(s * 0.72), s, s, 1) then
+            Ell(vg, nx, ny, 8, 7, P.leafDark)
+        end
+    else
+        local s = max(24, floor(2.2 * ppm_))
+        if not UIKit.Draw(vg, "icon_isl_sand", nx - floor(s * 0.5), ny - floor(s * 0.62), s, s, 1) then
+            Ell(vg, nx, ny, 10, 6, P.sand)
+        end
+    end
+end
+
+local islRenderList_ = {}
+local ISL_SEA_OUTER = { 40, 109, 169 }
 local function DrawIslandScene(vg)
-    DrawOcean(vg)
-    local cx, cy = World.ToScreen(0, 0)
-    local R = 9 * ppm_
-    Glow(vg, cx, cy, R * 0.9, R * 1.5, P.shallow, 200)
-    Poly(vg, cx, cy, ISL_SHALLOW, ppm_, 0, 0, P.shallow, 210)
-    Surf(vg, cx, cy, ISL_SAND, ppm_, 240, 3, 6)
-    Poly(vg, cx, cy, ISL_SAND, ppm_, 0, 0, P.sandWet)
-    Poly(vg, cx, cy, ISL_SAND, ppm_ * 0.94, -1, -1, P.sand)
-    Poly(vg, cx, cy, ISL_GRASS, ppm_, 0, 0, P.grassDark)
-    Poly(vg, cx, cy, ISL_GRASS, ppm_ * 0.9, -1, -1, P.grass)
+    -- 1. 外海纯色与像素波纹底衬 + 整岛 16-bit 像素地形底图（含自然岸线、沙滩、石沙小径、池塘、遗迹石台）
+    Rect(vg, 0, 0, cw_, ch_, ISL_SEA_OUTER)
+    DrawWaterMarks(vg)
+    local bx0, by0 = World.ToScreen(-14.2, 14.2)
+    local bx1, by1 = World.ToScreen(14.2, -14.2)
+    local hasBgTex = UIKit.Draw(vg, "scene_island_bg", bx0, by0, bx1 - bx0, by1 - by0, 1)
+    if not hasBgTex then
+        DrawOcean(vg)
+        DrawWaterMarks(vg)
+        local cx, cy = World.ToScreen(0, 0)
+        local R = BIG_ISL_R * ppm_
+        Glow(vg, cx, cy, R * 0.85, R * 1.45, P.shallow, 200)
+        Poly(vg, cx, cy, BIG_SHALLOW, ppm_, 0, 0, P.shallow, 215)
+        Surf(vg, cx, cy, BIG_SAND, ppm_, 240, 17, 6)
+        Poly(vg, cx, cy, BIG_SAND, ppm_, 0, 0, P.sand)
+        Poly(vg, cx, cy, BIG_GRASS, ppm_, 0, 0, P.grass)
+    end
+
+    -- 2. 南岸泊船木栈桥 & 停靠在栈桥左侧的竹木筏（避让右下角按键群）
+    DrawDockedMiniRaft(vg, -2.5, -9.5)
+    do
+        local sx, sy = World.ToScreen(0, -8.8)
+        local ps = max(42, floor(3.4 * ppm_))
+        if not UIKit.Draw(vg, "icon_isl_pier", sx - floor(ps * 0.5), sy - floor(ps * 0.48), ps, ps, 1) then
+            local pwW, pwH = floor(2.4 * ppm_), floor(2.8 * ppm_)
+            Rect(vg, sx - floor(pwW / 2), sy - floor(pwH / 2), pwW, pwH, P.wood)
+        end
+        if Island.NearDock() then
+            StrokeEll(vg, sx, sy, ps * 0.56, ps * 0.36, P.gold, 210)
+        end
+    end
+
+    -- 3. 北端高地遗迹石柱 + Y 排序 14 个交互资源点 & 玩家角色
     Island.EnsureNodes()
+    local p = Island.player
+    local count = 0
     for _, n in ipairs(State.data.island.nodes) do
-        if not n.taken then
-            local nx, ny = World.ToScreen(n.x, n.y)
-            if n.kind == "palm" then
-                Palm(vg, nx, ny, 3.2, 0.15, n.id)
-            elseif n.kind == "chest" then
-                DrawDeckCrate(vg, nx, ny)
-                Rect(vg, nx - 3, ny - 14, 6, 3, P.gold)
-            elseif n.kind == "rock" then
-                Ell(vg, nx, ny, 8, 6, P.outline); Ell(vg, nx, ny, 7, 5, P.rock)
-            elseif n.kind == "bush" then
-                Ell(vg, nx, ny, 7, 6, P.outline); Ell(vg, nx, ny, 6, 5, P.grassDark); Rect(vg, nx - 1, ny - 1, 2, 2, P.coral)
-            else
-                Ell(vg, nx, ny, 7, 4, P.sandWet); Ell(vg, nx - 1, ny - 1, 5, 3, P.sandHi)
+        count = count + 1
+        islRenderList_[count] = { y = n.y, kind = "node", node = n }
+    end
+    for _, pxOff in ipairs({ -1.6, 4.4 }) do
+        count = count + 1
+        islRenderList_[count] = { y = 8.2, kind = "pillar", x = pxOff }
+    end
+    count = count + 1
+    islRenderList_[count] = { y = p.y, kind = "player" }
+    for i = count + 1, #islRenderList_ do islRenderList_[i] = nil end
+    table.sort(islRenderList_, function(a, b) return a.y > b.y end)
+
+    for i = 1, count do
+        local item = islRenderList_[i]
+        if item.kind == "player" then
+            local px, py = World.ToScreen(p.x, p.y)
+            local view = (math.sin(p.face) > 0.55) and "back" or "front"
+            local dir = (math.cos(p.face) < -0.05) and -1 or 1
+            DrawHeroine(vg, px, py, view, dir, "idle")
+        elseif item.kind == "pillar" then
+            local px, py = World.ToScreen(item.x, 8.2)
+            local ps = max(26, floor(2.4 * ppm_))
+            if not UIKit.Draw(vg, "icon_isl_pillar", px - floor(ps * 0.5), py - floor(ps * 0.8), ps, ps, 1) then
+                Rect(vg, px - 5, py - 21, 10, 22, P.rockDark)
+            end
+        else
+            DrawIslandNode(vg, item.node)
+        end
+    end
+
+    -- 可采集目标金环与浮动小箭头
+    local near = Island.NearestNode()
+    if near then
+        local nx, ny = World.ToScreen(near.x, near.y)
+        local k = (t_ * 1.2) % 1
+        StrokeEll(vg, nx, ny, 14 + k * 6, 8 + k * 4, P.gold, 230 * (1 - k * 0.5))
+        local bob = floor(sin(t_ * 4) * 2 + 0.5)
+        local aw = Sprites.Size("arrow")
+        Sprites.Draw(vg, "arrow", nx - floor(aw / 2), ny - 26 + bob, false, 1, 255)
+    end
+    DrawLight(vg)
+end
+
+-- ===========================================================================
+-- 13. 横版像素水下沉船寻宝场景（World.mode == "dive"）
+-- ===========================================================================
+local function DrawSideShark(vg, sx, sy, dir)
+    local flip = (dir or 1) < 0
+    local dx = flip and -1 or 1
+    Ell(vg, sx, sy + 2, 16, 6, P.outline)
+    Ell(vg, sx, sy + 1, 15, 5, P.shark)
+    Ell(vg, sx, sy + 3, 11, 3, P.canvasShade)
+    -- 尾鳍
+    nvgBeginPath(vg)
+    nvgMoveTo(vg, sx - 13 * dx, sy)
+    nvgLineTo(vg, sx - 21 * dx, sy - 7)
+    nvgLineTo(vg, sx - 17 * dx, sy)
+    nvgLineTo(vg, sx - 20 * dx, sy + 6)
+    nvgClosePath(vg)
+    nvgFillColor(vg, RGBA(P.shark)); nvgFill(vg)
+    -- 背鳍
+    nvgBeginPath(vg)
+    nvgMoveTo(vg, sx - 3 * dx, sy - 3)
+    nvgLineTo(vg, sx - 6 * dx, sy - 11)
+    nvgLineTo(vg, sx + 4 * dx, sy - 3)
+    nvgClosePath(vg)
+    nvgFillColor(vg, RGBA(P.sharkFin)); nvgFill(vg)
+    Rect(vg, sx + 8 * dx, sy - 1, 2, 2, P.outline)
+    Rect(vg, sx + 9 * dx, sy - 1, 1, 1, P.foam)
+end
+
+local function DrawHeroDiver(vg, sx, sy, face, kickT, invuln)
+    if invuln > 0 and Dive.time > 1.2 and floor(invuln * 14) % 2 == 0 then return end
+    local flip = (face or 1) < 0
+    local dx = flip and -1 or 1
+    local kick = floor(sin(kickT or 0) * 3 + 0.5)
+    Glow(vg, sx, sy - 2, 2, 16, P.shallowHi, 75)
+    -- 脚蹼
+    Rect(vg, sx - 13 * dx - (flip and 4 or 0), sy - 2 + kick, 6, 3, P.outline)
+    Rect(vg, sx - 12 * dx - (flip and 2 or 0), sy - 1 + kick, 4, 2, P.coral)
+    Rect(vg, sx - 11 * dx - (flip and 4 or 0), sy + 2 - kick, 6, 3, P.outline)
+    -- 黄色氧气瓶背罐
+    Rect(vg, sx - 6 * dx - 2, sy - 7, 7, 4, P.outline)
+    Rect(vg, sx - 6 * dx - 1, sy - 6, 5, 2, P.gold)
+    -- 水手服潜水身躯
+    Rect(vg, sx - 8, sy - 4, 16, 9, P.outline)
+    Rect(vg, sx - 7, sy - 3, 14, 7, P.navy)
+    Rect(vg, sx - 5, sy - 3, 10, 4, P.shirt)
+    Rect(vg, sx + 2 * dx - 1, sy - 3, 3, 3, P.scarf)
+    -- 头部 + 黄色护目潜水镜
+    Ell(vg, sx + 5 * dx, sy - 6, 6, 6, P.outline)
+    Ell(vg, sx + 5 * dx, sy - 6, 5, 5, P.skin)
+    Rect(vg, sx + 2 * dx - 2, sy - 11, 8, 3, P.hair)
+    Rect(vg, sx + 6 * dx - 2, sy - 8, 6, 4, P.outline)
+    Rect(vg, sx + 6 * dx - 1, sy - 7, 4, 2, P.glass)
+    Rect(vg, sx + 6 * dx - 1, sy - 9, 4, 1, P.gold)
+    -- 划水手臂
+    Rect(vg, sx + 4 * dx - 2, sy + 2 + floor(kick * 0.5), 5, 3, P.skinShade)
+end
+
+local function DrawDiveScene(vg)
+    -- 1. 16-bit 像素深海峡谷底图（含海面碎浪、两侧珊瑚岩壁、阶梯深海与沙丘海床 + 上下纯色延展防露边）
+    Rect(vg, 0, 0, cw_, ch_, P.seaFar)
+    local bgX0, bgY0 = World.ToScreen(-13.5, 2.6)
+    local bgX1, bgY1 = World.ToScreen(13.5, -19.4)
+    local _, surfY = World.ToScreen(0, 0)
+    if bgY0 > 0 then
+        Rect(vg, 0, 0, cw_, math.ceil(bgY0) + 1, { 201, 243, 241 })
+    end
+    if bgY1 < ch_ then
+        Rect(vg, 0, floor(bgY1) - 1, cw_, ch_ - floor(bgY1) + 2, { 195, 165, 112 })
+    end
+    local hasDiveBg = UIKit.Draw(vg, "scene_dive_bg", bgX0, bgY0, bgX1 - bgX0, bgY1 - bgY0, 1)
+    if not hasDiveBg then
+        nvgBeginPath(vg)
+        nvgRect(vg, 0, 0, cw_, ch_)
+        nvgFillPaint(vg, nvgLinearGradient(vg, 0, 0, 0, ch_, RGBA(P.seaMid, 240), RGBA(P.seaFar, 255)))
+        nvgFill(vg)
+        local _, floorY = World.ToScreen(0, -16.8)
+        local fb = max(0, floor(floorY))
+        if fb < ch_ then
+            Rect(vg, 0, fb, cw_, ch_ - fb + 10, P.sand)
+        end
+    end
+
+    -- 2. 轻量动态光柱与远景小鱼剪影
+    for i = 0, 2 do
+        local rx = World.ToScreen(-5.5 + i * 5.2 + sin(t_ * 0.35 + i) * 0.6, 0)
+        nvgBeginPath(vg)
+        nvgMoveTo(vg, rx - 10, max(-10, surfY))
+        nvgLineTo(vg, rx + 10, max(-10, surfY))
+        nvgLineTo(vg, rx + 36, ch_)
+        nvgLineTo(vg, rx + 2, ch_)
+        nvgClosePath(vg)
+        nvgFillColor(vg, RGBA(P.shallowHi, 16))
+        nvgFill(vg)
+    end
+    rbReset(1)
+    for i = 1, 7 do
+        local fx = ((i * 5.3 + t_ * (0.45 + (i % 3) * 0.2)) % 24) - 12
+        local fy = -3.4 - (i % 4) * 3.1
+        local sx, sy = World.ToScreen(fx, fy)
+        if OnScreen(sx, sy, 20) then
+            rbAdd(1, sx - 3, sy - 1, 5, 2)
+            rbAdd(1, sx - 5, sy, 2, 1)
+        end
+    end
+    rbFlush(vg, 1, { RGBA(P.under, 130) })
+
+    -- 3. 海面浮筏底面与悬垂绳梯
+    do
+        local rx, ry = World.ToScreen(0, 0)
+        if ry > -40 and ry < ch_ + 40 then
+            local rw = floor(3.4 * ppm_)
+            Rect(vg, rx - floor(rw / 2) - 1, ry - 8, rw + 2, 10, P.outline)
+            Rect(vg, rx - floor(rw / 2), ry - 7, rw, 8, P.bamboo)
+            Rect(vg, rx - floor(rw / 2), ry - 2, rw, 3, P.bambooSide)
+            for rstep = 0, 3 do
+                local ly = ry + 3 + rstep * 7
+                Rect(vg, rx - 5, ly, 1, 6, P.rope)
+                Rect(vg, rx + 4, ly, 1, 6, P.rope)
+                Rect(vg, rx - 5, ly + 4, 10, 2, P.wood)
             end
         end
     end
-    local p = Island.player
-    local px, py = World.ToScreen(p.x, p.y)
-    local view = (math.sin(p.face) > 0.55) and "back" or "front"
-    local dir = (math.cos(p.face) < -0.05) and -1 or 1
-    DrawHeroine(vg, px, py, view, dir, "idle")
-    DrawLight(vg)
+
+    -- 4. 斜埋海沙的 16-bit 像素古沉船大件
+    do
+        local wx0, wy0 = World.ToScreen(-6.8, -7.2)
+        local wx1, wy1 = World.ToScreen(6.8, -16.2)
+        if not UIKit.Draw(vg, "scene_dive_wreck", wx0, wy0, wx1 - wx0, wy1 - wy0, 1) then
+            Rect(vg, wx0, wy0, wx1 - wx0, wy1 - wy0, OLD_WOOD_DARK)
+        end
+    end
+
+    -- 5. 海床像素海带珊瑚丛 & 3 处热泉气泡喷口 + 上升气泡粒子
+    do
+        local ks = max(24, floor(2.2 * ppm_))
+        for _, kx in ipairs({ -9.2, -5.0, -1.0, 4.4, 9.4 }) do
+            local sx, sy = World.ToScreen(kx, -16.8)
+            if OnScreen(sx, sy, 48) then
+                local sway = sin(t_ * 1.8 + kx) * 1.5
+                if not UIKit.Draw(vg, "icon_dive_kelp", floor(sx - ks * 0.5 + sway), sy - ks + 4, ks, ks, 1) then
+                    Rect(vg, sx - 1, sy - 16, 3, 16, P.weed)
+                end
+            end
+        end
+    end
+    do
+        local vs = max(24, floor(2.0 * ppm_))
+        for _, v in ipairs(Dive.vents) do
+            local vx, vy = World.ToScreen(v.x, v.y)
+            if OnScreen(vx, vy, 36) then
+                if not UIKit.Draw(vg, "icon_dive_vent", vx - floor(vs * 0.5), vy - vs + 6, vs, vs, 1) then
+                    Ell(vg, vx, vy + 1, 9, 4, P.rockDark)
+                end
+            end
+        end
+    end
+    rbReset(2)
+    for _, b in ipairs(Dive.bubbles) do
+        if b.on then
+            local bx, by = World.ToScreen(b.x, b.y)
+            local sz = (b.r > 1.5) and 3 or 2
+            rbAdd(1, bx - floor(sz / 2), by - floor(sz / 2), sz, sz)
+            rbAdd(2, bx - floor(sz / 2), by - floor(sz / 2), 1, 1)
+        end
+    end
+    rbFlush(vg, 2, { RGBA(P.shallowHi, 185), RGBA(P.foam, 240) })
+
+    -- 6. 物理贴地/贴岩壁交互物（珍珠蚌张合节律 / 沉船箱与锁箱撬动进度 / 沙埋漂流瓶）
+    do
+        local ts = max(24, floor(1.75 * ppm_))
+        for _, t in ipairs(Dive.treasures) do
+            if not t.taken then
+                local tx, ty = World.ToScreen(t.x, t.y)
+                if OnScreen(tx, ty, 44) then
+                    local sxOff = ((t.shake or 0) > 0) and floor(sin(t_ * 55) * 2) or 0
+                    local texKey
+                    if t.kind == "clam" then
+                        local cst = Dive.GetClamState(t)
+                        if cst == "open" then
+                            texKey = "icon_dive_clam"
+                            Glow(vg, tx, ty - 2, 2, 16, P.gold, 100)
+                        elseif cst == "warn" then
+                            texKey = "icon_dive_clam"
+                            sxOff = floor(sin(t_ * 42) * 1.6)
+                            Glow(vg, tx, ty - 2, 2, 15, P.coral, 115)
+                        else
+                            texKey = "icon_dive_clam_closed"
+                        end
+                    else
+                        texKey = (t.kind == "chest" and "icon_dive_chest")
+                            or (t.kind == "bottle" and "icon_dive_bottle")
+                            or "icon_dive_crate"
+                        if t.kind == "chest" then
+                            Glow(vg, tx, ty - 2, 2, 14, P.gold, 80)
+                        end
+                    end
+                    if not UIKit.Draw(vg, texKey, tx - floor(ts * 0.5) + sxOff, ty - floor(ts * 0.5), ts, ts, 1) then
+                        Rect(vg, tx - 7 + sxOff, ty - 5, 14, 10, P.gold)
+                    end
+                    -- 撬箱 / 撬锁 / 拨沙分段进度条
+                    if (t.work or 0) > 0 and (t.workNeed or 1) > 1 then
+                        local pw = 22
+                        local pct = min(1, t.work / t.workNeed)
+                        Rect(vg, tx - 11, ty - floor(ts * 0.55) - 5, pw, 4, P.outline)
+                        Rect(vg, tx - 10, ty - floor(ts * 0.55) - 4, floor((pw - 2) * pct), 2, P.gold)
+                    end
+                end
+            end
+        end
+    end
+    local nearT = Dive.NearestTreasure()
+    if nearT then
+        local tx, ty = World.ToScreen(nearT.x, nearT.y)
+        local k = (t_ * 1.4) % 1
+        local ringCol = (nearT.kind == "clam" and not Dive.IsClamOpen(nearT)) and P.coral or P.gold
+        StrokeEll(vg, tx, ty, 13 + k * 6, 11 + k * 5, ringCol, 240 * (1 - k * 0.4))
+        local bob = floor(sin(t_ * 4.5) * 2 + 0.5)
+        local aw = Sprites.Size("arrow")
+        Sprites.Draw(vg, "arrow", tx - floor(aw / 2), ty - 24 + bob, false, 1, 255)
+    end
+
+    -- 7. 三层游动鱼群（含发光灯笼鱼光晕 & 金枪鱼残血指示）+ 射叉瞄准框
+    do
+        for _, f in ipairs(Dive.fish) do
+            if f.alive then
+                local fx, fy = World.ToScreen(f.x, f.y)
+                if OnScreen(fx, fy, 44) then
+                    local fs = (f.sprite == "dive_fish_tuna") and max(28, floor(2.2 * ppm_)) or max(20, floor(1.55 * ppm_))
+                    if f.sprite == "dive_fish_lantern" then
+                        Glow(vg, fx + f.dir * floor(fs * 0.25), fy - 2, 2, 14, P.shallowHi, 110)
+                    end
+                    if not DrawFlipSprite(vg, "icon_" .. f.sprite, fx, fy, fs, fs, f.dir or 1, 1) then
+                        Ell(vg, fx, fy, 8, 4, P.gold)
+                    end
+                    if (f.maxHp or 1) > 1 and (f.hp or 1) < f.maxHp then
+                        Rect(vg, fx - 6, fy - floor(fs * 0.45) - 3, 12, 3, P.outline)
+                        Rect(vg, fx - 5, fy - floor(fs * 0.45) - 2, floor(10 * (f.hp / f.maxHp)), 1, P.coral)
+                    end
+                end
+            end
+        end
+        if not nearT and Dive.harpoon.state == "idle" then
+            local aim = Dive.FindAimFish()
+            if aim then
+                local ax, ay = World.ToScreen(aim.x, aim.y)
+                local pulse = floor(sin(t_ * 5) * 1.5 + 0.5)
+                StrokeEll(vg, ax, ay, 14 + pulse, 10 + pulse, P.shallowHi, 225)
+            end
+        end
+    end
+
+    -- 8. 发光水母、深海鲨鱼（含击晕星环）、双帧游动潜水员与带绳鱼叉
+    for _, h in ipairs(Dive.hazards) do
+        local hx, hy = World.ToScreen(h.x, h.y)
+        if OnScreen(hx, hy, 48) then
+            if h.kind == "jelly" then
+                local js = max(24, floor(1.9 * ppm_))
+                Glow(vg, hx, hy, 3, 20, P.coral, 85)
+                if not UIKit.Draw(vg, "icon_dive_jelly", hx - floor(js * 0.5), hy - floor(js * 0.5), js, js, 1) then
+                    Ell(vg, hx, hy - 2, 8, 6, P.coral)
+                end
+            else
+                local ss = max(32, floor(3.0 * ppm_))
+                local ha = ((h.stun or 0) > 0) and 0.65 or 1.0
+                if not DrawFlipSprite(vg, "icon_dive_shark", hx, hy, ss, ss, h.dir or 1, ha) then
+                    DrawSideShark(vg, hx, hy, h.dir)
+                end
+                if (h.stun or 0) > 0 then
+                    local stX = floor(sin(t_ * 9) * 8)
+                    Rect(vg, hx + stX - 2, hy - 14, 3, 3, P.gold)
+                    Rect(vg, hx - stX - 2, hy - 14, 3, 3, P.foam)
+                end
+            end
+        end
+    end
+    do
+        local dv = Dive.diver
+        local dx, dy = World.ToScreen(dv.x, dv.y)
+        local blinkSkip = (dv.invuln > 0 and Dive.time > 1.2 and floor(dv.invuln * 14) % 2 == 0)
+        if not blinkSkip then
+            local frameKey = (sin(dv.kickT or 0) >= 0) and "icon_diver_swim_1" or "icon_diver_swim_2"
+            local ds = max(26, floor(2.2 * ppm_))
+            Glow(vg, dx, dy, 2, 16, P.shallowHi, 70)
+            if not DrawFlipSprite(vg, frameKey, dx, dy, ds, ds, dv.face or 1, 1) then
+                DrawHeroDiver(vg, dx, dy, dv.face, dv.kickT, dv.invuln)
+            end
+        end
+        local hp = Dive.harpoon
+        if hp.state ~= "idle" then
+            local hpx, hpy = World.ToScreen(hp.x, hp.y)
+            nvgBeginPath(vg)
+            nvgMoveTo(vg, dx + (dv.face or 1) * 6, dy)
+            nvgLineTo(vg, hpx, hpy)
+            nvgStrokeColor(vg, RGBA(P.rope, 235))
+            nvgStrokeWidth(vg, 1.5)
+            nvgStroke(vg)
+            local hs = max(18, floor(1.45 * ppm_))
+            nvgSave(vg)
+            nvgTranslate(vg, hpx, hpy)
+            nvgRotate(vg, math.atan(-hp.dy, hp.dx))
+            if not UIKit.Draw(vg, "icon_dive_harpoon", -floor(hs * 0.5), -floor(hs * 0.5), hs, hs, 1) then
+                Rect(vg, -6, -1, 12, 2, P.metal)
+            end
+            nvgRestore(vg)
+        end
+    end
+
+    -- 8. 顶部海面波浪前景与深海暗角
+    if surfY > -16 and surfY < ch_ + 16 then
+        rbReset(1)
+        for x = 0, cw_, 8 do
+            local wy = floor(surfY + sin(t_ * 3.5 + x * 0.15) * 2)
+            rbAdd(1, x, wy - 1, 6, 2)
+        end
+        rbFlush(vg, 1, { RGBA(P.foam, 210) })
+    end
+    local m = max(cw_, ch_)
+    nvgBeginPath(vg)
+    nvgRect(vg, 0, 0, cw_, ch_)
+    nvgFillPaint(vg, nvgRadialGradient(vg, cw_ * 0.5, ch_ * 0.5, m * 0.45, m * 0.85, RGBA(P.shadow, 0), RGBA(P.shadow, 75)))
+    nvgFill(vg)
 end
 
 -- ---------------------------------------------------------------------------
@@ -1800,6 +2358,13 @@ function WR.DrawWorld(vg, w, h)
     hk_ = Config.View.heightK * ppm_
     t_ = World.time
     WR.handX, WR.handY = nil, nil
+    if WR.tapPulse.t > 0 then
+        WR.tapPulse.t = max(0, WR.tapPulse.t - 0.016)
+    end
+    if World.mode == "dive" then
+        DrawDiveScene(vg)
+        return
+    end
     if World.mode == "island" then
         DrawIslandScene(vg)
         return
@@ -1878,7 +2443,12 @@ function WorldView:Init(props)
     props.position = "absolute"
     props.left, props.top = 0, 0
     props.width, props.height = "100%", "100%"
-    props.pointerEvents = "none"
+    props.pointerEvents = "auto"
+    props.onClick = function(_, e)
+        if WR.onTap and e then
+            WR.onTap(e.x or e.clientX, e.y or e.clientY)
+        end
+    end
     UI.Widget.Init(self, props)
 end
 
