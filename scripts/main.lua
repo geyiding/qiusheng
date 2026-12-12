@@ -33,6 +33,8 @@ local function ApplyQuestGuide()
 end
 
 
+_G.__QUEST_TEST = 9  -- DEBUG-ONLY
+
 function Start()
     print("=== [海上求生] Start ===")
     pcall(function() graphics.windowTitle = "海上求生" end)

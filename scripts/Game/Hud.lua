@@ -2468,6 +2468,16 @@ function Hud.Init(cb, worldView)
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
     RefreshQuest()
     RefreshUpdateDots()
+    -- DEBUG-ONLY
+    if _G.__QUEST_TEST then
+        State.data.quest = _G.__QUEST_TEST
+        if title_ then title_:Hide() end
+        titleOpen_ = false
+        local ok, err = pcall(RunQuestGuide)
+        print("[DEBUG] quest=" .. _G.__QUEST_TEST .. " ok=" .. tostring(ok) .. " err=" .. tostring(err)
+            .. " | buildCatIdx=" .. tostring(build_.catIdx) .. " selIdx=" .. tostring(build_.selIdx)
+            .. " entries=" .. tostring(#build_.entries))
+    end
     print("[Hud] Init done")
 end
 
