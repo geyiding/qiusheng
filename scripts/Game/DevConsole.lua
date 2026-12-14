@@ -76,6 +76,9 @@ local ALL_RES = {
     "wood", "leaf", "scrap", "rope", "straw", "stone",
     "clay", "sand", "metal", "glass", "cloth", "plastic", "plank", "nail",
 }
+local RARE_RES = {
+    "deep_pearl", "steam_core", "coral_alloy", "royal_compass", "chart_piece",
+}
 
 local ACTIONS = {
     -- 1. 资源与成长
@@ -85,9 +88,10 @@ local ACTIONS = {
             variant = "gold",
             fn = function()
                 for _, id in ipairs(ALL_RES) do GrantDirect(id, 50) end
+                for _, id in ipairs(RARE_RES) do GrantDirect(id, 10) end
                 GrantDirect("coin", 50)
                 State.CheckQuest()
-                return "全基础资源与金币 +50"
+                return "基础+50 稀缺+10 金币+50"
             end,
         },
         {
@@ -110,8 +114,9 @@ local ACTIONS = {
             label = "直升10级",
             variant = "wood",
             fn = function()
+                local target = (State.data.level < 10) and 10 or math.min(30, State.data.level + 5)
                 local guard = 0
-                while State.data.level < 10 and guard < 20 do
+                while State.data.level < target and guard < 25 do
                     State.AddXP(State.XPNeed(State.data.level))
                     guard = guard + 1
                 end
@@ -408,12 +413,16 @@ local ACTIONS = {
             fn = function()
                 local cur = State.data.raft.vehicle or 1
                 if cur < #Config.Vehicles then
-                    State.data.raft.vehicle = cur + 1
+                    local nxt = cur + 1
+                    State.data.raft.vehicle = nxt
+                    State.EnsureVesselHullTiles(nxt)
+                    local vd = Config.Vehicles[nxt]
+                    State.data.raft.activeDeck = (vd and vd.decks) or 1
                     State.Emit("raft")
                     State.CheckQuest()
                 end
                 local v = Config.Vehicles[State.data.raft.vehicle]
-                return "当前载具：" .. (v and v.name or "木筏")
+                return "当前载具：" .. (v and v.name or "竹筏") .. "（" .. ((v and v.decks) or 1) .. "层）"
             end,
         },
         {

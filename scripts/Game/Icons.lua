@@ -450,6 +450,17 @@ local TEX_ALIAS = {
     dive_chest = "dive_chest",
     dive_bottle = "dive_bottle",
     dive_harpoon = "dive_harpoon",
+    vehicle_2 = "vehicle_2",
+    vehicle_3 = "vehicle_3",
+    vehicle_4 = "vehicle_4",
+    vehicle_5 = "vehicle_5",
+    vehicle_6 = "vehicle_6",
+    vehicle_7 = "vehicle_7",
+    vehicle_8 = "vehicle_8",
+    deep_pearl = "deep_pearl",
+    steam_core = "steam_core",
+    coral_alloy = "coral_alloy",
+    royal_compass = "royal_compass",
 }
 
 Icons.KINDS = DRAW
@@ -460,6 +471,17 @@ Icons.KINDS.dive_crate = Icons.KINDS.dive_crate or DRAW.chest
 Icons.KINDS.dive_chest = Icons.KINDS.dive_chest or DRAW.chest
 Icons.KINDS.dive_bottle = Icons.KINDS.dive_bottle or DRAW.chest
 Icons.KINDS.dive_harpoon = Icons.KINDS.dive_harpoon or DRAW.spear
+Icons.KINDS.vehicle_2 = Icons.KINDS.vehicle_2 or DRAW.sail
+Icons.KINDS.vehicle_3 = Icons.KINDS.vehicle_3 or DRAW.sail
+Icons.KINDS.vehicle_4 = Icons.KINDS.vehicle_4 or DRAW.sail
+Icons.KINDS.vehicle_5 = Icons.KINDS.vehicle_5 or DRAW.sail
+Icons.KINDS.vehicle_6 = Icons.KINDS.vehicle_6 or DRAW.sail
+Icons.KINDS.vehicle_7 = Icons.KINDS.vehicle_7 or DRAW.sail
+Icons.KINDS.vehicle_8 = Icons.KINDS.vehicle_8 or DRAW.sail
+Icons.KINDS.deep_pearl = Icons.KINDS.deep_pearl or DRAW.glass
+Icons.KINDS.steam_core = Icons.KINDS.steam_core or DRAW.metal
+Icons.KINDS.coral_alloy = Icons.KINDS.coral_alloy or DRAW.metal
+Icons.KINDS.royal_compass = Icons.KINDS.royal_compass or DRAW.compass
 
 function Icons.Draw(vg, kind, x, y, w, h, alpha)
     if not kind then return end

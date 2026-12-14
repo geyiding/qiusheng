@@ -95,27 +95,39 @@ local function DrawFallbackFrame(nvg, name, x, y, w, h, alpha)
     local st = FALLBACK_STYLE[name]
     if not st then return end
     local a = floor((alpha or 1) * 255 + 0.5)
-    local r = min(st.r, floor(min(w, h) * 0.5))
-    if not st.hollow then
-        nvgBeginPath(nvg)
-        nvgRoundedRect(nvg, x, y, w, h, r)
-        nvgFillColor(nvg, nvgRGBA(st.fill[1], st.fill[2], st.fill[3], a))
-        nvgFill(nvg)
-        nvgBeginPath(nvg)
-        nvgRoundedRect(nvg, x + 3, y + 2, max(0, w - 6), max(1, min(4, h * 0.16)), max(1, r - 2))
-        nvgFillColor(nvg, nvgRGBA(st.hi[1], st.hi[2], st.hi[3], floor(a * 0.55)))
-        nvgFill(nvg)
+    local isRound = name == "close_btn" or name == "round_wood" or name == "round_gold"
+        or name == "avatar_frame" or name == "compass_base"
+    if isRound then
+        local cx, cy = x + w * 0.5, y + h * 0.5
+        local r = min(w, h) * 0.5 - 1
+        if not st.hollow then
+            nvgBeginPath(nvg); nvgCircle(nvg, cx, cy, r)
+            nvgFillColor(nvg, nvgRGBA(st.fill[1], st.fill[2], st.fill[3], a)); nvgFill(nvg)
+        end
+        nvgBeginPath(nvg); nvgCircle(nvg, cx, cy, r)
+        nvgStrokeColor(nvg, nvgRGBA(st.edge[1], st.edge[2], st.edge[3], a))
+        nvgStrokeWidth(nvg, st.thick); nvgStroke(nvg)
+        nvgBeginPath(nvg); nvgCircle(nvg, cx, cy, max(1, r - st.thick * 0.5))
+        nvgStrokeColor(nvg, nvgRGBA(58, 38, 46, a)); nvgStrokeWidth(nvg, 1.5); nvgStroke(nvg)
+    else
+        -- 像素九宫格未就绪时的阶梯像素边框兜底（零圆角线框）
+        local px, py, pw, ph = floor(x + 0.5), floor(y + 0.5), floor(w + 0.5), floor(h + 0.5)
+        local t = max(2, floor(st.thick or 3))
+        if not st.hollow then
+            nvgBeginPath(nvg); nvgRect(nvg, px, py, pw, ph)
+            nvgFillColor(nvg, nvgRGBA(58, 38, 46, a)); nvgFill(nvg)
+            nvgBeginPath(nvg); nvgRect(nvg, px + 1, py + 1, max(0, pw - 2), max(0, ph - 2))
+            nvgFillColor(nvg, nvgRGBA(st.edge[1], st.edge[2], st.edge[3], a)); nvgFill(nvg)
+            nvgBeginPath(nvg); nvgRect(nvg, px + t, py + t, max(0, pw - t * 2), max(0, ph - t * 2))
+            nvgFillColor(nvg, nvgRGBA(st.fill[1], st.fill[2], st.fill[3], a)); nvgFill(nvg)
+            nvgBeginPath(nvg); nvgRect(nvg, px + t + 1, py + t, max(0, pw - t * 2 - 2), max(1, min(3, ph * 0.14)))
+            nvgFillColor(nvg, nvgRGBA(st.hi[1], st.hi[2], st.hi[3], floor(a * 0.55))); nvgFill(nvg)
+        else
+            nvgBeginPath(nvg); nvgRect(nvg, px, py, pw, ph)
+            nvgStrokeColor(nvg, nvgRGBA(st.edge[1], st.edge[2], st.edge[3], a))
+            nvgStrokeWidth(nvg, t); nvgStroke(nvg)
+        end
     end
-    nvgBeginPath(nvg)
-    nvgRoundedRect(nvg, x, y, w, h, r)
-    nvgStrokeColor(nvg, nvgRGBA(st.edge[1], st.edge[2], st.edge[3], a))
-    nvgStrokeWidth(nvg, st.thick)
-    nvgStroke(nvg)
-    nvgBeginPath(nvg)
-    nvgRoundedRect(nvg, x, y, w, h, r)
-    nvgStrokeColor(nvg, nvgRGBA(58, 38, 46, a))
-    nvgStrokeWidth(nvg, 1.5)
-    nvgStroke(nvg)
     if name == "close_btn" then
         local cx, cy = x + w * 0.5, y + h * 0.5
         local cr = min(w, h) * 0.22
@@ -324,34 +336,27 @@ end
 function Toggle:Render(nvg)
     local l = self:GetAbsoluteLayout()
     local x, y, w, h = l.x, l.y, l.w, l.h
-    local r = h * 0.5
     local k = self.anim_
-    local rC = floor(138 + (54 - 138) * k + 0.5)
-    local gC = floor(96 + (166 - 96) * k + 0.5)
-    local bC = floor(62 + (152 - 62) * k + 0.5)
-    nvgBeginPath(nvg)
-    nvgRoundedRect(nvg, x, y, w, h, r)
-    nvgFillColor(nvg, nvgRGBA(rC, gC, bC, 255))
-    nvgFill(nvg)
-    nvgStrokeColor(nvg, nvgRGBA(58, 38, 46, 255))
-    nvgStrokeWidth(nvg, 2)
-    nvgStroke(nvg)
-    -- 内高光与木质滑钮
-    nvgBeginPath(nvg)
-    nvgRoundedRect(nvg, x + 3, y + 2, max(0, w - 6), 3, 2)
-    nvgFillColor(nvg, nvgRGBA(255, 255, 255, 55))
-    nvgFill(nvg)
-    local kr = h * 0.39
-    local kx = x + r + k * (w - h)
+    UIKit.Nine(nvg, self.checked_ and "btn_gold" or "tab_off", x, y, w, h, 1)
+    -- 滑轨内嵌状态指示条（翠绿开启 / 深木关闭）
+    if k > 0.05 then
+        nvgBeginPath(nvg)
+        nvgRect(nvg, x + 5, y + 6, max(0, (w - 10) * k), max(2, h - 12))
+        nvgFillColor(nvg, nvgRGBA(72, 186, 134, floor(150 * k)))
+        nvgFill(nvg)
+    end
+    local kr = h * 0.42
+    local kx = x + h * 0.5 + k * (w - h)
     local ky = y + h * 0.5
-    nvgBeginPath(nvg)
-    nvgCircle(nvg, kx, ky, kr)
-    nvgFillPaint(nvg, nvgLinearGradient(nvg, kx, ky - kr, kx, ky + kr,
-        nvgRGBA(248, 224, 174, 255), nvgRGBA(198, 138, 76, 255)))
-    nvgFill(nvg)
-    nvgStrokeColor(nvg, nvgRGBA(58, 38, 46, 255))
-    nvgStrokeWidth(nvg, 1.8)
-    nvgStroke(nvg)
+    if not UIKit.Draw(nvg, self.checked_ and "round_gold" or "round_wood", kx - kr, ky - kr, kr * 2, kr * 2, 1) then
+        nvgBeginPath(nvg)
+        nvgCircle(nvg, kx, ky, kr)
+        nvgFillColor(nvg, nvgRGBA(248, 224, 174, 255))
+        nvgFill(nvg)
+        nvgStrokeColor(nvg, nvgRGBA(58, 38, 46, 255))
+        nvgStrokeWidth(nvg, 1.8)
+        nvgStroke(nvg)
+    end
 end
 
 UIKit.Toggle = Toggle
@@ -423,6 +428,11 @@ function UIKit.Button(opts)
         lbl:SetFontColor(disabled_ and { 220, 206, 186, 175 } or (opts.fontColor or { 255, 252, 242, 255 }))
     end
     function btn:SetPreset(p)
+        slice:SetPreset(p)
+    end
+    function btn:SetVariant(v)
+        local p = (v == "primary" or v == "gold") and "btn_gold"
+            or (v == "danger" or v == "red") and "btn_red" or "btn_wood"
         slice:SetPreset(p)
     end
     function btn:SetRedDot(show)

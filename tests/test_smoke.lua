@@ -305,9 +305,14 @@ State.AddItem("carrot", 10); State.AddItem("fish_sardine", 10)
 State.AddItem("tomato", 10); State.AddItem("egg", 10)
 State.AddItem("dish_fish_soup", 5); State.AddItem("honey", 5)
 Check(Island.CompleteOrder(1), "order 1 completed")
-State.AddItem("cloth", 20)
+local okPreReject, preReason = Island.UpgradeVehicle()
+Check((not okPreReject) and (preReason == "tiles" or preReason == "facility" or preReason == "cost"), "vehicle tier 2 rejects when prerequisite modules unmet: " .. tostring(preReason))
+Build.Place("foundation", -2, 0); Build.Place("chest", -2, 0) -- 扩充地基达12格并扩包防占满槽位
+State.AddItem("cloth", 20); State.AddItem("plank", 20); State.AddItem("rope", 20)
+State.AddItem("wood", 40); State.AddItem("leaf", 20)
 State.AddXP(800)
-Check(Island.UpgradeVehicle(), "vehicle upgraded to tier 2")
+local okUp2, resUp2, detUp2 = Island.UpgradeVehicle()
+Check(okUp2, "vehicle upgraded to tier 2 after prerequisites met: " .. tostring(resUp2) .. "/" .. tostring(detUp2))
 
 -- ---------------------------------------------------------------------------
 -- 5. M4 双端存档 / 更新公告红点 / 2次红字重置 / AdService 看门狗与取消
@@ -608,10 +613,12 @@ end
 do
     -- (1) 9 张新像素图集在 UIKitManifest 与 Icons 中注册检查
     local UIKitManifest = require("Game/UIKitManifest")
-    for _, k in ipairs({ "stew_pot", "loom", "shark_fence", "beehive", "sprinkler", "hammock", "parasol", "dive_chest", "dive_jelly" }) do
+    for _, k in ipairs({ "stew_pot", "loom", "shark_fence", "beehive", "sprinkler", "hammock", "parasol", "dive_chest", "dive_jelly",
+        "deep_pearl", "steam_core", "coral_alloy", "royal_compass" }) do
         Check(UIKitManifest.images["icon_" .. k] ~= nil, "new sprite manifest registered: icon_" .. k)
     end
-    for _, k in ipairs({ "stew_pot", "loom", "shark_fence", "beehive", "sprinkler", "hammock", "parasol", "dive" }) do
+    for _, k in ipairs({ "stew_pot", "loom", "shark_fence", "beehive", "sprinkler", "hammock", "parasol", "dive",
+        "deep_pearl", "steam_core", "coral_alloy", "royal_compass" }) do
         Check(Icons.KINDS[k] ~= nil, "new sprite icon registered: " .. k)
     end
     State.AddItem("metal", 20); State.AddItem("cloth", 20); State.AddItem("rope", 20)
@@ -676,11 +683,161 @@ do
     CheckGuideTarget(4, "木筏地基")                        -- build base -> foundation
     CheckGuideTarget(6, "净水器")                          -- build facility -> purifier
     CheckGuideTarget(9, "种植箱")                          -- build home -> planter
-    CheckGuideTarget(16, "大帆竹筏 (Lv.4)")                -- build vehicle -> tier 2
+    CheckGuideTarget(16, "大帆竹筏")                       -- build vehicle -> tier 2
     -- 无鱼竿时点击钓鱼任务前往应精准跳到制作页木制鱼竿
     State.data.inv.rod = nil; State.data.inv.rod_2 = nil; State.data.inv.rod_3 = nil; State.data.inv.rod_4 = nil
     CheckGuideTarget(5, "木制鱼竿")
     State.data.quest = origQ
+
+    -- (4) 1~8 级载具外观、动态视距与 1F~4F 多层可建甲板全链路验证（保留 1 级竹筏，高阶进化至 4 层豪华游轮）
+    local origV = State.data.raft.vehicle
+    for v = 2, #Config.Vehicles do
+        Check(UIKitManifest.images["vehicle_" .. v] ~= nil, "vehicle hull scene sprite registered: vehicle_" .. v)
+        Check(UIKitManifest.images["icon_vehicle_" .. v] ~= nil, "vehicle icon sprite registered: icon_vehicle_" .. v)
+        Check(Icons.KINDS["vehicle_" .. v] ~= nil, "vehicle Icons.KINDS registered: vehicle_" .. v)
+    end
+    for _, dk in ipairs({ "deck_1f_main", "deck_2f_cabin", "deck_3f_pool" }) do
+        Check(UIKitManifest.images[dk] ~= nil, "cutaway deck sprite registered: " .. dk)
+    end
+    for v = 1, #Config.Vehicles do
+        State.data.raft.vehicle = v
+        State.EnsureVesselHullTiles(v)
+        State.SetActiveDeck(State.MaxDecks())
+        RenderAll("vehicle tier " .. v)
+    end
+    State.data.raft.vehicle = 8
+    State.EnsureVesselHullTiles(8)
+    State.AddXP(60000)
+    State.AddItem("wood", 80); State.AddItem("plank", 80); State.AddItem("metal", 80)
+    State.AddItem("cloth", 80); State.AddItem("leaf", 80); State.AddItem("rope", 80)
+    Check(World.TargetCamMeters() > 20, "Tier 8 cruise scales camera zoom out cleanly")
+
+    -- 1F 与 2F/3F 同坐标 (0, 0) 可独立摆放设施且互不冲突；地基仅允许放在 1F
+    State.SetActiveDeck(2)
+    local okFound2, reasonFound2 = Build.CanPlace("foundation", 2, 0, 2)
+    Check((not okFound2) and reasonFound2 == "deck1_only", "foundation rejected on 2F deck")
+    Check(Build.Place("bed", 0, 0, 0, 2), "placed bed at 2F (0,0)")
+    State.SetActiveDeck(3)
+    Check(Build.Place("parasol", 0, 0, 0, 3), "placed parasol at 3F (0,0)")
+    Check(Build.Place("planter", 1, -1, 0, 3), "placed planter on 3F deck")
+    local p3 = Build.GetFacility(1, -1, 3)
+    Check(p3 ~= nil and p3.deck == 3, "3F facility preserves deck=3")
+    State.SetActiveDeck(4)
+    Check(Build.Place("lantern", 0, 1, 0, 4), "placed lantern on 4F sky deck")
+    Build.EnterMode("foundation")
+    Check(State.ActiveDeck() == 1, "EnterMode(foundation) auto-switches back to 1F")
+    Build.ExitMode()
+
+    -- 测试 Serialize/Deserialize 保留多层设施与 activeDeck，以及面板层切按钮点击
+    State.SetActiveDeck(3)
+    local savedSnap = State.Serialize()
+    State.Deserialize(savedSnap)
+    Check(State.data.raft.vehicle == 8 and State.ActiveDeck() == 3, "Deserialize preserves Tier 8 & activeDeck=3")
+    Check(Build.GetFacility(0, 0, 2) ~= nil and Build.GetFacility(0, 0, 3) ~= nil, "Deserialize preserves 2F and 3F facilities")
+
+    -- 测试 PickFacilityAtUI 按当前楼层隔离点击
+    State.SetActiveDeck(2)
+    RenderAll("Tier 8 2F deck")
+    local px2, py2 = World.ToUI(World.raft.x, World.raft.y, 0)
+    local picked2 = World.PickFacilityAtUI(px2, py2)
+    Check(picked2 ~= nil and picked2.id == "bed" and picked2.deck == 2, "PickFacilityAtUI picks 2F bed only")
+    State.SetActiveDeck(3)
+    local picked3 = World.PickFacilityAtUI(px2, py2)
+    Check(picked3 ~= nil and picked3.id == "parasol" and picked3.deck == 3, "PickFacilityAtUI switches to 3F parasol")
+
+    local deckBtn4 = UIStub.Find(function(w) return w.props.id == "deckBtn_4" end)
+    Check(deckBtn4 ~= nil and IsShown(deckBtn4), "HUD 4F deck switcher button shown for Tier 8")
+    UIStub.Click(deckBtn4)
+    Frames(1)
+    Check(State.ActiveDeck() == 4, "clicking deckBtn_4 switches activeDeck to 4")
+
+    -- (5) 稀缺材料锻造 + 模块前置拦截与融合升阶检验
+    State.AddItem("clay", 10); State.AddItem("deep_pearl", 10); State.AddItem("glass", 10); State.AddItem("chart_piece", 5)
+    State.SetActiveDeck(1)
+    Build.Place("workbench", 1, 1, 0, 1)
+    Check(Craft.UpgradeWorkbench() and Craft.GetWorkbenchLevel() >= 2, "workbench upgrades to Lv.2+")
+    Check(Craft.UpgradeWorkbench() and Craft.GetWorkbenchLevel() == 3, "workbench upgrades to Lv.3")
+    Check(Craft.Execute("coral_alloy") and State.Count("coral_alloy") >= 1, "forged rare coral_alloy at Lv.2+ workbench")
+    Check(Craft.Execute("royal_compass") and State.Count("royal_compass") >= 1, "forged rare royal_compass at Lv.3 workbench")
+    State.data.raft.vehicle = 2
+    local okT3Fail, rT3 = Island.UpgradeVehicle()
+    Check((not okT3Fail) and rT3 ~= "ok", "tier 3 upgrade blocked until prerequisite tiles/facilities complete")
+    State.data.raft.vehicle = 7
+    local okT8Fail, rT8 = Island.UpgradeVehicle()
+    Check((not okT8Fail) and (rT8 == "tiles" or rT8 == "comfort" or rT8 == "facility" or rT8 == "codex_fish" or rT8 == "cost"),
+        "tier 8 final cruise evolution blocked by strict modular/rare prerequisites")
+
+    State.data.raft.vehicle = origV
+    State.SetActiveDeck(1)
+end
+
+-- ---------------------------------------------------------------------------
+-- 12. 紧张但三重保底的生存机制 / 风暴与鲨鱼软损 / 分岛独立与燃料加速
+-- ---------------------------------------------------------------------------
+do
+    Check(Config.DebrisTypes.coconut.weight == 4, "coconut weight reduced to rare emergency level")
+    Check(Config.Items.coconut.use.water == 12 and Config.Items.cup_freshwater.use.water == 42, "freshwater far exceeds emergency coconut")
+
+    -- 保底 ①：水食告急(<16%)且无任何补给时，橘猫紧急送水与烤鱼
+    local prevInv = State.data.inv
+    local rescued = false
+    State.On("catRescue", function() rescued = true end)
+    State.data.inv = { wood = 5 }
+    State.data.water = 12
+    State.data.cat.rescueCdUntil = 0
+    State.Tick(0.1)
+    Check(rescued and State.Count("cup_freshwater") >= 1 and State.Count("fish_cooked") >= 1, "Safety Net 1: cat delivers emergency supply")
+
+    -- 保底 ②：昏迷搭救回 65% 状态、赠 90s 保护期、零毁稀缺材、仅掉 <=3 份普通杂料
+    State.data.inv = { wood = 5, scrap = 4, deep_pearl = 3, steam_core = 2 }
+    State.data.hp = 0
+    State.data.dead = true
+    local dropped = State.Revive(false)
+    Check(not State.data.dead and State.data.hp >= 60 and State.GetEffects().protected, "Safety Net 2: revive restores 65% and grants rescue shield")
+    Check(dropped <= 3 and State.Count("deep_pearl") == 3 and State.Count("steam_core") == 2, "Safety Net 2: preserves 100% rare materials and drops <=3 common mats")
+
+    -- 保底 ③：背包满格时，稀有材料仍豁免拦截
+    State.data.inv = prevInv
+    while State.UsedSlots() < State.Capacity() do
+        local dummyId = "dummy_full_" .. tostring(State.UsedSlots())
+        State.data.inv[dummyId] = 1
+    end
+    local pearlsBefore = State.Count("deep_pearl")
+    local pearlNext, pearlOk = State.AddItem("deep_pearl", 1)
+    Check(pearlOk and pearlNext == pearlsBefore + 1, "Safety Net 3: deep_pearl exempt from bag-full rejection")
+    for k in pairs(State.data.inv) do
+        if type(k) == "string" and k:sub(1, 11) == "dummy_full_" then State.data.inv[k] = nil end
+    end
+
+    -- 风暴磨损底线 >= 20 HP（不毁船）；鲨鱼撞松设施可一击抢修，不永久销毁
+    Check(Build.StormWaveHit(), "storm wave hit executes cleanly")
+    for _, tile in pairs(State.data.raft.tiles) do
+        Check((tile.hp or 100) >= 20, "storm wave keeps tile HP >= 20 safety floor")
+    end
+    Build.Place("foundation", 3, 0)
+    Build.Place("planter", 3, 0)
+    local pFac = Build.GetFacility(3, 0, 1)
+    if pFac then
+        State.data.raft.tiles["3,0"].hp = 25
+        local _, dRes = Build.DamageTile(3, 0, 20, false)
+        Check(dRes == "fac_damaged" and pFac.damaged == true, "shark soft-damages outer facility instead of destroying it")
+        Check(Build.RepairFacility(pFac) and not pFac.damaged, "1-tap RepairFacility restores damaged facility")
+    end
+
+    -- 3 座海岛采集节点完全隔离；远海距离校准至 >= 240m；蒸汽添柴加速可用
+    Island.EnsureNodes("near_1")
+    State.data.island.byId.near_1.nodes[1].taken = true
+    Island.EnsureNodes("near_2")
+    Check(State.data.island.byId.near_2.nodes[1].taken == false, "island near_2 keeps independent untouched nodes from near_1")
+    World.raft.x, World.raft.y = 0, 260
+    Check(World.GetSeaZone() == "far", "260m triggers calibrated far sea zone")
+    World.raft.x, World.raft.y = 0, 0
+    State.data.raft.vehicle = 4
+    State.AddItem("wood", 5)
+    local sp0 = Build.GetSpeedBonus()
+    Check(State.AddFuel() and Build.GetSpeedBonus() > sp0, "AddFuel powers Tier 4+ ship speed boost")
+    State.AddXP(12000)
+    Check(State.data.blueprints.greenhouse == true, "level-up safety net auto-unlocks reached blueprint")
 end
 
 Stop()

@@ -37,6 +37,16 @@ local function DefaultTiles()
     return tiles
 end
 
+local BAG_EXEMPT = {
+    coin = true,
+    deep_pearl = true,
+    steam_core = true,
+    coral_alloy = true,
+    royal_compass = true,
+    chart_piece = true,
+    message_note = true,
+}
+
 local function FreshData()
     return {
         saveVersion = SAVE_VERSION,
@@ -71,6 +81,7 @@ local function FreshData()
             tiles = DefaultTiles(),
             facilities = {},
             vehicle = 1,
+            activeDeck = 1,
             anchored = false,
             fuel = 0,
         },
@@ -78,17 +89,17 @@ local function FreshData()
             foundation = true, chest = true, purifier = true, grill = true,
             planter = true, sail = true, workbench = true, net = true, anchor = true,
             bed = true, rain_catcher = true, lantern = true, shark_fence = true,
-            smelter = true, loom = true, stew_pot = true, coop = true,
-            beehive = true, greenhouse = true, sprinkler = true, hammock = true, parasol = true,
+            smelter = true, loom = true, stew_pot = false, coop = false,
+            beehive = false, greenhouse = false, sprinkler = false, hammock = true, parasol = true,
         },
         codex = { fish = {}, crops = {} },
         dayNight = { day = 1, time = 0.2, weather = "sunny" },
-        cat = { name = Config.Cat.defaultName, mood = 10, affinity = 1, lastPetAt = 0, alert = false },
-        island = { nodes = {}, resetAt = 0, discovered = { near_1 = true } },
+        cat = { name = Config.Cat.defaultName, mood = 10, affinity = 1, lastPetAt = 0, rescueCdUntil = 0, alert = false },
+        island = { nodes = {}, resetAt = 0, byId = {}, discovered = { near_1 = true } },
         wrecks = { cooldowns = {} },
         merchant = { active = false, timer = 0, stock = {} },
         orders = { slots = {}, nextRefreshAt = 0 },
-        buffs = { doubleSalvageUntil = 0, satiatedUntil = 0, xpBoostUntil = 0 },
+        buffs = { doubleSalvageUntil = 0, satiatedUntil = 0, xpBoostUntil = 0, rescueShieldUntil = 0 },
         adLimits = { day = 1, revive = 0, doubleSalvage = 0, ripenCrop = 0, refreshShop = 0 },
         milestones = { raft = 0, fish = 0, voyage = 0, trade = 0 },
         guideDismissed = false,
@@ -125,6 +136,53 @@ function State.TileCount()
     local n = 0
     for _ in pairs(State.data.raft.tiles) do n = n + 1 end
     return n
+end
+
+function State.VehicleDef(vTier)
+    local t = vTier or (State.data and State.data.raft and State.data.raft.vehicle) or 1
+    local maxV = #Config.Vehicles
+    if t < 1 then t = 1 elseif t > maxV then t = maxV end
+    return Config.Vehicles[t]
+end
+
+function State.MaxDecks()
+    return (State.VehicleDef().decks) or 1
+end
+
+function State.ActiveDeck()
+    local md = State.MaxDecks()
+    local cur = (State.data and State.data.raft and State.data.raft.activeDeck) or 1
+    if cur < 1 then cur = 1 elseif cur > md then cur = md end
+    return cur
+end
+
+function State.SetActiveDeck(d)
+    local md = State.MaxDecks()
+    local nd = math.max(1, math.min(md, math.floor(d or 1)))
+    if State.data.raft.activeDeck ~= nd then
+        State.data.raft.activeDeck = nd
+        State.Emit("raft")
+    end
+    return nd
+end
+
+function State.EnsureVesselHullTiles(vTier)
+    vTier = vTier or (State.data.raft.vehicle or 1)
+    if vTier < 6 then return end
+    local rx = 2
+    local ry = (vTier >= 7) and 3 or 2
+    for gy = -ry, ry do
+        for gx = -rx, rx do
+            local key = gx .. "," .. gy
+            if not State.data.raft.tiles[key] then
+                State.data.raft.tiles[key] = {
+                    gx = gx, gy = gy,
+                    hp = Config.Raft.tileMaxHp,
+                    maxHp = Config.Raft.tileMaxHp,
+                }
+            end
+        end
+    end
 end
 
 function State.FacilityCount(kind)
@@ -166,12 +224,13 @@ function State.RodLevel()
     return 0
 end
 
-function State.AddItem(id, n)
+function State.AddItem(id, n, forceBypass)
     n = n or 1
     local d = State.data.inv
     local prev = d[id] or 0
-    if n > 0 and prev == 0 and id ~= "coin" then
+    if n > 0 and prev == 0 and (not BAG_EXEMPT[id]) and (not forceBypass) then
         if State.UsedSlots() >= State.Capacity() then
+            State.Emit("bagFull", id)
             return 0, false
         end
     end
@@ -276,15 +335,28 @@ end
 function State.GetEffects()
     local d = State.data
     local eff = {}
-    eff.thirsty = d.water < 20
-    eff.hungry = d.food < 20
+    eff.thirsty = d.water < 25
+    eff.hungry = d.food < 25
     eff.satiated = (d.water > 80 and d.food > 80) or ((d.buffs.satiatedUntil or 0) > os.time())
-    eff.raining = d.dayNight.weather == "rain" or d.dayNight.weather == "storm"
+    eff.raining = d.dayNight.weather == "rain"
+    eff.storm = d.dayNight.weather == "storm"
     local t = d.dayNight.time or 0.2
     local isNight = t >= Config.DayNight.duskEnd and t < Config.DayNight.nightEnd
     eff.darkNight = isNight and State.FacilityCount("lantern") == 0
     eff.casual = Prefs.data.casualMode == true
+    eff.protected = (d.buffs.rescueShieldUntil or 0) > os.time()
+    eff.comfortMit = math.min(0.36, math.floor(State.GetComfort() / 25) * 0.06)
     return eff
+end
+
+function State.AddFuel()
+    local d = State.data
+    if (d.raft.vehicle or 1) < 4 then return false, "tier" end
+    if State.Count("wood") < 3 then return false, "lack" end
+    State.AddItem("wood", -3)
+    d.raft.fuel = math.min(300, (d.raft.fuel or 0) + 120)
+    State.Emit("raft")
+    return true, d.raft.fuel
 end
 
 function State.AddXP(n)
@@ -299,6 +371,11 @@ function State.AddXP(n)
         d.xp = d.xp - State.XPNeed(d.level)
         d.level = d.level + 1
         leveled = true
+    end
+    for _, b in ipairs(Config.Builds) do
+        if b.level <= d.level and not d.blueprints[b.id] then
+            d.blueprints[b.id] = true
+        end
     end
     if leveled then State.Emit("level", d.level) end
 end
@@ -476,6 +553,16 @@ end
 -- ---------------------------------------------------------------------------
 -- 生存属性衰减
 -- ---------------------------------------------------------------------------
+local function HasAnyConsumable()
+    for id, cnt in pairs(State.data.inv) do
+        if cnt and cnt > 0 then
+            local def = Config.Items[id]
+            if def and def.use then return true end
+        end
+    end
+    return false
+end
+
 function State.Tick(dt)
     if not State.playing then return end
     local d = State.data
@@ -487,12 +574,27 @@ function State.Tick(dt)
     end
     local S = Config.Survival
     local eff = State.GetEffects()
-    local decayK = eff.casual and 0.5 or 1.0
-    local waterK = eff.raining and (decayK * 0.5) or decayK
+    local baseK = (eff.casual and 0.5 or 1.0)
+        * (eff.protected and 0.5 or 1.0)
+        * (1 - (eff.comfortMit or 0))
+        * (eff.satiated and 0.65 or 1.0)
+    local waterK = eff.raining and (baseK * 0.6) or baseK
     d.water = math.max(0, d.water - S.waterDecay * waterK * dt)
-    d.food = math.max(0, d.food - S.foodDecay * decayK * dt)
+    d.food = math.max(0, d.food - S.foodDecay * baseK * dt)
+
+    local now = os.time()
+    if (d.water < 16 or d.food < 16) and now >= ((d.cat and d.cat.rescueCdUntil) or 0) then
+        if not HasAnyConsumable() then
+            d.cat = d.cat or {}
+            d.cat.rescueCdUntil = now + 180
+            State.AddItem("cup_freshwater", 1, true)
+            State.AddItem("fish_cooked", 1, true)
+            State.Emit("catRescue")
+        end
+    end
+
     if d.water <= 0 or d.food <= 0 then
-        d.hp = math.max(0, d.hp - S.starveDamage * decayK * dt)
+        d.hp = math.max(0, d.hp - S.starveDamage * (eff.casual and 0.5 or 1.0) * dt)
     elseif d.water > 60 and d.food > 60 then
         d.hp = math.min(S.max, d.hp + S.regen * dt)
     end
@@ -506,14 +608,29 @@ end
 function State.Revive(full)
     local d = State.data
     local mx = Config.Survival.max
+    local dropped = 0
+    d.buffs.rescueShieldUntil = os.time() + 90
     if full then
         d.hp, d.water, d.food = mx, mx, mx
         d.buffs.satiatedUntil = os.time() + 600
     else
-        d.hp, d.water, d.food = mx, mx * 0.6, mx * 0.6
+        d.hp, d.water, d.food = mx * 0.65, mx * 0.65, mx * 0.65
+        local budget = 3
+        for _, id in ipairs({ "wood", "scrap" }) do
+            if budget <= 0 then break end
+            local have = d.inv[id] or 0
+            if have > 0 then
+                local lose = math.min(budget, have)
+                d.inv[id] = have - lose
+                budget = budget - lose
+                dropped = dropped + lose
+                State.Emit("inv", id, -lose, d.inv[id])
+            end
+        end
     end
     d.dead = false
     State.Emit("stats")
+    return dropped
 end
 
 function State.SetIslandDist(dist)
@@ -545,10 +662,16 @@ function State.Deserialize(tbl)
         end
     end
     Merge(fresh, tbl)
-    -- 保证初始 3x3 地基至少有 1 格存活
+    -- 保证初始 3x3 地基至少有 1 格存活，并收敛载具阶数与激活甲板层
     local count = 0
     for _ in pairs(fresh.raft.tiles) do count = count + 1 end
     if count == 0 then fresh.raft.tiles = DefaultTiles() end
+    fresh.island.byId = fresh.island.byId or {}
+    local maxV = #Config.Vehicles
+    fresh.raft.vehicle = math.max(1, math.min(maxV, math.floor(fresh.raft.vehicle or 1)))
+    local vDef = Config.Vehicles[fresh.raft.vehicle]
+    local maxD = (vDef and vDef.decks) or 1
+    fresh.raft.activeDeck = math.max(1, math.min(maxD, math.floor(fresh.raft.activeDeck or 1)))
     State.data = fresh
     State.Emit("reset")
     State.Emit("stats")

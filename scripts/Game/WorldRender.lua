@@ -1191,134 +1191,315 @@ local function DrawRopeCoil(vg, x, y)
     Rect(vg, x - r + 1, y - 1, 2, 1, P.foam, 140)
 end
 
-local function DrawRaft(vg)
-    local R = Config.Raft
-    local r = World.raft
-    local sx, sy = World.ToScreen(r.x, r.y)
-    local n = R.logCount
-    local lw = max(6, floor(R.logWidth * ppm_ + 0.5))
-    local W = n * lw
-    local L = floor(R.logLength * ppm_ + 0.5)
-    local side = max(2, floor(0.14 * hk_ + 0.5))
-    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
-    local x0 = sx - floor(W / 2)
-    local yN, yS = sy - floor(L / 2), sy + floor(L / 2)
-    -- 投影
-    Rect(vg, x0 + 3, yN + 5, W + 1, L + side, P.shadow, 95)
-    -- 外扩水纹（椭圆上断续的像素点，越远越淡）
+local VEHICLE_SPECS = {
+    [2] = { w = 4.0,  aspect = 140 / 73,  yBias = 0.75, wakeR = 1.15 },
+    [3] = { w = 4.7,  aspect = 160 / 84,  yBias = 0.65, wakeR = 1.28 },
+    [4] = { w = 5.6,  aspect = 168 / 113, yBias = 0.50, wakeR = 1.40 },
+    [5] = { w = 6.6,  aspect = 184 / 124, yBias = 0.45, wakeR = 1.55 },
+    [6] = { w = 8.4,  aspect = 333 / 152, yBias = 0.25, wakeR = 1.75, catX = -0.80, catY = -4.25 },
+    [7] = { w = 10.8, aspect = 399 / 188, yBias = 0.20, wakeR = 2.00, catX = -0.95, catY = -6.45 },
+    [8] = { w = 13.6, aspect = 552 / 224, yBias = 0.10, wakeR = 2.30, catX = -1.10, catY = -9.75 },
+}
+
+local CUTAWAY_DECK_SPRITES = {
+    [1] = "deck_1f_main",
+    [2] = "deck_2f_cabin",
+    [3] = "deck_3f_pool",
+}
+
+local function DrawSteamPlume(vg, sx, topY, seedOff, boosted)
+    local hMax = boosted and 30 or 22
+    local rBase = boosted and 5.0 or 4.2
+    for p = 0, 3 do
+        local prog = (t_ * (boosted and 1.1 or 0.85) + p * 0.25 + seedOff) % 1
+        local px = sx + sin(t_ * 2.1 + p * 1.7 + seedOff * 5) * (2 + prog * 5)
+        local py = topY - floor(prog * hMax)
+        local r = max(2, floor(rBase - prog * 1.8))
+        Ell(vg, px, py, r, r, P.foam, floor((boosted and 220 or 195) * (1 - prog)))
+    end
+end
+
+local function DrawUpgradedVessel(vg, vTier, sx, sy, bob)
+    local sp = VEHICLE_SPECS[vTier]
+    local hw = floor(sp.w * ppm_ + 0.5)
+    local hl = floor(hw * sp.aspect + 0.5)
+    local yTop = sy + bob - floor(hl * 0.5) - floor(sp.yBias * ppm_)
+    local xLeft = sx - floor(hw * 0.5)
+
+    -- 随船体比例放大的海面投影、扩散水纹与高阶游轮船尾白浪尾迹
+    Ell(vg, sx + 3, sy + 5, floor(hw * 0.46), floor(hl * 0.44), P.shadow, 95)
     rbReset(2)
-    local cyR = (yN + yS + side) * 0.5
     for j = 0, 1 do
         local k = (t_ * 0.35 + j * 0.5) % 1
-        local ex, ey = W * 0.62 + 6 + k * 16, (L + side) * 0.62 + 6 + k * 16
-        local m = floor((ex + ey) * 1.1)
+        local ex, ey = hw * 0.48 + 5 + k * 14, hl * 0.45 + 5 + k * 14
+        local m = floor((ex + ey) * 0.72)
         local bk = (k < 0.5) and 1 or 2
         for i = 0, m - 1 do
-            if Hash(i, j, 121) < 0.45 then
+            if Hash(i, j, 121 + vTier) < 0.40 then
                 local a = i / m * TAU
-                rbAdd(bk, sx + cos(a) * ex, cyR + sin(a) * ey, 2, 1)
+                rbAdd(bk, sx + cos(a) * ex, sy + floor(bob * 0.5) + sin(a) * ey, 2, 1)
             end
         end
     end
-    rbFlush(vg, 2, { RGBA(P.foam, 110), RGBA(P.foam, 50) })
-    rbReset(2)
-    local per = 2 * (W + L)
-    for i = 0, per - 1, 2 do
-        local fl = (t_ * 1.8 + Hash(i, 3, 111) * 3) % 1
-        if fl < 0.8 then
-            local x, y
-            local o = floor(fl * 2)
-            if i < W then x, y = x0 + i, yN - 3 - o
-            elseif i < W + L then x, y = x0 + W + 2 + o, yN + (i - W)
-            elseif i < 2 * W + L then x, y = x0 + W - (i - W - L), yS + side + 2 + o
-            else x, y = x0 - 2 - o, yS - (i - 2 * W - L) end
-            rbAdd((fl < 0.4) and 1 or 2, x, y + bob, (i % 6 == 0) and 2 or 1, 1)
-        end
-    end
-    rbFlush(vg, 2, { RGBA(P.foam, 235), RGBA(P.foam, 120) })
+    rbFlush(vg, 2, { RGBA(P.foam, 120), RGBA(P.foam, 55) })
 
-    sy = sy + bob
-    yN, yS = yN + bob, yS + bob
-    -- 竹子（分桶：描边 → 侧面 → 截面 → 竹身 → 亮线/暗线 → 竹节）
-    rbReset(8)
-    for i = 0, n - 1 do
-        local x = x0 + i * lw
-        local yt = yN - LOG_VAR[i % #LOG_VAR + 1]
-        local yb = yS + LOG_VAR[(i + 4) % #LOG_VAR + 1]
-        rbAdd(1, x + 1, yt, lw - 1, 1)
-        rbAdd(1, x, yt + 1, lw + 1, yb - yt + side)
-        rbAdd(2, x + 1, yb, lw - 1, side)                 -- 侧面（厚度）
-        rbAdd(3, x + 2, yb, lw - 3, side - 1)             -- 截面亮圈
-        rbAdd(2, x + 3, yb, max(1, lw - 5), 1)            -- 截面空心
-        rbAdd(4, x + 2, yt + 1, lw - 3, 1)
-        rbAdd(4, x + 1, yt + 2, lw - 1, yb - yt - 2)      -- 竹身
-        rbAdd(5, x + 2, yt + 2, 1, yb - yt - 3)           -- 左上亮线
-        rbAdd(6, x + lw - 2, yt + 2, 1, yb - yt - 3)      -- 右侧暗线
-        for j = 1, #NODE_F do
-            local f = NODE_F[j] + ((i * 7 + j * 3) % 5 - 2) * 0.025
-            local yy = yt + floor((yb - yt) * f)
-            rbAdd(7, x + 1, yy, lw - 1, 1)
-            rbAdd(8, x + 1, yy + 1, lw - 1, 1)
+    if vTier >= 6 then
+        local sternY = yTop + floor(hl * 0.96)
+        for wi = 0, 5 do
+            local prog = (t_ * 0.75 + wi * 0.16) % 1
+            local spread = floor(hw * (0.28 + prog * 0.22))
+            local wy = sternY + floor(prog * (16 + vTier * 2))
+            local a = floor(150 * (1 - prog))
+            Ell(vg, sx - floor(spread * 0.38), wy, floor(spread * 0.35), 3 + prog * 3, P.foam, a)
+            Ell(vg, sx + floor(spread * 0.38), wy, floor(spread * 0.35), 3 + prog * 3, P.foam, a)
         end
     end
-    rbFlush(vg, 8, {
-        RGBA(P.outline), RGBA(P.bambooSide), RGBA(P.bambooHi), RGBA(P.bamboo),
-        RGBA(P.bambooHi), RGBA(P.bambooDark), RGBA(P.bambooDark), RGBA(P.bambooHi, 200),
-    })
-    -- 横梁 + 绑绳
-    rbReset(7)
-    for _, f in ipairs({ -0.3, 0.3 }) do
-        local by = sy + floor(L * f)
-        rbAdd(1, x0 - 3, by - 2, W + 7, 6)
-        rbAdd(2, x0 - 2, by - 1, W + 5, 1)
-        rbAdd(3, x0 - 2, by, W + 5, 2)
-        rbAdd(4, x0 - 2, by + 2, W + 5, 1)
-        rbAdd(5, x0, by + 4, W + 1, 1)                    -- 梁在竹子上的投影
-        for i = 1, n - 1, 2 do
+
+    local maxD = State.MaxDecks()
+    local curD = State.ActiveDeck()
+    local isCutaway = (maxD >= 2 and curD < maxD and CUTAWAY_DECK_SPRITES[curD] ~= nil)
+
+    if isCutaway then
+        -- 剖面甲板层：底层微弱保留巨轮外轮廓，叠加当前可建层高精甲板平面
+        UIKit.Draw(vg, "vehicle_" .. vTier, xLeft, yTop, hw, hl, 0.24)
+        local okDeck = UIKit.Draw(vg, CUTAWAY_DECK_SPRITES[curD], xLeft, yTop, hw, hl, 1)
+        if not okDeck then
+            Rect(vg, xLeft + 4, yTop + 6, hw - 8, hl - 12, P.outline)
+            Rect(vg, xLeft + 5, yTop + 7, hw - 10, hl - 14, P.wood)
+        end
+        if curD == 3 then
+            for sIdx = 0, 4 do
+                local gx = sx + floor(sin(t_ * 2.4 + sIdx * 1.9) * hw * 0.10)
+                local gy = yTop + floor(hl * (0.28 + (sIdx % 3) * 0.05))
+                if floor(t_ * 4 + sIdx) % 2 == 0 then
+                    Rect(vg, gx, gy, 2, 1, P.foam, 210)
+                end
+            end
+        elseif curD == 2 then
+            local nightK = DayNight.NightFactor and DayNight.NightFactor() or 0
+            local ga = floor(70 + nightK * 95)
+            for _, fy in ipairs({ 0.28, 0.48, 0.68 }) do
+                Glow(vg, sx - floor(hw * 0.30), yTop + floor(hl * fy), 2, 14, P.gold, ga)
+                Glow(vg, sx + floor(hw * 0.30), yTop + floor(hl * fy), 2, 14, P.gold, ga)
+            end
+        end
+        if Build.mode.active then
+            local rx, ry = Build.DeckBounds(curD)
+            for gy = -ry, ry do
+                for gx = -rx, rx do
+                    local lx, ly = Build.GridToLocal(gx, gy)
+                    local px, py = World.ToScreen(World.raft.x + lx, World.raft.y + ly)
+                    Rect(vg, px - 1, py + bob - 1, 3, 3, P.gold, 150)
+                end
+            end
+        end
+        return
+    end
+
+    local ok = UIKit.Draw(vg, "vehicle_" .. vTier, xLeft, yTop, hw, hl, 1)
+    if not ok then
+        Rect(vg, xLeft + 2, yTop + 4, hw - 4, hl - 8, P.outline)
+        Rect(vg, xLeft + 3, yTop + 5, hw - 6, hl - 10, (vTier >= 4) and OLD_WOOD or P.wood)
+    end
+
+    -- 等级专属活体氛围动效（蒸汽烟囱 / 泳池波光 / 甲板暖灯光晕）
+    local steamBoost = (State.data.raft.fuel or 0) > 0
+    if vTier == 4 then
+        DrawSteamPlume(vg, sx, yTop + floor(hl * 0.10), 0, steamBoost)
+        if World.raft.speed > 0.4 then
+            for _, side in ipairs({ -1, 1 }) do
+                local wx = sx + side * floor(hw * 0.44)
+                local wy = sy + bob + floor(sin(t_ * 8 + side) * 2)
+                Rect(vg, wx - 2, wy - 3, 4, 6, P.foam, 190)
+            end
+        end
+    elseif vTier == 5 then
+        local nightK = DayNight.NightFactor and DayNight.NightFactor() or 0
+        local ga = floor(75 + nightK * 110)
+        for _, off in ipairs({ { -0.36, -0.10 }, { 0.36, -0.10 }, { -0.38, 0.16 }, { 0.38, 0.16 }, { 0, -0.22 } }) do
+            Glow(vg, sx + floor(hw * off[1]), sy + bob + floor(hl * off[2]), 2, 16, P.gold, ga)
+        end
+    elseif vTier == 6 then
+        local nightK = DayNight.NightFactor and DayNight.NightFactor() or 0
+        Glow(vg, sx, yTop + floor(hl * 0.56), 3, 22, P.gold, floor(70 + nightK * 100))
+    elseif vTier == 7 then
+        DrawSteamPlume(vg, sx, yTop + floor(hl * 0.14), 0.1, steamBoost)
+        local nightK = DayNight.NightFactor and DayNight.NightFactor() or 0
+        local ga = floor(65 + nightK * 105)
+        Glow(vg, sx - floor(hw * 0.24), yTop + floor(hl * 0.52), 2, 16, P.gold, ga)
+        Glow(vg, sx + floor(hw * 0.24), yTop + floor(hl * 0.52), 2, 16, P.gold, ga)
+    elseif vTier == 8 then
+        -- 4F 标志性双烟囱实时白烟 + 3F 泳池闪光 + 环廊暖金串灯
+        DrawSteamPlume(vg, sx - floor(hw * 0.08), yTop + floor(hl * 0.16), 0.0, steamBoost)
+        DrawSteamPlume(vg, sx + floor(hw * 0.08), yTop + floor(hl * 0.16), 0.45, steamBoost)
+        for pi = 0, 3 do
+            if floor(t_ * 4 + pi) % 2 == 0 then
+                local gx = sx + floor(sin(t_ * 2.1 + pi * 1.6) * hw * 0.08)
+                local gy = yTop + floor(hl * (0.34 + (pi % 2) * 0.04))
+                Rect(vg, gx, gy, 2, 1, P.foam, 220)
+            end
+        end
+        local nightK = DayNight.NightFactor and DayNight.NightFactor() or 0
+        local ga = floor(60 + nightK * 115)
+        for _, fy in ipairs({ 0.32, 0.50, 0.72 }) do
+            Glow(vg, sx - floor(hw * 0.36), yTop + floor(hl * fy), 2, 16, P.gold, ga)
+            Glow(vg, sx + floor(hw * 0.36), yTop + floor(hl * fy), 2, 16, P.gold, ga)
+        end
+    end
+end
+
+local function DrawRaft(vg)
+    local vTier = math.max(1, math.min(#Config.Vehicles, State.data.raft.vehicle or 1))
+    local r = World.raft
+    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local sx, sy = World.ToScreen(r.x, r.y)
+    local side = max(2, floor(0.14 * hk_ + 0.5))
+
+    if vTier == 1 then
+        local R = Config.Raft
+        local n = R.logCount
+        local lw = max(6, floor(R.logWidth * ppm_ + 0.5))
+        local W = n * lw
+        local L = floor(R.logLength * ppm_ + 0.5)
+        local x0 = sx - floor(W / 2)
+        local yN, yS = sy - floor(L / 2), sy + floor(L / 2)
+        -- 投影
+        Rect(vg, x0 + 3, yN + 5, W + 1, L + side, P.shadow, 95)
+        -- 外扩水纹（椭圆上断续的像素点，越远越淡）
+        rbReset(2)
+        local cyR = (yN + yS + side) * 0.5
+        for j = 0, 1 do
+            local k = (t_ * 0.35 + j * 0.5) % 1
+            local ex, ey = W * 0.62 + 6 + k * 16, (L + side) * 0.62 + 6 + k * 16
+            local m = floor((ex + ey) * 1.1)
+            local bk = (k < 0.5) and 1 or 2
+            for i = 0, m - 1 do
+                if Hash(i, j, 121) < 0.45 then
+                    local a = i / m * TAU
+                    rbAdd(bk, sx + cos(a) * ex, cyR + sin(a) * ey, 2, 1)
+                end
+            end
+        end
+        rbFlush(vg, 2, { RGBA(P.foam, 110), RGBA(P.foam, 50) })
+        rbReset(2)
+        local per = 2 * (W + L)
+        for i = 0, per - 1, 2 do
+            local fl = (t_ * 1.8 + Hash(i, 3, 111) * 3) % 1
+            if fl < 0.8 then
+                local x, y
+                local o = floor(fl * 2)
+                if i < W then x, y = x0 + i, yN - 3 - o
+                elseif i < W + L then x, y = x0 + W + 2 + o, yN + (i - W)
+                elseif i < 2 * W + L then x, y = x0 + W - (i - W - L), yS + side + 2 + o
+                else x, y = x0 - 2 - o, yS - (i - 2 * W - L) end
+                rbAdd((fl < 0.4) and 1 or 2, x, y + bob, (i % 6 == 0) and 2 or 1, 1)
+            end
+        end
+        rbFlush(vg, 2, { RGBA(P.foam, 235), RGBA(P.foam, 120) })
+
+        sy = sy + bob
+        yN, yS = yN + bob, yS + bob
+        -- 竹子（分桶：描边 → 侧面 → 截面 → 竹身 → 亮线/暗线 → 竹节）
+        rbReset(8)
+        for i = 0, n - 1 do
             local x = x0 + i * lw
-            rbAdd(1, x - 2, by - 3, 5, 8)
-            rbAdd(6, x - 1, by - 2, 3, 6)
-            rbAdd(7, x - 1, by - 1, 1, 1)
-            rbAdd(7, x, by + 1, 1, 1)
-            rbAdd(7, x + 1, by + 3, 1, 1)
+            local yt = yN - LOG_VAR[i % #LOG_VAR + 1]
+            local yb = yS + LOG_VAR[(i + 4) % #LOG_VAR + 1]
+            rbAdd(1, x + 1, yt, lw - 1, 1)
+            rbAdd(1, x, yt + 1, lw + 1, yb - yt + side)
+            rbAdd(2, x + 1, yb, lw - 1, side)                 -- 侧面（厚度）
+            rbAdd(3, x + 2, yb, lw - 3, side - 1)             -- 截面亮圈
+            rbAdd(2, x + 3, yb, max(1, lw - 5), 1)            -- 截面空心
+            rbAdd(4, x + 2, yt + 1, lw - 3, 1)
+            rbAdd(4, x + 1, yt + 2, lw - 1, yb - yt - 2)      -- 竹身
+            rbAdd(5, x + 2, yt + 2, 1, yb - yt - 3)           -- 左上亮线
+            rbAdd(6, x + lw - 2, yt + 2, 1, yb - yt - 3)      -- 右侧暗线
+            for j = 1, #NODE_F do
+                local f = NODE_F[j] + ((i * 7 + j * 3) % 5 - 2) * 0.025
+                local yy = yt + floor((yb - yt) * f)
+                rbAdd(7, x + 1, yy, lw - 1, 1)
+                rbAdd(8, x + 1, yy + 1, lw - 1, 1)
+            end
         end
-    end
-    rbFlush(vg, 7, {
-        RGBA(P.outline), RGBA(P.woodHi), RGBA(P.wood), RGBA(P.woodDark),
-        RGBA(P.bambooSide, 150), RGBA(P.rope), RGBA(P.ropeDark),
-    })
+        rbFlush(vg, 8, {
+            RGBA(P.outline), RGBA(P.bambooSide), RGBA(P.bambooHi), RGBA(P.bamboo),
+            RGBA(P.bambooHi), RGBA(P.bambooDark), RGBA(P.bambooDark), RGBA(P.bambooHi, 200),
+        })
+        -- 横梁 + 绑绳
+        rbReset(7)
+        for _, f in ipairs({ -0.3, 0.3 }) do
+            local by = sy + floor(L * f)
+            rbAdd(1, x0 - 3, by - 2, W + 7, 6)
+            rbAdd(2, x0 - 2, by - 1, W + 5, 1)
+            rbAdd(3, x0 - 2, by, W + 5, 2)
+            rbAdd(4, x0 - 2, by + 2, W + 5, 1)
+            rbAdd(5, x0, by + 4, W + 1, 1)                    -- 梁在竹子上的投影
+            for i = 1, n - 1, 2 do
+                local x = x0 + i * lw
+                rbAdd(1, x - 2, by - 3, 5, 8)
+                rbAdd(6, x - 1, by - 2, 3, 6)
+                rbAdd(7, x - 1, by - 1, 1, 1)
+                rbAdd(7, x, by + 1, 1, 1)
+                rbAdd(7, x + 1, by + 3, 1, 1)
+            end
+        end
+        rbFlush(vg, 7, {
+            RGBA(P.outline), RGBA(P.woodHi), RGBA(P.wood), RGBA(P.woodDark),
+            RGBA(P.bambooSide, 150), RGBA(P.rope), RGBA(P.ropeDark),
+        })
 
-    -- 甲板物件按 y 从北到南
+        -- 1 级竹筏甲板小件
+        local deck = side
+        local function PX(mx) return sx + floor(mx * ppm_ + 0.5) end
+        local function PY(my) return sy + floor(my * ppm_ + 0.5) - deck end
+        DrawSail(vg, PX(-0.95), PY(-1.15))
+        DrawDeckCrate(vg, PX(1.0), PY(-1.0))
+        DrawSprout(vg, PX(0.1), PY(-1.3))
+        DrawBucket(vg, PX(-1.05), PY(-0.05))
+    else
+        DrawUpgradedVessel(vg, vTier, sx, sy, bob)
+        sy = sy + bob
+    end
+
     local deck = side
     local function PX(mx) return sx + floor(mx * ppm_ + 0.5) end
     local function PY(my) return sy + floor(my * ppm_ + 0.5) - deck end
-    DrawSail(vg, PX(-0.95), PY(-1.15))
-    DrawDeckCrate(vg, PX(1.0), PY(-1.0))
-    DrawSprout(vg, PX(0.1), PY(-1.3))
-    DrawBucket(vg, PX(-1.05), PY(-0.05))
-
     local h = World.hook
     local pose = (h.state == "throw") and "throw" or ((h.state == "pull") and "pull" or "idle")
     local moving = r.speed > 0.3 or r.throwFace ~= nil
     local fx, fy = cos(r.face), sin(r.face)
     local view = (moving and fy > 0.55) and "back" or "front"
     local dir = (fx < -0.05) and -1 or 1
-    local hx, hy = DrawHeroine(vg, PX(World.CHAR_X), PY(-World.CHAR_Y), view, dir, pose)
-    DrawCat(vg, PX(-0.72), PY(1.02))
-    DrawRopeCoil(vg, PX(1.08), PY(1.22))
+    local cx, cy = World.GetCharLocalPos()
+    local hx, hy = DrawHeroine(vg, PX(cx), PY(-cy), view, dir, pose)
+    local sp = VEHICLE_SPECS[vTier]
+    if sp and sp.catY and State.ActiveDeck() == State.MaxDecks() then
+        DrawCat(vg, PX(sp.catX), PY(-sp.catY))
+    else
+        DrawCat(vg, PX(-0.72), PY(1.02))
+    end
+    if vTier == 1 then DrawRopeCoil(vg, PX(1.08), PY(1.22)) end
     WR.handX, WR.handY = hx, hy
 end
 
 -- ===========================================================================
--- 9b. 扩建地基 + 甲板设施 + 建造幽灵网格 + 钓鱼 / 鲨鱼 / 商船 / 昼夜天气
+-- 9b. 扩建地基（随载具等级自动升级甲板材质与金边围栏）+ 甲板设施 + 建造幽灵网格
 -- ===========================================================================
-local EXTRA_COLS = {
-    RGBA(P.outline), RGBA(P.bambooSide), RGBA(P.bamboo),
-    RGBA(P.bambooDark), RGBA(P.bambooHi), RGBA(P.wood), RGBA(P.stripe),
+local TILE_PALETTES = {
+    [1] = { RGBA(P.outline), RGBA(P.bambooSide), RGBA(P.bamboo),   RGBA(P.bambooDark), RGBA(P.bambooHi), RGBA(P.wood),     RGBA(P.stripe) },
+    [2] = { RGBA(P.outline), RGBA(P.woodDark),   RGBA(P.bamboo),   RGBA(P.woodDark),   RGBA(P.woodHi),   RGBA(P.wood),     RGBA(P.stripe) },
+    [3] = { RGBA(P.outline), RGBA(P.woodDark),   RGBA(P.wood),     RGBA(P.woodDark),   RGBA(P.woodHi),   RGBA(P.goldDeep), RGBA(P.stripe) },
+    [4] = { RGBA(P.outline), RGBA(P.metalDark),  RGBA(OLD_WOOD),   RGBA(OLD_WOOD_DARK),RGBA(OLD_WOOD_HI),RGBA(P.metal),    RGBA(P.stripe) },
+    [5] = { RGBA(P.outline), RGBA(P.woodDark),   RGBA(P.goldDeep), RGBA(P.woodDark),   RGBA(P.gold),     RGBA(P.gold),     RGBA(P.stripe) },
+    [6] = { RGBA(P.outline), RGBA(P.navyDark),   RGBA(P.woodHi),   RGBA(P.wood),       RGBA(P.canvas),   RGBA(P.gold),     RGBA(P.stripe) },
+    [7] = { RGBA(P.outline), RGBA(P.navyDark),   RGBA(P.woodHi),   RGBA(P.wood),       RGBA(P.canvas),   RGBA(P.gold),     RGBA(P.stripe) },
+    [8] = { RGBA(P.outline), RGBA(P.navyDark),   RGBA(P.woodHi),   RGBA(P.wood),       RGBA(P.canvas),   RGBA(P.gold),     RGBA(P.stripe) },
 }
 
 local function DrawExtraTiles(vg)
+    if State.ActiveDeck() > 1 then return end
     local r = World.raft
+    local vTier = math.max(1, math.min(#Config.Vehicles, State.data.raft.vehicle or 1))
     local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
     local cell = floor(Config.Raft.gridSize * ppm_ + 0.5)
     local half = floor(cell * 0.5)
@@ -1340,13 +1521,22 @@ local function DrawExtraTiles(vg)
             end
             rbAdd(6, x0, y0 + 2, cell, 3)
             rbAdd(6, x0, y0 + cell - 5, cell, 3)
+            -- 4/5 级豪华船体边缘地基自带外框铆钉/金边护栏与夜灯
+            if vTier >= 4 and Build.IsEdgeTile(tile.gx, tile.gy) then
+                rbAdd(6, x0, y0, cell, 2)
+                rbAdd(6, x0, y0, 2, cell)
+                rbAdd(6, x0 + cell - 2, y0, 2, cell)
+                if vTier == 5 then
+                    rbAdd(5, x0 + 2, y0 + 1, 2, 2)
+                end
+            end
             if (tile.hp or 100) < 100 then
                 local kw = floor((cell - 4) * max(0.1, (tile.hp or 100) / 100))
                 rbAdd(7, x0 + 2, y0 + cell - 3, kw, 2)
             end
         end
     end
-    if hasExtra then rbFlush(vg, 7, EXTRA_COLS) end
+    if hasExtra then rbFlush(vg, 7, TILE_PALETTES[vTier] or TILE_PALETTES[1]) end
 end
 
 local FAC_COLS = {
@@ -1461,10 +1651,13 @@ end
 local function DrawBuiltFacilities(vg)
     local r = World.raft
     local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local curD = State.ActiveDeck()
     local n = 0
     for _, f in pairs(State.data.raft.facilities) do
-        n = n + 1
-        facDrawBuf_[n] = f
+        if (f.deck or 1) == curD then
+            n = n + 1
+            facDrawBuf_[n] = f
+        end
     end
     for i = n + 1, #facDrawBuf_ do facDrawBuf_[i] = nil end
     if n > 1 then
@@ -1497,7 +1690,11 @@ local function DrawBuiltFacilities(vg)
             end
         end
         DrawFacilityEffectOverlay(vg, f, sx, sy, s, hs)
-        if f.state == "working" then
+        if f.damaged then
+            local pb = floor(sin(t_ * 7) * 1.5 + 0.5)
+            rbAdd(1, sx - 5, sy - floor(spr * 0.68) - 8 + pb, 10, 10)
+            rbAdd((floor(t_ * 4) % 2 == 0) and 15 or 12, sx - 4, sy - floor(spr * 0.68) - 7 + pb, 8, 8)
+        elseif f.state == "working" then
             local k = min(1, (f.timer or 0) / max(1, f.duration or 1))
             rbAdd(1, sx - 9, sy - floor(spr * 0.68) - 4, 18, 4)
             rbAdd(12, sx - 8, sy - floor(spr * 0.68) - 3, floor(16 * k), 2)
@@ -1628,8 +1825,9 @@ local function DrawDayNightWeather(vg)
     local phase = DayNight.GetPhase()
     if phase == "night" or phase == "dusk" then
         local raft = World.raft
+        local curD = State.ActiveDeck()
         for _, f in pairs(State.data.raft.facilities) do
-            if f.id == "lantern" then
+            if f.id == "lantern" and (f.deck or 1) == curD then
                 local lx, ly = Build.GridToLocal(f.gx, f.gy)
                 local sx, sy = World.ToScreen(raft.x + lx, raft.y + ly)
                 Glow(vg, sx, sy - 6, 6, 46, P.lantern, 120)
@@ -1853,6 +2051,17 @@ end
 local function DrawDockedMiniRaft(vg, wx, wy)
     local sx, sy = World.ToScreen(wx, wy)
     local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local vTier = math.max(1, math.min(#Config.Vehicles, State.data.raft.vehicle or 1))
+    if vTier >= 2 then
+        local sp = VEHICLE_SPECS[vTier]
+        local dispW = min(5.4, sp.w * 0.65)
+        local hw = floor(dispW * ppm_ + 0.5)
+        local hl = floor(hw * sp.aspect + 0.5)
+        StrokeEll(vg, sx, sy + bob, hw * 0.62, hl * 0.48, P.foam, 130)
+        if UIKit.Draw(vg, "vehicle_" .. vTier, sx - floor(hw * 0.5), sy - floor(hl * 0.5) + bob, hw, hl, 1) then
+            return
+        end
+    end
     local W, L = floor(2.4 * ppm_), floor(2.4 * ppm_)
     StrokeEll(vg, sx, sy + bob, W * 0.72, L * 0.56, P.foam, 140)
     Rect(vg, sx - floor(W / 2) + 2, sy - floor(L / 2) + 4 + bob, W, L, P.shadow, 95)
@@ -2131,14 +2340,17 @@ local function DrawDiveScene(vg)
     end
     rbFlush(vg, 1, { RGBA(P.under, 130) })
 
-    -- 3. 海面浮筏底面与悬垂绳梯
+    -- 3. 海面座驾底面与悬垂绳梯（按当前载具等级自动缩放底壳与配色）
     do
         local rx, ry = World.ToScreen(0, 0)
         if ry > -40 and ry < ch_ + 40 then
-            local rw = floor(3.4 * ppm_)
-            Rect(vg, rx - floor(rw / 2) - 1, ry - 8, rw + 2, 10, P.outline)
-            Rect(vg, rx - floor(rw / 2), ry - 7, rw, 8, P.bamboo)
-            Rect(vg, rx - floor(rw / 2), ry - 2, rw, 3, P.bambooSide)
+            local vt = math.max(1, math.min(#Config.Vehicles, State.data.raft.vehicle or 1))
+            local rw = floor((2.8 + vt * 0.68) * ppm_)
+            local hullTop = (vt >= 6 and P.canvas) or (vt >= 4 and P.metalDark) or (vt >= 2 and P.wood) or P.bamboo
+            local hullSide = (vt >= 6 and P.navyDark) or (vt == 5 and P.goldDeep) or (vt >= 3 and P.woodDark) or P.bambooSide
+            Rect(vg, rx - floor(rw / 2) - 1, ry - 9, rw + 2, 11, P.outline)
+            Rect(vg, rx - floor(rw / 2), ry - 8, rw, 8, hullTop)
+            Rect(vg, rx - floor(rw / 2), ry - 2, rw, 3, hullSide)
             for rstep = 0, 3 do
                 local ly = ry + 3 + rstep * 7
                 Rect(vg, rx - 5, ly, 1, 6, P.rope)

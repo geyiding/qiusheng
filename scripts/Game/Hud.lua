@@ -44,6 +44,7 @@ local lvLabel_, avatarBox_, dayLabel_, questPanel_, questTitle_, questDesc_, que
 local btnMain_, btnMainLbl_, interactCol_, btnInteract_, btnInteractLbl_, btnBag_, btnBuild_, btnFish_, btnGear_, btnMap_, btnAdmin_
 local bagCol_, buildCol_, fishCol_, leftActionCol_
 local guideBar_, guideLbl_
+local deckCol_, deckBtns_ = nil, {}
 local diveBar_, diveOxBar_, diveOxLbl_, diveInfoLbl_
 local buildBar_, buildBarLbl_, fishBar_, fishBarTitle_, tensionBar_, fishHoldBtn_
 local popups_ = {}
@@ -447,6 +448,17 @@ local function CollectBuildEntries()
     build_.entries = list
 end
 
+local SHORT_FAC_NAME = {
+    shark_fence = "栅栏",
+    sprinkler = "灌溉",
+    lantern = "灯笼",
+    hammock = "吊床",
+    planter = "种植",
+    purifier = "净水",
+    workbench = "工作台",
+    rain_catcher = "集雨",
+}
+
 local function RefreshBuild()
     CollectBuildEntries()
     local totalPages = math.max(1, math.ceil(#build_.entries / build_.pageSize))
@@ -457,7 +469,9 @@ local function RefreshBuild()
         build_.selIdx = math.min(#build_.entries, offset + 1)
     end
 
-    build_.infoLbl:SetText(string.format("木筏 %d格 · 舒适 %d", State.TileCount(), Build.GetComfort()))
+    local curD = State.ActiveDeck()
+    local vName = State.VehicleDef().name
+    build_.infoLbl:SetText(string.format("%s · %dF · 舒适 %d", vName, curD, Build.GetComfort()))
     build_.pageBar:SetPage(build_.page, totalPages)
 
     local lv = State.data.level
@@ -471,7 +485,7 @@ local function RefreshBuild()
             c.bg:SetPreset(sel and "cell_sel" or "cell")
             c.bg:SetSliceAlpha(1)
             if ent.kind == "vehicle" then
-                c.icon:SetKind("sail")
+                c.icon:SetKind("vehicle_" .. ent.idx)
                 local owned = (State.data.raft.vehicle or 1) >= ent.idx
                 c.icon:SetIconAlpha(owned and 1 or (lv >= ent.def.level and 0.85 or 0.4))
                 c.count:SetText(owned and "已升" or ("Lv." .. ent.def.level))
@@ -503,17 +517,30 @@ local function RefreshBuild()
     if cur then
         if cur.kind == "vehicle" then
             local v = cur.def
-            build_.dIcon:SetKind("sail")
-            build_.dName:SetText(v.name .. " (Lv." .. v.level .. ")")
+            build_.dIcon:SetKind("vehicle_" .. cur.idx)
+            build_.dName:SetText(v.name)
+            local okUp, _, _, st = Island.CheckVehicleUpgrade(cur.idx)
+            local reqParts = { string.format("Lv.%d·%d层", v.level, v.decks or 1) }
+            if st then
+                if st.tilesNeed > 0 then reqParts[#reqParts + 1] = string.format("地基%d/%d", st.tilesHave, st.tilesNeed) end
+                if st.comfortNeed > 0 then reqParts[#reqParts + 1] = string.format("舒适%d/%d", st.comfortHave, st.comfortNeed) end
+                if st.fishNeed > 0 then reqParts[#reqParts + 1] = string.format("鱼鉴%d/%d", st.fishHave, st.fishNeed) end
+                for _, fk in ipairs(st.facs or {}) do
+                    reqParts[#reqParts + 1] = string.format("%s%d/%d", SHORT_FAC_NAME[fk.id] or fk.name, fk.have, fk.need)
+                end
+            end
+            build_.dReq:SetText(table.concat(reqParts, " "))
+            build_.dReq:SetVisible(true)
             local parts = {}
             for _, cs in ipairs(v.cost) do
                 parts[#parts + 1] = Config.Items[cs[1]].name .. State.Count(cs[1]) .. "/" .. cs[2]
             end
-            build_.dDesc:SetText(table.concat(parts, " "))
+            build_.dDesc:SetText(#parts > 0 and ("耗材：" .. table.concat(parts, " ")) or "初始竹筏形态")
             local curV = State.data.raft.vehicle or 1
-            build_.actBtn:SetText(curV >= cur.idx and "已拥有" or "升级")
-            build_.actBtn:SetDisabled(curV >= cur.idx or cur.idx ~= curV + 1 or lv < v.level or not State.HasCost(v.cost))
+            build_.actBtn:SetText(curV >= cur.idx and "已拥有" or "升阶")
+            build_.actBtn:SetDisabled(curV >= cur.idx or cur.idx ~= curV + 1 or not okUp)
         elseif cur.kind == "recipe" then
+            build_.dReq:SetVisible(false)
             local it = cur.item or Config.Items.wood
             build_.dIcon:SetKind(it.icon)
             build_.dName:SetText(it.name .. (cur.def.n > 1 and (" ×" .. cur.def.n) or ""))
@@ -528,6 +555,7 @@ local function RefreshBuild()
             build_.actBtn:SetText("制作")
             build_.actBtn:SetDisabled(not Craft.CanCraft(cur.id))
         else
+            build_.dReq:SetVisible(false)
             local b = cur.def
             build_.dIcon:SetKind(b.icon)
             build_.dName:SetText(b.name)
@@ -575,22 +603,21 @@ local function BuildBuild()
 
     build_.dIcon = Widgets.Icon({ kind = "foundation", size = 62 })
     build_.dName = Text("", 15, UC.ink, true, false, { width = "100%", height = 24, overflow = "hidden" })
-    build_.dDesc = Text("", 15, UC.inkDim, false, false, { width = "100%", minHeight = 22, whiteSpace = "normal", lineHeight = 1.3 })
+    build_.dReq = Text("", 12, UC.ink, false, false, { width = "100%", minHeight = 16, whiteSpace = "normal", lineHeight = 1.22, visible = false })
+    build_.dDesc = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 20, whiteSpace = "normal", lineHeight = 1.24 })
     build_.actBtn = UIKit.Button({
         text = "放置", variant = "gold", width = 76, height = 38, fontSize = 15, paddingHorizontal = 6,
         onClick = function()
             local cur = build_.entries[build_.selIdx]
             if not cur then return end
             if cur.kind == "vehicle" then
-                local ok, res = Island.UpgradeVehicle()
+                local ok, res, detail = Island.UpgradeVehicle()
                 if ok then
                     Audio.Play("levelup")
-                    Toast("载具升级：" .. res.name, "success")
+                    Toast("融合升阶：" .. res.name, "success")
                     RefreshBuild()
-                elseif res == "level" then
-                    Toast(string.format(TX.needLevel, cur.def.level), "warning")
                 else
-                    Toast(TX.lack, "warning")
+                    Toast(detail or TX.lack, "warning")
                 end
             elseif cur.kind == "recipe" then
                 local ok, reason = Craft.Execute(cur.id)
@@ -612,7 +639,7 @@ local function BuildBuild()
                 else
                     ClosePopup()
                     Build.EnterMode(b.id)
-                    buildBarLbl_:SetText("放置：" .. b.name)
+                    buildBarLbl_:SetText(string.format("放置(%dF)：%s", State.ActiveDeck(), b.name))
                     buildBar_:Show()
                 end
             end
@@ -641,6 +668,7 @@ local function BuildBuild()
                             build_.actBtn,
                         },
                     }),
+                    build_.dReq,
                     build_.dDesc,
                 },
             }),
@@ -1804,8 +1832,9 @@ local function BuildDeath()
         text = TX.revive, variant = "wood", flexGrow = 1, flexBasis = 0, height = 40,
         onClick = function()
             AdService.CancelActive("free_revive")
-            State.Revive(false)
+            local lost = State.Revive(false)
             ClosePopup()
+            Toast((lost and lost > 0) and string.format("老海叔救回！遗落%d份散料", lost) or "老海叔救回！享90秒休整保护", "info")
         end,
     })
     MakePopup("dead", TX.deadTitle, {
@@ -1825,7 +1854,7 @@ local st_ = { bars = {}, vals = {}, tags = {} }
 local function VitalTag(v)
     if v >= 80 then return "充沛", UC.good end
     if v >= 50 then return "正常", UC.inkDim end
-    if v >= 20 then return "偏低", UC.goldDeep end
+    if v >= 25 then return "偏低", UC.goldDeep end
     return "告急", UC.bad
 end
 
@@ -1853,15 +1882,27 @@ local function RefreshStatus()
 
     local eff = State.GetEffects()
     local effList = {}
-    if eff.satiated then effList[#effList + 1] = "饱腹（经验+10%）" end
-    if eff.thirsty then effList[#effList + 1] = "口渴（航速-15%）" end
-    if eff.hungry then effList[#effList + 1] = "饥饿（打捞慢）" end
-    if eff.darkNight then effList[#effList + 1] = "夜色暗（造灯笼照亮）" end
-    if eff.raining then effList[#effList + 1] = "雨天（水分消耗减半）" end
-    if eff.casual then effList[#effList + 1] = "悠闲模式（消耗减半）" end
+    if eff.protected then effList[#effList + 1] = "休整保护:半耗免鲨" end
+    if eff.satiated then effList[#effList + 1] = "饱足:经验+10% 耗-35%" end
+    if (eff.comfortMit or 0) > 0 then
+        effList[#effList + 1] = string.format("舒适减耗-%d%%", math.floor(eff.comfortMit * 100 + 0.5))
+    end
+    if eff.thirsty then effList[#effList + 1] = "口渴:航速-25%" end
+    if eff.hungry then effList[#effList + 1] = "饥饿:打捞变慢" end
+    if eff.storm then effList[#effList + 1] = "风暴:下锚防漂"
+    elseif eff.raining then effList[#effList + 1] = "雨天:水耗-40%" end
+    if (d.raft.vehicle or 1) >= 4 and (d.raft.fuel or 0) > 0 then
+        effList[#effList + 1] = string.format("蒸汽加速 %ds", math.ceil(d.raft.fuel))
+    end
+    if eff.darkNight then effList[#effList + 1] = "夜色暗:建灯笼照亮" end
+    if eff.casual then effList[#effList + 1] = "悠闲:半耗" end
     if State.IsDoubleSalvage() then effList[#effList + 1] = "双倍打捞生效中" end
-    if #effList == 0 then effList[1] = "状态平稳（保持水分与饱食高于80获经验加成）" end
-    st_.effLbl:SetText("当前状态：" .. table.concat(effList, " · "))
+    if #effList == 0 then effList[1] = "状态平稳（保持>80获经验加成）" end
+    st_.effLbl:SetText("状态：" .. table.concat(effList, " · "))
+
+    if st_.fuelBtn then
+        st_.fuelBtn:SetVisible((d.raft.vehicle or 1) >= 4)
+    end
 
     local cat = d.cat or {}
     st_.catLbl:SetText(string.format("%s · 心情%d/20", cat.name or "橘子", cat.mood or 10))
@@ -1927,13 +1968,26 @@ local function BuildStatus()
     })
 
     local supplyBtn = UIKit.Button({
-        text = "背包补给", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36,
+        text = "背包补给", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 13, paddingHorizontal = 4,
         onClick = function()
             OpenBagTarget("food", nil)
         end,
     })
+    st_.fuelBtn = UIKit.Button({
+        text = "添柴加速", variant = "gold", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 13, paddingHorizontal = 4, visible = false,
+        onClick = function()
+            local ok, reason = State.AddFuel()
+            if ok then
+                Audio.Play("build")
+                Toast("蒸汽加速120秒！", "success")
+                RefreshStatus()
+            elseif reason == "lack" then
+                Toast("需要木材×3 添柴", "warning")
+            end
+        end,
+    })
     local closeBtn = UIKit.Button({
-        text = "关闭", variant = "gold", flexGrow = 1, flexBasis = 0, height = 36,
+        text = "关闭", variant = "gold", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 13, paddingHorizontal = 4,
         onClick = ClosePopup,
     })
 
@@ -1947,7 +2001,7 @@ local function BuildStatus()
         st_.effLbl,
         UIKit.Divider(),
         catRow,
-        UI.Panel({ width = "100%", height = 38, flexShrink = 0, flexDirection = "row", gap = 10, children = { supplyBtn, closeBtn } }),
+        UI.Panel({ width = "100%", height = 38, flexShrink = 0, flexDirection = "row", gap = 6, children = { supplyBtn, st_.fuelBtn, closeBtn } }),
     }, { height = 486, gap = 6, onOpen = RefreshStatus })
 end
 
@@ -2082,6 +2136,59 @@ local function BuildQuest()
         flexDirection = "column", gap = 5,
         children = { dayPill, questPanel_ },
     })
+end
+
+local function RefreshDeckSwitcher()
+    if not deckCol_ then return end
+    local maxD = State.MaxDecks()
+    local show = (not titleOpen_) and (World.mode == "ocean") and (maxD >= 2)
+    if show and not deckCol_:IsVisible() then deckCol_:Show()
+    elseif not show and deckCol_:IsVisible() then deckCol_:Hide() end
+    if not show then return end
+    local curD = State.ActiveDeck()
+    for d = 1, 4 do
+        local b = deckBtns_[d]
+        if b then
+            if d <= maxD then
+                if not b:IsVisible() then b:Show() end
+                b:SetVariant(d == curD and "gold" or "wood")
+            else
+                if b:IsVisible() then b:Hide() end
+            end
+        end
+    end
+end
+
+local function BuildDeckSwitcher()
+    local btns = {}
+    for d = 4, 1, -1 do
+        local floorIdx = d
+        local btn = UIKit.Button({
+            id = "deckBtn_" .. floorIdx,
+            text = floorIdx .. "F",
+            variant = "wood",
+            width = 46,
+            height = 30,
+            fontSize = 12,
+            paddingHorizontal = 4,
+            onClick = function()
+                Audio.Play("click")
+                State.SetActiveDeck(floorIdx)
+                RefreshDeckSwitcher()
+                local nm = (Config.DeckNames and Config.DeckNames[floorIdx]) or (floorIdx .. "F")
+                Toast("切至 " .. nm, "info")
+            end,
+        })
+        deckBtns_[floorIdx] = btn
+        btns[#btns + 1] = btn
+    end
+    deckCol_ = UI.Panel({
+        position = "absolute", top = 236, right = U.edge,
+        flexDirection = "column", alignItems = "flex-end", gap = 4,
+        children = btns,
+    })
+    deckCol_:Hide()
+    return deckCol_
 end
 
 local function BuildGuideBar()
@@ -2231,7 +2338,10 @@ local function BuildPlacementAndFishingBars()
                                 Toast("建造完成！", "success")
                                 buildBar_:Hide()
                             else
-                                Toast(reason == "need_edge" and "需贴木筏边缘放置" or "此处无法放置", "warning")
+                                local msg = (reason == "need_edge" and "需贴1F外缘放置")
+                                    or (reason == "deck1_only" and "仅1F主甲板可放置")
+                                    or "此处无法放置"
+                                Toast(msg, "warning")
                             end
                         end,
                     }),
@@ -2452,11 +2562,31 @@ local function Subscribe()
             Toast(string.format("安全上浮！%d件战利品入包", keptCount), "success")
         end
     end)
+    State.On("raft", function()
+        RefreshDeckSwitcher()
+        if openPopup_ == popups_.build then RefreshBuild() end
+    end)
+    State.On("catRescue", function()
+        Audio.Play("pickup")
+        Toast("橘子叼来应急淡水与烤鱼！", "success")
+    end)
+    State.On("stormWarn", function()
+        Audio.Play("shark")
+        Toast("暴风雨来袭！下锚稳船防漂移", "warning")
+    end)
+    State.On("facilityDamaged", function()
+        Audio.Play("hit")
+        Toast("鲨鱼撞松设施！点击即可抢修", "warning")
+    end)
+    State.On("bagFull", function()
+        Toast("背包已满，请建造储物箱", "warning")
+    end)
     State.On("toast", function(msg) Toast(msg, "info") end)
     State.On("reset", function()
         lvLabel_:SetText("Lv." .. State.data.level)
         for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
         RefreshQuest()
+        RefreshDeckSwitcher()
     end)
     Fishing.onBite = function()
         Audio.Play("bite")
@@ -2477,6 +2607,7 @@ local function RefreshAll()
     if lvLabel_ then lvLabel_:SetText("Lv." .. (State.data.level or 1)) end
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
     RefreshQuest()
+    RefreshDeckSwitcher()
     RefreshUpdateDots()
     if openPopup_ == popups_.bag then RefreshBag()
     elseif openPopup_ == popups_.build then RefreshBuild()
@@ -2496,7 +2627,7 @@ local function HandleWorldTap(ux, uy)
         if Build.mode.active then
             local gx, gy = World.PickGridAtUI(ux, uy)
             if gx and gy then
-                Build.mode.cx, Build.mode.cy = gx, gy
+                Build.mode.gx, Build.mode.gy = gx, gy
                 WorldRender.SetTapPulse(gx, gy)
             end
             return
@@ -2504,6 +2635,12 @@ local function HandleWorldTap(ux, uy)
         local fac = World.PickFacilityAtUI(ux, uy)
         if fac then
             WorldRender.SetTapPulse(fac.gx, fac.gy)
+            if fac.damaged then
+                Build.RepairFacility(fac)
+                Audio.Play("build")
+                Toast("设施已抢修恢复运转", "success")
+                return
+            end
             if fac.state == "ready" then
                 local ok, out = Facilities.Collect(fac)
                 if ok and out then
@@ -2532,8 +2669,8 @@ local function HandleWorldTap(ux, uy)
         local wx, wy = World.UIToWorld(ux, uy)
         local node = Island.FindNodeAt(wx, wy, 1.8)
         if node then
-            local dx = node.x - World.player.x
-            local dy = node.y - World.player.y
+            local dx = node.x - Island.player.x
+            local dy = node.y - Island.player.y
             if dx * dx + dy * dy <= 2.6 * 2.6 then
                 local ok, loot = Island.GatherNode(node)
                 if ok and loot and loot[1] then
@@ -2604,7 +2741,7 @@ function Hud.Init(cb, worldView)
         pointerEvents = "box-none",
         flexDirection = "column",
         children = {
-            joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildDiveBar(), BuildGuideBar(), BuildBottomRight(),
+            joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildDiveBar(), BuildGuideBar(), BuildDeckSwitcher(), BuildBottomRight(),
             buildBar_, fishBar_,
         },
     })
@@ -2650,6 +2787,7 @@ function Hud.Init(cb, worldView)
     Subscribe()
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
     RefreshQuest()
+    RefreshDeckSwitcher()
     RefreshUpdateDots()
     print("[Hud] Init done")
 end
@@ -2787,6 +2925,7 @@ function Hud.Update(dt)
     end
 
     local inDive = (World.mode == "dive")
+    RefreshDeckSwitcher()
     if diveBar_ then
         if inDive then
             if not diveBar_:IsVisible() then diveBar_:Show() end

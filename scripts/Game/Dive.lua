@@ -36,14 +36,14 @@ local Dive = {
 -- 7 处真实附着岩壁、船舱或海床沙地的可交互物（彻底杜绝空中凭空漂浮宝箱）
 local INTERACT_SPECS = {
     -- 左/右岩壁峭壁珍珠蚌：周期张合（开壳采珠，闭壳强采夹手扣氧）
-    { x = -7.8, y = -11.2, kind = "clam",   mode = "timing", phase = 0.0, workNeed = 1, name = "左崖珍珠蚌",   loot = { { "coin", 12 }, { "glass", 1 } } },
-    { x = 8.1,  y = -10.4, kind = "clam",   mode = "timing", phase = 2.7, workNeed = 1, name = "右壁夜光蚌",   loot = { { "coin", 14 }, { "seed_watermelon", 1 } } },
+    { x = -7.8, y = -11.2, kind = "clam",   mode = "timing", phase = 0.0, workNeed = 1, name = "左崖珍珠蚌",   loot = { { "coin", 12 }, { "glass", 1 }, { "deep_pearl", 1 } } },
+    { x = 8.1,  y = -10.4, kind = "clam",   mode = "timing", phase = 2.7, workNeed = 1, name = "右壁夜光蚌",   loot = { { "coin", 14 }, { "seed_watermelon", 1 }, { "deep_pearl", 1 } } },
     -- 沉船底层破损货舱 & 海沙边：藤壶木箱（需撬动 3 次）
     { x = -2.6, y = -14.2, kind = "crate",  mode = "pry",    phase = 0,   workNeed = 3, name = "底舱藤壶货箱", loot = { { "metal", 2 }, { "scrap", 3 }, { "rope", 2 } } },
     { x = 4.9,  y = -16.1, kind = "crate",  mode = "pry",    phase = 0,   workNeed = 3, name = "船艏沙畔木箱", loot = { { "metal", 2 }, { "plank", 3 }, { "cloth", 2 } } },
     -- 沉船底层船舱深处 & 船尾海沙：船长铁锁箱（需撬锁 4 次）
-    { x = 0.5,  y = -14.8, kind = "chest",  mode = "pry",    phase = 0,   workNeed = 4, name = "船长秘藏铁箱", loot = { { "coin", 24 }, { "chart_piece", 1 }, { "metal", 2 } } },
-    { x = -5.6, y = -16.1, kind = "chest",  mode = "pry",    phase = 0,   workNeed = 4, name = "船尾沙掩宝箱", loot = { { "coin", 18 }, { "chart_piece", 1 }, { "glass", 2 } } },
+    { x = 0.5,  y = -14.8, kind = "chest",  mode = "pry",    phase = 0,   workNeed = 4, name = "船长秘藏铁箱", loot = { { "coin", 24 }, { "chart_piece", 1 }, { "steam_core", 1 } } },
+    { x = -5.6, y = -16.1, kind = "chest",  mode = "pry",    phase = 0,   workNeed = 4, name = "船尾沙掩宝箱", loot = { { "coin", 18 }, { "chart_piece", 1 }, { "deep_pearl", 1 } } },
     -- 海底细沙半埋：封印海图漂流瓶（需拨沙挖出 2 次）
     { x = 2.4,  y = -16.3, kind = "bottle", mode = "dig",    phase = 0,   workNeed = 2, name = "沙埋海图瓶",   loot = { { "chart_piece", 1 }, { "message_note", 1 }, { "coin", 8 } } },
 }

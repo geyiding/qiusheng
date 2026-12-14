@@ -21,6 +21,8 @@ World.mode = "ocean" -- ocean | island
 World.raft = { x = 0, y = 0, vx = 0, vy = 0, speed = 0, face = math.pi * 0.5, throwFace = nil }
 World.cam = { x = 0, y = 0 }
 World.view = { x = 0, y = 0, w = 390, h = 844, ppm = 39 }
+World.camMeters = Config.View.metersAcross
+local lastVehicleTier_ = 1
 World.debris = {}
 World.hook = { state = "idle", t = 0, slot = nil, x = 0, y = 0, h = 0, cooldown = 0, k = 0 }
 World.marker = { slot = nil, inRange = false, t = 0 }
@@ -69,9 +71,35 @@ local function InsideObstacle(x, y, pad)
     return false
 end
 
+function World.HullRadius()
+    return (State.VehicleDef().hullR) or Config.Raft.radius
+end
+
+local function HullExtra()
+    return math.max(0, World.HullRadius() - Config.Raft.radius)
+end
+
+function World.TargetCamMeters()
+    if World.mode ~= "ocean" then return Config.View.metersAcross end
+    local base = (State.VehicleDef().camMeters) or Config.View.metersAcross
+    return Build.mode.active and (base + 2.5) or base
+end
+
+function World.GetCharLocalPos()
+    local vTier = (State.data and State.data.raft and State.data.raft.vehicle) or 1
+    local maxD = State.MaxDecks()
+    local curD = State.ActiveDeck()
+    if vTier >= 6 and curD == maxD then
+        if vTier == 6 then return 0.35, -4.2
+        elseif vTier == 7 then return 0.35, -6.4
+        else return 0.40, -9.7 end
+    end
+    return CHAR_X, CHAR_Y
+end
+
 local function SalvageRange()
     local S = Config.Salvage
-    local r = S.range + (State.HookLevel() - 1) * S.rangePerHook
+    local r = S.range + (State.HookLevel() - 1) * S.rangePerHook + HullExtra()
     local eff = State.GetEffects()
     if eff.darkNight then r = r * 0.8 end
     return r
@@ -79,11 +107,13 @@ end
 
 local function PickType()
     local lv = State.data.level or 1
+    local isStorm = State.data.dayNight.weather == "storm"
     local total = 0
     for _, t in ipairs(Config.DebrisOrder) do
         local dt = Config.DebrisTypes[t]
         local w = (lv >= 5 and dt.w3) or (lv >= 2 and dt.w2) or dt.weight
         if t == World.boostType then w = w * 4 end
+        if isStorm and (t == "supply" or t == "message") then w = w * 3 end
         total = total + w
     end
     local r = rand() * total
@@ -91,6 +121,7 @@ local function PickType()
         local dt = Config.DebrisTypes[t]
         local w = (lv >= 5 and dt.w3) or (lv >= 2 and dt.w2) or dt.weight
         if t == World.boostType then w = w * 4 end
+        if isStorm and (t == "supply" or t == "message") then w = w * 3 end
         r = r - w
         if r <= 0 then return t end
     end
@@ -119,7 +150,8 @@ local function RespawnSlot(slot, t, minD, maxD)
     else
         baseA = math.atan(-D.current.y, -D.current.x)
     end
-    minD, maxD = minD or D.spawnMin, maxD or D.spawnMax
+    local extra = HullExtra()
+    minD, maxD = (minD or D.spawnMin) + extra, (maxD or D.spawnMax) + extra
     local x, y = raft.x, raft.y + minD
     for _ = 1, 6 do
         local a = baseA + (rand() - 0.5) * 2.2
@@ -211,6 +243,8 @@ function World.Init()
     local r = World.raft
     r.x, r.y, r.vx, r.vy, r.speed, r.face, r.throwFace = 0, 0, 0, 0, 0, math.pi * 0.5, nil
     World.cam.x, World.cam.y = 0, 0
+    World.camMeters = World.TargetCamMeters()
+    lastVehicleTier_ = State.data.raft.vehicle or 1
     local h = World.hook
     h.state, h.t, h.slot, h.cooldown, h.k = "idle", 0, nil, 0, 0
     World.marker.slot, World.marker.inRange = nil, false
@@ -226,7 +260,8 @@ end
 
 function World.HandPos()
     local r = World.raft
-    return r.x + CHAR_X + math.cos(r.face) * 0.25, r.y + CHAR_Y + math.sin(r.face) * 0.25
+    local cx, cy = World.GetCharLocalPos()
+    return r.x + cx + math.cos(r.face) * 0.25, r.y + cy + math.sin(r.face) * 0.25
 end
 
 function World.TrySalvage()
@@ -248,8 +283,8 @@ end
 
 function World.GetSeaZone()
     local d = math.sqrt(World.raft.x * World.raft.x + World.raft.y * World.raft.y)
-    if d >= 900 then return "far" end
-    if d >= 300 then return "mid" end
+    if d >= 240 then return "far" end
+    if d >= 110 then return "mid" end
     return "near"
 end
 
@@ -262,8 +297,9 @@ end
 
 function World.NearIsland()
     local isls = Config.World.islands or { Config.World.island }
+    local dist = Config.World.reachDist + HullExtra()
     for _, I in ipairs(isls) do
-        if Dist2(World.raft.x, World.raft.y, I.x, I.y) <= (Config.World.reachDist ^ 2) then
+        if Dist2(World.raft.x, World.raft.y, I.x, I.y) <= (dist ^ 2) then
             return I
         end
     end
@@ -271,8 +307,9 @@ function World.NearIsland()
 end
 
 function World.NearWreck()
+    local dist = 5.5 + HullExtra()
     for i, w in ipairs(Config.World.wrecks) do
-        if Dist2(World.raft.x, World.raft.y, w.x, w.y) <= (5.5 * 5.5) then
+        if Dist2(World.raft.x, World.raft.y, w.x, w.y) <= (dist * dist) then
             return i, w
         end
     end
@@ -281,7 +318,8 @@ end
 
 function World.NearMerchant()
     if not State.data.merchant.active then return false end
-    return Dist2(World.raft.x, World.raft.y, World.merchantPos.x, World.merchantPos.y) <= 8 * 8
+    local dist = 8.0 + HullExtra()
+    return Dist2(World.raft.x, World.raft.y, World.merchantPos.x, World.merchantPos.y) <= (dist * dist)
 end
 
 function World.GetActiveFacility()
@@ -424,7 +462,7 @@ local function UpdateHook(dt)
             local t = slot.type
             local sx, sy = World.ToUI(slot.x, slot.y, 0.3)
             SpawnSplash(slot.x, slot.y, 0.6)
-            local cd = S.cooldown * (State.GetEffects().hungry and 1.5 or 1.0)
+            local cd = S.cooldown * (State.GetEffects().hungry and 1.4 or 1.0)
             h.state, h.slot, h.cooldown = "idle", nil, cd
             World.raft.throwFace = nil
             slot.active = false
@@ -438,10 +476,11 @@ local function UpdateRaft(dt, mx, my)
     local R = Config.Raft
     local r = World.raft
     local eff = State.GetEffects()
-    local maxSpd = Build.GetSpeedBonus() * (eff.thirsty and 0.85 or 1.0)
+    local maxSpd = Build.GetSpeedBonus() * (eff.thirsty and 0.75 or 1.0)
+    local anchored = Build.HasAnchor()
     local len = math.sqrt(mx * mx + my * my)
     if len > 1 then mx, my, len = mx / len, my / len, 1 end
-    if Build.HasAnchor() then mx, my, len = 0, 0, 0 end
+    if anchored then mx, my, len = 0, 0, 0 end
     local tvx, tvy = mx * maxSpd, my * maxSpd
     local rate = (len > 0.01) and (R.accel / R.maxSpeed * 2) or (R.drag / R.maxSpeed * 2)
     local k = math.min(1, rate * dt)
@@ -449,6 +488,11 @@ local function UpdateRaft(dt, mx, my)
     r.vy = r.vy + (tvy - r.vy) * k
     r.x = r.x + r.vx * dt
     r.y = r.y + r.vy * dt
+    -- 风暴侧风推船（下锚可稳住船身）
+    if eff.storm and not anchored then
+        r.x = r.x + 0.85 * dt
+        r.y = r.y - 0.35 * dt
+    end
     for i = 1, #obstacles_ do
         local o = obstacles_[i]
         local minD = o.r + R.radius
@@ -463,6 +507,9 @@ local function UpdateRaft(dt, mx, my)
         end
     end
     r.speed = math.sqrt(r.vx * r.vx + r.vy * r.vy)
+    if (State.data.raft.vehicle or 1) >= 4 and (State.data.raft.fuel or 0) > 0 and r.speed > 0.3 then
+        State.data.raft.fuel = math.max(0, State.data.raft.fuel - dt)
+    end
     local target = r.throwFace
     if not target and r.speed > 0.3 then target = math.atan(r.vy, r.vx) end
     if target then r.face = AngleLerp(r.face, target, math.min(1, R.turnRate * dt)) end
@@ -479,10 +526,18 @@ local function UpdateRaft(dt, mx, my)
     end
     local I = Config.World.island
     World.islandDist = math.sqrt(Dist2(r.x, r.y, I.x, I.y))
-    -- 商人小船停靠位置随木筏相对偏移更新
+    -- 商人小船停靠位置随船体半径自适应偏移，避免穿入巨轮船身
+    local minMerchantDist = World.HullRadius() + 2.6
     if not State.data.merchant.active then
-        World.merchantPos.x = r.x + 5.6
+        World.merchantPos.x = r.x + minMerchantDist
         World.merchantPos.y = r.y - 2.6
+    else
+        local mdx = World.merchantPos.x - r.x
+        local mdy = World.merchantPos.y - r.y
+        if (mdx * mdx + mdy * mdy) < (minMerchantDist * minMerchantDist) then
+            World.merchantPos.x = r.x + minMerchantDist
+            World.merchantPos.y = r.y - 2.6
+        end
     end
 end
 
@@ -510,13 +565,15 @@ end
 local function UpdateDebris(dt)
     local D = Config.Debris
     local raft = World.raft
-    local despawn2 = D.despawn * D.despawn
+    local despawn = D.despawn + HullExtra()
+    local despawn2 = despawn * despawn
+    local stormMul = (State.data.dayNight.weather == "storm") and 1.6 or 1.0
     for i = 1, #World.debris do
         local s = World.debris[i]
         if s.active and not s.pulled then
             s.age = s.age + dt
-            s.x = s.x + D.current.x * dt
-            s.y = s.y + D.current.y * dt
+            s.x = s.x + D.current.x * stormMul * dt
+            s.y = s.y + D.current.y * stormMul * dt
             s.rot = s.rot + s.spin * dt
             if Dist2(s.x, s.y, raft.x, raft.y) > despawn2 or InsideObstacle(s.x, s.y, -0.4) then
                 RespawnSlot(s)
@@ -529,7 +586,7 @@ local function UpdateMarker(dt)
     local m = World.marker
     m.t = m.t + dt
     local slot = nil
-    if World.hook.state == "idle" then slot = NearestSlot(Config.Salvage.markerRange) end
+    if World.hook.state == "idle" then slot = NearestSlot(Config.Salvage.markerRange + HullExtra()) end
     m.slot = slot
     if slot then
         local r = World.raft
@@ -568,6 +625,14 @@ end
 
 function World.Update(dt, mx, my, playing)
     World.time = World.time + dt
+    local vNow = (State.data and State.data.raft and State.data.raft.vehicle) or 1
+    local tgtCam = World.TargetCamMeters()
+    if vNow ~= lastVehicleTier_ then
+        lastVehicleTier_ = vNow
+        World.camMeters = tgtCam
+    else
+        World.camMeters = World.camMeters + (tgtCam - World.camMeters) * math.min(1, 6 * dt)
+    end
     if World.mode == "dive" then
         if playing then
             local ended = Dive.Update(dt, mx or 0, my or 0)
@@ -603,7 +668,7 @@ end
 function World.SetView(x, y, w, h)
     local v = World.view
     v.x, v.y, v.w, v.h = x, y, w, h
-    local meters = Build.mode.active and Config.View.buildMeters or Config.View.metersAcross
+    local meters = World.mode == "ocean" and (World.camMeters or World.TargetCamMeters()) or Config.View.metersAcross
     v.ppm = math.max(1, math.floor(math.max(1, math.min(w, h)) / meters + 0.5))
 end
 
@@ -644,13 +709,16 @@ function World.PickFacilityAtUI(ux, uy)
     local lx, ly = wx - r.x, wy - r.y
     local g = Config.Raft.gridSize
     local maxR2 = (g * 0.85) ^ 2
+    local curD = State.ActiveDeck()
     local best, bestD = nil, maxR2
     for _, f in pairs(State.data.raft.facilities) do
-        local fx, fy = Build.GridToLocal(f.gx, f.gy)
-        -- 设施贴图视觉重心在格心略偏上（~0.16m），兼顾脚底与顶部的点选
-        local dx, dy = lx - fx, ly - (fy + g * 0.16)
-        local d2 = dx * dx + dy * dy
-        if d2 < bestD then best, bestD = f, d2 end
+        if (f.deck or 1) == curD then
+            local fx, fy = Build.GridToLocal(f.gx, f.gy)
+            -- 设施贴图视觉重心在格心略偏上（~0.16m），兼顾脚底与顶部的点选
+            local dx, dy = lx - fx, ly - (fy + g * 0.16)
+            local d2 = dx * dx + dy * dy
+            if d2 < bestD then best, bestD = f, d2 end
+        end
     end
     return best
 end
@@ -661,9 +729,9 @@ function World.PickGridAtUI(ux, uy)
     local g = Config.Raft.gridSize
     local gx = math.floor((wx - r.x) / g + 0.5)
     local gy = math.floor((wy - r.y) / g + 0.5)
-    local maxR = Build.MaxRadius()
-    gx = math.max(-maxR, math.min(maxR, gx))
-    gy = math.max(-maxR, math.min(maxR, gy))
+    local rx, ry = Build.DeckBounds(State.ActiveDeck())
+    gx = math.max(-rx, math.min(rx, gx))
+    gy = math.max(-ry, math.min(ry, gy))
     return gx, gy
 end
 

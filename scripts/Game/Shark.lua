@@ -55,6 +55,15 @@ function Shark.Update(dt, raftX, raftY)
         State.data.cat.alert = false
         return
     end
+    local eff = State.GetEffects()
+    if eff.protected then
+        if Shark.state ~= "dormant" and Shark.state ~= "flee" then
+            Shark.state = "circle"
+            Shark.targetTile = nil
+            State.data.cat.alert = false
+        end
+        return
+    end
     local S = Config.Shark
     if Shark.state == "dormant" then
         Shark.state = "circle"
@@ -65,7 +74,7 @@ function Shark.Update(dt, raftX, raftY)
         Shark.y = raftY + math.sin(Shark.angle) * S.circleRadius
         Shark.timer = Shark.timer - dt
         if Shark.timer <= 0 then
-            local tile = Build.FindOuterEmptyTile()
+            local tile = Build.FindOuterTargetTile()
             if tile then
                 Shark.targetTile = tile
                 Shark.state = "approach"
@@ -118,7 +127,7 @@ function Shark.Update(dt, raftX, raftY)
                 Shark.timer = S.fleeDuration
                 State.data.cat.alert = false
                 return
-            elseif res == "destroyed" then
+            elseif res == "destroyed" or res == "fac_damaged" then
                 Shark.state = "flee"
                 Shark.timer = S.fleeDuration
                 State.data.cat.alert = false

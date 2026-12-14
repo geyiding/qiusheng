@@ -44,7 +44,7 @@ function Facilities.ScoopSeawater()
 end
 
 function Facilities.StartPurifier(f)
-    if not f or f.id ~= "purifier" or f.state ~= "idle" then return false, "busy" end
+    if not f or f.id ~= "purifier" or f.damaged or f.state ~= "idle" then return false, (f and f.damaged) and "damaged" or "busy" end
     if State.Count("cup_seawater") <= 0 or State.Count("wood") <= 0 then return false, "lack" end
     State.AddItem("cup_seawater", -1)
     State.AddItem("wood", -1)
@@ -55,7 +55,7 @@ function Facilities.StartPurifier(f)
 end
 
 function Facilities.StartGrill(f, itemId)
-    if not f or f.id ~= "grill" or f.state ~= "idle" then return false, "busy" end
+    if not f or f.id ~= "grill" or f.damaged or f.state ~= "idle" then return false, (f and f.damaged) and "damaged" or "busy" end
     local outId = (itemId == "potato") and "potato_baked" or "fish_cooked"
     local srcId = itemId
     if not srcId then
@@ -76,7 +76,7 @@ function Facilities.StartGrill(f, itemId)
 end
 
 function Facilities.StartSmelter(f, mode)
-    if not f or f.id ~= "smelter" or f.state ~= "idle" then return false, "busy" end
+    if not f or f.id ~= "smelter" or f.damaged or f.state ~= "idle" then return false, (f and f.damaged) and "damaged" or "busy" end
     if mode == "glass" then
         if State.Count("sand") < 4 or State.Count("wood") < 1 then return false, "lack" end
         State.AddItem("sand", -4); State.AddItem("wood", -1)
@@ -93,7 +93,7 @@ function Facilities.StartSmelter(f, mode)
 end
 
 function Facilities.StartLoom(f)
-    if not f or f.id ~= "loom" or f.state ~= "idle" then return false, "busy" end
+    if not f or f.id ~= "loom" or f.damaged or f.state ~= "idle" then return false, (f and f.damaged) and "damaged" or "busy" end
     if State.Count("leaf") < 4 then return false, "lack" end
     State.AddItem("leaf", -4)
     f.state = "working"
@@ -105,6 +105,7 @@ end
 
 function Facilities.Plant(f, seedId)
     if not f or (f.id ~= "planter" and f.id ~= "greenhouse") then return false, "invalid" end
+    if f.damaged then return false, "damaged" end
     if f.crop then return false, "occupied" end
     local crop = FindCropBySeed(seedId)
     if not crop or State.Count(seedId) <= 0 then return false, "lack" end
@@ -193,7 +194,9 @@ function Facilities.Update(dt, now)
     now = now or os.time()
     local autoWater = Facilities.HasSprinklerOrRain()
     for _, f in pairs(State.data.raft.facilities) do
-        if f.state == "working" then
+        if f.damaged then
+            -- 受损松动设施暂挂，等待玩家轻点抢修后恢复运转
+        elseif f.state == "working" then
             f.timer = (f.timer or 0) + dt
             if f.timer >= (f.duration or 10) then
                 f.state = "ready"

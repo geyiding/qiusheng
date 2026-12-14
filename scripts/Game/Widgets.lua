@@ -82,7 +82,7 @@ function StatBar:SetValue(v)
     v = Clamp01(v or 0)
     if self.target_ and v > self.target_ + 0.02 then self.flash_ = 1 end
     self.target_ = v
-    self.warn_ = v < 0.2
+    self.warn_ = v < 0.25
 end
 
 function StatBar:Step(dt)

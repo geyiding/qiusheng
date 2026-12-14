@@ -222,7 +222,7 @@ C.DebrisTypes = {
     plank   = { name = "木板",   weight = 40, w2 = 34, w3 = 28, loot = { { "wood", 2 } } },
     crate   = { name = "木箱",   weight = 16, w2 = 16, w3 = 14, loot = { { "wood", 1 }, { "scrap", 2 }, { "coin", 3 } } },
     barrel  = { name = "木桶",   weight = 16, w2 = 14, w3 = 12, loot = { { "scrap", 2 }, { "coin", 1 } } },
-    coconut = { name = "椰子",   weight = 14, w2 = 10, w3 = 8,  loot = { { "coconut", 1 } } },
+    coconut = { name = "椰子",   weight = 4,  w2 = 3,  w3 = 2,  loot = { { "coconut", 1 } } },
     leaves  = { name = "棕榈叶", weight = 14, w2 = 12, w3 = 10, loot = { { "leaf", 2 } } },
     bottle  = { name = "塑料瓶", weight = 0,  w2 = 8,  w3 = 10, loot = { { "plastic", 1 } } },
     message = { name = "漂流瓶", weight = 0,  w2 = 2,  w3 = 3,  loot = { { "message_note", 1 }, { "chart_piece", 1 } } },
@@ -254,12 +254,16 @@ C.Items = {
     straw           = { name = "稻草",     icon = "straw",          cat = "mat",  stack = 99, sell = 2,  desc = "搭建鸡舍与喂养家禽" },
     chart_piece     = { name = "航海图碎片", icon = "chart_piece",  cat = "mat",  stack = 20, sell = 0,  desc = "集齐3张解锁远海航路" },
     message_note    = { name = "漂流纸条", icon = "message_note",   cat = "mat",  stack = 20, sell = 5,  desc = "记录前人航向的线索" },
+    deep_pearl      = { name = "深海明珠", icon = "deep_pearl",     cat = "mat",  stack = 30, sell = 36, desc = "潜海采珠蚌与深海宝箱珍材" },
+    steam_core      = { name = "蒸汽核心", icon = "steam_core",     cat = "mat",  stack = 20, sell = 58, desc = "沉船秘箱与远岛遗迹动力核" },
+    coral_alloy     = { name = "珊瑚精钢", icon = "coral_alloy",    cat = "mat",  stack = 30, sell = 75, desc = "2级工作台锻造的高阶船壳钢" },
+    royal_compass   = { name = "皇家海仪", icon = "royal_compass",  cat = "mat",  stack = 10, sell = 120,desc = "3级工作台精制的巨轮导航仪" },
 
     -- 食物与饮品
-    coconut         = { name = "椰子",     icon = "coconut",        cat = "food", stack = 20, sell = 4,  desc = "解渴 +25 · 饱腹 +12", use = { water = 25, food = 12 } },
+    coconut         = { name = "椰子",     icon = "coconut",        cat = "food", stack = 20, sell = 4,  desc = "应急解渴 +12 · 饱腹 +8", use = { water = 12, food = 8 } },
     cup_empty       = { name = "空水杯",   icon = "cup_empty",      cat = "food", stack = 10, sell = 2,  desc = "在筏边舀海水后蒸馏", scoopable = true },
     cup_seawater    = { name = "海水杯",   icon = "cup_seawater",   cat = "food", stack = 10, sell = 0,  desc = "咸苦海水，需净水器蒸馏" },
-    cup_freshwater  = { name = "淡水杯",   icon = "cup_freshwater", cat = "food", stack = 20, sell = 5,  desc = "解渴 +35 · 清甜可口", use = { water = 35, food = 0 } },
+    cup_freshwater  = { name = "淡水杯",   icon = "cup_freshwater", cat = "food", stack = 20, sell = 5,  desc = "清甜淡水 · 解渴 +42", use = { water = 42, food = 0 } },
     fish_sardine    = { name = "沙丁鱼",   icon = "fish_sardine",   cat = "food", stack = 20, sell = 3,  desc = "生鱼，烤熟后饱腹 +18", use = { water = 0, food = 6 } },
     fish_mackerel   = { name = "鲭鱼",     icon = "fish_mackerel",  cat = "food", stack = 20, sell = 5,  desc = "近海常见鱼，烤食更香", use = { water = 0, food = 8 } },
     fish_seabream   = { name = "海鲷",     icon = "fish_seabream",  cat = "food", stack = 20, sell = 9,  desc = "肉质鲜嫩的中海鱼类", use = { water = 0, food = 10 } },
@@ -267,7 +271,7 @@ C.Items = {
     fish_lantern    = { name = "灯笼鱼",   icon = "fish_lantern",   cat = "food", stack = 20, sell = 18, desc = "夜晚海面微光鱼类", use = { water = 0, food = 10 } },
     fish_tuna       = { name = "金枪鱼",   icon = "fish_tuna",      cat = "food", stack = 20, sell = 25, desc = "远海大型美味海鱼", use = { water = 0, food = 16 } },
     fish_rainbow    = { name = "彩虹鱼",   icon = "fish_rainbow",   cat = "food", stack = 20, sell = 80, desc = "雨后远海传说彩鱼", use = { water = 10, food = 25 } },
-    fish_cooked     = { name = "烤鱼",     icon = "fish_cooked",    cat = "food", stack = 20, sell = 8,  desc = "饱腹 +30 · 体力 +5", use = { food = 30, hp = 5 } },
+    fish_cooked     = { name = "烤鱼",     icon = "fish_cooked",    cat = "food", stack = 20, sell = 8,  desc = "饱腹 +34 · 体力 +6", use = { food = 34, hp = 6 } },
     shark_meat      = { name = "鲨鱼肉",   icon = "shark_meat",     cat = "food", stack = 20, sell = 16, desc = "饱腹 +36 · 体力 +8", use = { food = 36, hp = 8 } },
     potato          = { name = "土豆",     icon = "potato",         cat = "food", stack = 20, sell = 4,  desc = "饱腹 +12 · 可烤熟", use = { food = 12 } },
     potato_baked    = { name = "烤土豆",   icon = "potato_baked",   cat = "food", stack = 20, sell = 7,  desc = "饱腹 +25 · 暖胃香甜", use = { food = 25 } },
@@ -310,6 +314,7 @@ C.Items = {
 C.ItemOrder = {
     "wood", "scrap", "coin", "leaf", "plastic", "plank", "nail", "rope", "cloth",
     "metal", "glass", "sand", "stone", "clay", "straw", "chart_piece", "message_note",
+    "deep_pearl", "steam_core", "coral_alloy", "royal_compass",
     "coconut", "cup_empty", "cup_seawater", "cup_freshwater",
     "fish_sardine", "fish_mackerel", "fish_seabream", "fish_grouper", "fish_lantern", "fish_tuna", "fish_rainbow",
     "fish_cooked", "shark_meat", "potato", "potato_baked", "carrot", "tomato", "watermelon", "pumpkin", "strawberry",
@@ -325,10 +330,10 @@ C.HudResources = { "wood", "scrap", "coin" }
 -- ---------------------------------------------------------------------------
 C.Survival = {
     max          = 100,
-    waterDecay   = 0.30,
-    foodDecay    = 0.18,
-    starveDamage = 1.2,
-    regen        = 0.25,
+    waterDecay   = 0.55,
+    foodDecay    = 0.34,
+    starveDamage = 1.6,
+    regen        = 0.28,
     baseSlots    = 16,
     chestSlots   = 12,
 }
@@ -338,7 +343,8 @@ C.Level = {
     need = {
         50, 90, 140, 200, 270, 350, 440, 540, 650, 770,
         900, 1040, 1190, 1350, 1520, 1700, 1890, 2090, 2300, 2520,
-        2750, 2990, 3240, 3500, 3800,
+        2750, 2990, 3240, 3500, 3800, 4120, 4460, 4820, 5200, 5600,
+        6020, 6460,
     },
 }
 
@@ -391,10 +397,10 @@ C.Recipes = {
     { id = "rod",             out = "rod",             n = 1, wb = 0, time = 4,  xp = 10, cost = { { "wood", 4 }, { "rope", 2 }, { "scrap", 1 } },          desc = "在木筏边甩竿钓鱼" },
     { id = "plank",           out = "plank",           n = 2, wb = 0, time = 3,  xp = 6,  cost = { { "wood", 3 } },                                         desc = "木材锯成规整木板" },
     { id = "nail",            out = "nail",            n = 2, wb = 1, time = 3,  xp = 6,  cost = { { "scrap", 1 } },                                        desc = "废料敲打成铁钉" },
-    { id = "cloth",           out = "cloth",           n = 1, wb = 1, time = 5,  xp = 10, cost = { { "leaf", 4 } },                                         desc = "织布机编织船用布料" },
+    { id = "cloth",           out = "cloth",           n = 1, wb = 1, time = 5,  xp = 10, cost = { { "leaf", 6 } },                                         desc = "应急手织布料（织布机省料）" },
     { id = "cup_empty",       out = "cup_empty",       n = 1, wb = 1, time = 3,  xp = 8,  cost = { { "wood", 3 }, { "plastic", 1 } },                       desc = "制作盛装海水水杯" },
-    { id = "metal",           out = "metal",           n = 1, wb = 1, time = 10, xp = 12, cost = { { "scrap", 3 }, { "wood", 1 } },                         desc = "熔炼废料得金属锭" },
-    { id = "glass",           out = "glass",           n = 1, wb = 1, time = 10, xp = 12, cost = { { "sand", 4 }, { "wood", 1 } },                          desc = "海沙烧制成透亮玻璃" },
+    { id = "metal",           out = "metal",           n = 1, wb = 1, time = 10, xp = 12, cost = { { "scrap", 5 }, { "wood", 2 } },                         desc = "应急敲炼金属（熔炉省料）" },
+    { id = "glass",           out = "glass",           n = 1, wb = 1, time = 10, xp = 12, cost = { { "sand", 6 }, { "wood", 2 } },                          desc = "应急烧制玻璃（熔炉省料）" },
     { id = "hook_2",          out = "hook_2",          n = 1, wb = 1, time = 6,  xp = 18, cost = { { "metal", 2 }, { "rope", 4 } },                         desc = "打捞范围延伸 +0.8米" },
     { id = "hook_3",          out = "hook_3",          n = 1, wb = 2, time = 8,  xp = 28, cost = { { "metal", 4 }, { "rope", 6 } },                         desc = "打捞范围延伸 +1.6米" },
     { id = "rod_2",           out = "rod_2",           n = 1, wb = 1, time = 6,  xp = 18, cost = { { "plank", 3 }, { "rope", 3 }, { "nail", 2 } },          desc = "竹节竿，咬钩更快" },
@@ -408,6 +414,8 @@ C.Recipes = {
     { id = "dish_veggie_stew",out = "dish_veggie_stew",n = 1, wb = 1, time = 5,  xp = 24, cost = { { "carrot", 1 }, { "tomato", 1 }, { "potato", 1 } },     desc = "温暖时蔬炖菜" },
     { id = "dish_fruit_juice",out = "dish_fruit_juice",n = 1, wb = 1, time = 4,  xp = 24, cost = { { "watermelon", 1 }, { "coconut", 1 } },                   desc = "冰爽水果特饮" },
     { id = "dish_honey_cake", out = "dish_honey_cake", n = 1, wb = 2, time = 6,  xp = 30, cost = { { "honey", 1 }, { "egg", 1 }, { "straw", 2 } },          desc = "松软蜂蜜蛋饼" },
+    { id = "coral_alloy",     out = "coral_alloy",     n = 1, wb = 2, time = 10, xp = 45, cost = { { "metal", 3 }, { "deep_pearl", 1 }, { "clay", 2 } },       desc = "锻造游艇与邮轮船壳精钢" },
+    { id = "royal_compass",   out = "royal_compass",   n = 1, wb = 3, time = 12, xp = 75, cost = { { "chart_piece", 2 }, { "deep_pearl", 2 }, { "glass", 4 }, { "metal", 4 } }, desc = "精制巨型邮轮远洋导航仪" },
 }
 
 -- ---------------------------------------------------------------------------
@@ -427,12 +435,32 @@ C.Crops = {
 -- 载具升级（§4.2）
 -- ---------------------------------------------------------------------------
 C.Vehicles = {
-    { id = 1, name = "竹筏",     speed = 2.6, sailBonus = 0.40, maxR = 2, level = 1,  cost = {} },
-    { id = 2, name = "大帆竹筏", speed = 3.2, sailBonus = 0.50, maxR = 3, level = 4,  cost = { { "plank", 8 }, { "rope", 6 }, { "cloth", 3 } } },
-    { id = 3, name = "双体帆船", speed = 4.0, sailBonus = 0.60, maxR = 4, level = 8,  cost = { { "plank", 14 }, { "metal", 6 }, { "cloth", 6 } } },
-    { id = 4, name = "机帆船",   speed = 5.2, sailBonus = 0.40, maxR = 5, level = 12, cost = { { "metal", 12 }, { "glass", 6 }, { "plank", 16 } } },
-    { id = 5, name = "海上家园", speed = 4.4, sailBonus = 0.50, maxR = 6, level = 16, cost = { { "metal", 20 }, { "glass", 12 }, { "coin", 200 } } },
+    { id = 1, name = "竹筏",     speed = 2.6, sailBonus = 0.40, maxR = 2, decks = 1, camMeters = 14.0, hullR = 1.9, level = 1,
+      reqs = {}, cost = {} },
+    { id = 2, name = "大帆竹筏", speed = 3.2, sailBonus = 0.50, maxR = 3, decks = 1, camMeters = 14.6, hullR = 2.3, level = 4,
+      reqs = { tiles = 12, facs = { { "sail", 1 }, { "purifier", 1 }, { "grill", 1 } } },
+      cost = { { "plank", 8 }, { "rope", 6 }, { "cloth", 3 } } },
+    { id = 3, name = "双体帆船", speed = 3.9, sailBonus = 0.60, maxR = 4, decks = 1, camMeters = 15.4, hullR = 2.7, level = 7,
+      reqs = { tiles = 18, comfort = 16, facs = { { "workbench", 1 }, { "anchor", 1 }, { "net", 1 } } },
+      cost = { { "plank", 14 }, { "metal", 6 }, { "cloth", 6 }, { "deep_pearl", 1 } } },
+    { id = 4, name = "蒸汽轮船", speed = 4.6, sailBonus = 0.45, maxR = 4, decks = 2, camMeters = 16.4, hullR = 3.2, level = 10,
+      reqs = { tiles = 24, comfort = 28, facs = { { "smelter", 1 }, { "loom", 1 }, { "shark_fence", 2 } } },
+      cost = { { "metal", 12 }, { "glass", 6 }, { "plank", 16 }, { "steam_core", 1 } } },
+    { id = 5, name = "木屋庄园", speed = 4.8, sailBonus = 0.50, maxR = 5, decks = 2, camMeters = 17.6, hullR = 3.8, level = 14,
+      reqs = { tiles = 30, comfort = 48, facs = { { "stew_pot", 1 }, { "planter", 2 }, { "bed", 1 }, { "lantern", 2 } } },
+      cost = { { "plank", 24 }, { "metal", 16 }, { "glass", 10 }, { "deep_pearl", 2 }, { "coin", 180 } } },
+    { id = 6, name = "双层游艇", speed = 5.4, sailBonus = 0.50, maxR = 5, decks = 2, camMeters = 19.0, hullR = 4.6, level = 18,
+      reqs = { tiles = 36, comfort = 72, facs = { { "coop", 1 }, { "beehive", 1 }, { "hammock", 1 } } },
+      cost = { { "coral_alloy", 3 }, { "glass", 16 }, { "steam_core", 2 }, { "coin", 360 } } },
+    { id = 7, name = "三层邮轮", speed = 5.8, sailBonus = 0.55, maxR = 6, decks = 3, camMeters = 20.6, hullR = 5.8, level = 22,
+      reqs = { tiles = 44, comfort = 100, facs = { { "greenhouse", 1 }, { "sprinkler", 1 }, { "parasol", 2 } } },
+      cost = { { "coral_alloy", 6 }, { "deep_pearl", 4 }, { "royal_compass", 1 }, { "coin", 620 } } },
+    { id = 8, name = "豪华游轮", speed = 6.4, sailBonus = 0.60, maxR = 6, decks = 4, camMeters = 22.5, hullR = 7.2, level = 26,
+      reqs = { tiles = 52, comfort = 140, codexFish = 5, facs = { { "greenhouse", 2 }, { "chest", 3 }, { "shark_fence", 4 } } },
+      cost = { { "coral_alloy", 10 }, { "steam_core", 4 }, { "royal_compass", 3 }, { "deep_pearl", 6 }, { "coin", 1200 } } },
 }
+
+C.DeckNames = { "1F主甲板", "2F客舱层", "3F泳池层", "4F舰桥层" }
 
 -- ---------------------------------------------------------------------------
 -- 世界布景与海域（保留原有坐标）
@@ -448,6 +476,8 @@ C.World = {
         { x = -6.2, y = 10.5, rot = 25,  s = 1.0 },
         { x = 5.8,  y = 20,   rot = -40, s = 0.8 },
         { x = -38,  y = 64,   rot = 15,  s = 1.1 },
+        { x = -96,  y = -34,  rot = 18,  s = 1.15 },
+        { x = 168,  y = 238,  rot = -22, s = 1.25 },
     },
     rocks     = {
         { x = -4.6, y = -6.5, s = 1.0 },
@@ -479,8 +509,8 @@ C.WeatherWeights = {
 
 C.Shark = {
     unlockLevel    = 2,
-    circleMin      = 35,
-    circleMax      = 65,
+    circleMin      = 28,
+    circleMax      = 48,
     circleRadius   = 7.5,
     biteDmgPerSec  = 20,
     biteDuration   = 5.0,
@@ -517,6 +547,7 @@ C.Merchant = {
         { id = "glass",           price = 11, n = 2 },
         { id = "nail",            price = 5,  n = 4 },
         { id = "sapling_coconut", price = 25, n = 1 },
+        { id = "steam_core",      price = 85, n = 1 },
     },
 }
 
@@ -605,9 +636,9 @@ C.Milestones = {
         id = "voyage", title = "远洋船长", icon = "sail", stat = "vehicle",
         tiers = {
             { target = 2, coin = 35,  xp = 90,  label = "升级大帆竹筏" },
-            { target = 3, coin = 75,  xp = 180, label = "升级木质帆船" },
-            { target = 4, coin = 140, xp = 300, label = "升级蒸汽木船" },
-            { target = 5, coin = 240, xp = 450, label = "升级远洋探索舰" },
+            { target = 4, coin = 95,  xp = 210, label = "升级蒸汽轮船" },
+            { target = 6, coin = 180, xp = 360, label = "升级双层游艇" },
+            { target = 8, coin = 360, xp = 600, label = "升级豪华游轮" },
         },
     },
     {
@@ -634,9 +665,9 @@ C.Text = {
     questDone  = "任务完成！",
     needLevel  = "需要 Lv.%d 解锁",
     bagFull    = "背包空间已满",
-    deadTitle  = "体力耗尽",
-    deadDesc   = "又渴又饿，稍作休息恢复体力吧",
-    revive     = "再来一次",
+    deadTitle  = "体力透支",
+    deadDesc   = "老海叔路过搭救回甲板，船体与稀缺材完好",
+    revive     = "休整启航",
     titleName  = "海上求生",
     titleSub   = "一只木筏 · 一片汪洋 · 海上家园",
     start      = "开始漂流",

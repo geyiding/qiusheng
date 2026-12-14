@@ -40,8 +40,8 @@ local NODE_TEMPLATES = {
     { id = 11, kind = "bush",  name = "翠绿浆果", x = 0.6,  y = 3.2,  zone = "grove",  loot = { { "berry", 2 }, { "seed_carrot", 1 }, { "seed_potato", 1 } } },
     { id = 12, kind = "bush",  name = "蜜果花丛", x = -0.8, y = 6.2,  zone = "grove",  loot = { { "berry", 3 }, { "leaf", 2 } } },
     -- 北端高地遗迹宝箱台（2 个探险宝箱）
-    { id = 13, kind = "chest", name = "遗迹木箱", x = 0.8,  y = 8.0,  zone = "ruins",  loot = { { "coin", 18 }, { "metal", 2 }, { "glass", 1 } }, isChest = true },
-    { id = 14, kind = "chest", name = "船长秘藏", x = 2.8,  y = 8.4,  zone = "ruins",  loot = { { "coin", 24 }, { "chart_piece", 1 }, { "metal", 2 } }, isChest = true },
+    { id = 13, kind = "chest", name = "遗迹木箱", x = 0.8,  y = 8.0,  zone = "ruins",  loot = { { "coin", 18 }, { "metal", 2 }, { "deep_pearl", 1 } }, isChest = true },
+    { id = 14, kind = "chest", name = "船长秘藏", x = 2.8,  y = 8.4,  zone = "ruins",  loot = { { "coin", 24 }, { "chart_piece", 1 }, { "steam_core", 1 } }, isChest = true },
 }
 
 -- 岛内实体碰撞障碍物（淡水池塘、陡岩、遗迹石柱）
@@ -91,13 +91,20 @@ function Island.NearDock()
     return p.y <= -6.2 and math.abs(p.x) <= 2.6
 end
 
-function Island.EnsureNodes()
+function Island.EnsureNodes(id)
     local now = os.time()
+    local iid = id or Island.activeId or "near_1"
     local isl = State.data.island
-    if not isl.nodes or #isl.nodes < #NODE_TEMPLATES or (isl.resetAt or 0) <= now then
-        isl.nodes = {}
+    isl.byId = isl.byId or {}
+    -- 兼容旧档：将尚未按岛分桶的 nodes 迁移到近海椰林小岛
+    if iid == "near_1" and not isl.byId[iid] and isl.nodes and #isl.nodes >= #NODE_TEMPLATES and (isl.resetAt or 0) > now then
+        isl.byId[iid] = { nodes = isl.nodes, resetAt = isl.resetAt }
+    end
+    local bucket = isl.byId[iid]
+    if not bucket or not bucket.nodes or #bucket.nodes < #NODE_TEMPLATES or (bucket.resetAt or 0) <= now then
+        local nodes = {}
         for i, t in ipairs(NODE_TEMPLATES) do
-            isl.nodes[i] = {
+            nodes[i] = {
                 id = t.id or i,
                 kind = t.kind,
                 name = t.name,
@@ -108,13 +115,16 @@ function Island.EnsureNodes()
                 isChest = t.isChest == true,
             }
         end
-        isl.resetAt = now + 7200
+        bucket = { nodes = nodes, resetAt = now + 7200 }
+        isl.byId[iid] = bucket
     end
+    isl.nodes = bucket.nodes
+    isl.resetAt = bucket.resetAt
 end
 
 function Island.Enter(id)
-    Island.EnsureNodes()
     Island.activeId = id or "near_1"
+    Island.EnsureNodes(Island.activeId)
     State.data.island.discovered[Island.activeId] = true
     -- 总是出生在南岸泊船木栈桥上、面朝北面岛屿腹地，位置关系一目了然
     Island.player.x, Island.player.y = 0, -7.2
@@ -158,9 +168,14 @@ function Island.GatherNode(n)
     local bonus = (Island.activeId == "mid_1") and 2 or 1
     local granted = {}
     for _, it in ipairs(loot) do
-        local qty = (it[1] == "chart_piece") and it[2] or (it[2] * bonus)
+        local rare = (it[1] == "chart_piece" or it[1] == "steam_core" or it[1] == "deep_pearl")
+        local qty = rare and it[2] or (it[2] * bonus)
         State.AddItem(it[1], qty)
         granted[#granted + 1] = { it[1], qty }
+    end
+    if Island.activeId == "mid_1" and n.isChest then
+        State.AddItem("coral_alloy", 1)
+        granted[#granted + 1] = { "coral_alloy", 1 }
     end
     if n.isChest then
         for _, b in ipairs(Config.Builds) do
@@ -264,15 +279,77 @@ function Island.CompleteOrder(slotIdx)
     return true, tpl.coin
 end
 
+local function BuildDefName(id)
+    for _, b in ipairs(Config.Builds) do
+        if b.id == id then return b.name end
+    end
+    return id
+end
+
+function Island.CheckVehicleUpgrade(targetIdx)
+    local cur = State.data.raft.vehicle or 1
+    local v = Config.Vehicles[targetIdx]
+    if not v then return false, "invalid", "未知载具" end
+
+    local reqs = v.reqs or {}
+    local tilesHave = State.TileCount()
+    local tilesNeed = reqs.tiles or 0
+    local comfortHave = State.GetComfort()
+    local comfortNeed = reqs.comfort or 0
+    local fishHave = State.CodexFishCount()
+    local fishNeed = reqs.codexFish or 0
+    local facs = {}
+    local missingFac = nil
+    for _, rf in ipairs(reqs.facs or {}) do
+        local have = State.FacilityCount(rf[1])
+        local need = rf[2]
+        local bName = BuildDefName(rf[1])
+        facs[#facs + 1] = { id = rf[1], name = bName, have = have, need = need }
+        if (not missingFac) and have < need then
+            missingFac = { name = bName, have = have, need = need }
+        end
+    end
+    local info = {
+        tilesHave = tilesHave, tilesNeed = tilesNeed,
+        comfortHave = comfortHave, comfortNeed = comfortNeed,
+        fishHave = fishHave, fishNeed = fishNeed,
+        facs = facs,
+    }
+
+    if cur >= targetIdx then return false, "owned", "已拥有此船阶", info end
+    if targetIdx ~= cur + 1 then return false, "order", "请先升级前序船体", info end
+    if State.data.level < v.level then
+        return false, "level", string.format(Config.Text.needLevel, v.level), info
+    end
+    if tilesNeed > 0 and tilesHave < tilesNeed then
+        return false, "tiles", string.format("需扩建至%d格(%d/%d)", tilesNeed, tilesHave, tilesNeed), info
+    end
+    if comfortNeed > 0 and comfortHave < comfortNeed then
+        return false, "comfort", string.format("需舒适度%d(%d/%d)", comfortNeed, comfortHave, comfortNeed), info
+    end
+    if fishNeed > 0 and fishHave < fishNeed then
+        return false, "codex_fish", string.format("需解锁%d种鱼鉴", fishNeed), info
+    end
+    if missingFac then
+        return false, "facility", string.format("需先建 %s %d/%d", missingFac.name, missingFac.have, missingFac.need), info
+    end
+    if not State.HasCost(v.cost) then
+        return false, "cost", "缺少升阶稀缺材料", info
+    end
+    return true, "ok", "可融合升阶", info
+end
+
 function Island.UpgradeVehicle()
     local cur = State.data.raft.vehicle or 1
     local nxt = Config.Vehicles[cur + 1]
-    if not nxt then return false, "max" end
-    if State.data.level < nxt.level then return false, "level" end
-    if not State.HasCost(nxt.cost) then return false, "cost" end
+    if not nxt then return false, "max", "已达最高船阶" end
+    local ok, reason, detail = Island.CheckVehicleUpgrade(cur + 1)
+    if not ok then return false, reason, detail end
     State.SpendCost(nxt.cost)
     State.data.raft.vehicle = cur + 1
-    State.AddXP(80)
+    State.EnsureVesselHullTiles(cur + 1)
+    State.data.raft.activeDeck = nxt.decks or 1
+    State.AddXP(80 + cur * 40)
     State.Emit("raft")
     State.CheckQuest()
     return true, nxt

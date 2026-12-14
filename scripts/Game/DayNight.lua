@@ -4,11 +4,13 @@
 
 local Config = require("Game/Config")
 local State = require("Game/State")
+local Build = require("Game/Build")
 
 local DayNight = {}
 
 DayNight.lightningAlpha = 0
 local stormTimer_ = 6
+local stormWaveTimer_ = 8.0
 
 local function RollWeather(day)
     local pool = Config.WeatherWeights
@@ -91,6 +93,10 @@ function DayNight.Update(dt)
         dn.day = (dn.day or 1) + 1
         dn.weather = RollWeather(dn.day)
         State.Emit("weather", dn.weather, dn.day)
+        if dn.weather == "storm" then
+            stormWaveTimer_ = 8.0
+            State.Emit("stormWarn")
+        end
     end
     local newPhase = DayNight.GetPhase()
     if newPhase ~= prevPhase then
@@ -102,6 +108,13 @@ function DayNight.Update(dt)
             stormTimer_ = 7 + math.random() * 8
             DayNight.lightningAlpha = 180
         end
+        stormWaveTimer_ = stormWaveTimer_ - dt
+        if stormWaveTimer_ <= 0 then
+            stormWaveTimer_ = 8.0
+            Build.StormWaveHit()
+        end
+    elseif dn.weather == "sunny" or dn.weather == "cloudy" then
+        Build.HealTiles(dt)
     end
     if DayNight.lightningAlpha > 0 then
         DayNight.lightningAlpha = math.max(0, DayNight.lightningAlpha - dt * 360)

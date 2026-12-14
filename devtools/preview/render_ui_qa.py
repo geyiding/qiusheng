@@ -972,6 +972,71 @@ def main():
         all_clips.extend(clips)
     rt.execute("require('Game/World').LeaveDive('manual')")
 
+    # Vehicle visual progression showcases (Tier 6 Twin Yacht & Tier 8 Colossal 4-Deck Cruise Liner)
+    rt.execute("""
+    local State = require('Game/State')
+    local World = require('Game/World')
+    local Build = require('Game/Build')
+    World.mode = "ocean"
+    State.data.dayNight.time = 0.25
+    State.data.raft.vehicle = 6
+    State.EnsureVesselHullTiles(6)
+    State.SetActiveDeck(2)
+    World.cam.x = World.raft.x
+    World.cam.y = World.raft.y
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_vehicle_t6_390x844.png")
+    all_clips.extend(clips)
+
+    rt.execute("""
+    local State = require('Game/State')
+    local World = require('Game/World')
+    local Build = require('Game/Build')
+    State.AddXP(80000)
+    State.AddItem("wood", 120); State.AddItem("plank", 80); State.AddItem("metal", 80)
+    State.AddItem("cloth", 80); State.AddItem("leaf", 80); State.AddItem("rope", 80)
+    State.AddItem("stone", 40); State.AddItem("nail", 40); State.AddItem("clay", 40)
+    State.data.raft.vehicle = 8
+    State.EnsureVesselHullTiles(8)
+    Build.Place("bed", -1, -1, 0, 2)
+    Build.Place("stew_pot", 1, -1, 0, 2)
+    Build.Place("lantern", -1, 1, 0, 2)
+    Build.Place("parasol", -2, 1, 0, 3)
+    Build.Place("hammock", 2, 1, 0, 3)
+    Build.Place("planter", 0, -2, 0, 3)
+    State.SetActiveDeck(4)
+    World.cam.x = World.raft.x
+    World.cam.y = World.raft.y
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_vehicle_t8_4f_390x844.png"), (360, 667, "qa_vehicle_t8_4f_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+
+    rt.execute("""
+    require('Game/State').SetActiveDeck(3)
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_vehicle_t8_3f_390x844.png")
+    all_clips.extend(clips)
+
+    rt.execute("""
+    require('Game/State').SetActiveDeck(2)
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_vehicle_t8_2f_390x844.png")
+    all_clips.extend(clips)
+
+    rt.execute("""
+    require('Game/Hud').OpenBuildTarget("vehicle", 8)
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_build_vehicle_390x844.png"), (360, 667, "qa_build_vehicle_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+    rt.execute("require('Game/Hud').ClosePopup(); HandleUpdate('Update', require('stubs/engine_stub').EventData(0.016))")
+
     # Admin user runtime (authorized developer UID 366429660): persistent HUD entry + opened DevConsole
     art = lua54.LuaRuntime(unpack_returned_tuples=True)
     art.execute("""

@@ -55,6 +55,7 @@ function Fishing.Start(wx, wy, zone, nearReef)
     Fishing.state = "wait"
     Fishing.timer = 0
     Fishing.waitDur = math.max(1.5, (3.2 + math.random() * 2.5) * (1 - (rodLv - 1) * 0.15))
+    if State.GetEffects().hungry then Fishing.waitDur = Fishing.waitDur * 1.25 end
     Fishing.bobberX = wx
     Fishing.bobberY = wy
     Fishing.targetFish = PickFish(zone or "near", nearReef)
