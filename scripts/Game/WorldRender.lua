@@ -20,6 +20,7 @@
 
 local UI = require("urhox-libs/UI")
 local UIKit = require("Game/UIKit")
+local Icons = require("Game/Icons")
 local Config = require("Game/Config")
 local State = require("Game/State")
 local World = require("Game/World")
@@ -47,6 +48,30 @@ WR.canvas = nil               -- main 创建 PixelCanvas 成功后赋值；为 n
 WR.hint = nil                 -- 小岛徽标位置（画布像素），供 UI 层画距离文字
 WR.onTap = nil                -- 世界点击回调（点选木筏设施 / 建造点位 / 商人 / 岛屿 / 宝藏）
 WR.tapPulse = { gx = nil, gy = nil, t = 0 }
+WR.healVfxUntil = 0
+WR.catBubble = { kind = nil, untilT = 0 }
+
+function WR.TriggerHealVfx()
+    WR.healVfxUntil = (t_ or 0) + 1.9
+end
+
+function WR.TriggerCatBubble(kind)
+    WR.catBubble.kind = kind or "heart"
+    WR.catBubble.untilT = (t_ or 0) + 4.0
+end
+
+local function DrawPixelBubble(vg, cx, y, kind)
+    local bw, bh = 22, 16
+    local bx, by = floor(cx - bw * 0.5), floor(y - bh)
+    nvgBeginPath(vg)
+    nvgRoundedRect(vg, bx, by, bw, bh, 5)
+    nvgFillColor(vg, nvgRGBA(252, 242, 212, 238))
+    nvgFill(vg)
+    nvgStrokeColor(vg, nvgRGBA(94, 58, 34, 220))
+    nvgStrokeWidth(vg, 1.2)
+    nvgStroke(vg)
+    Icons.Draw(vg, kind, bx + 4, by + 2, 13, 13)
+end
 
 function WR.SetTapPulse(gx, gy)
     WR.tapPulse.gx = gx
@@ -241,17 +266,65 @@ local function Scaled(radii, k)
     return out
 end
 
+-- ---------------------------------------------------------------------------
+-- 天气联动辅助（晴天严格保持 0，雨/风暴共享风向与海况节奏）
+-- ---------------------------------------------------------------------------
+local function WeatherRainK()
+    local rk = DayNight.rainIntensity
+    if rk and rk > 0.001 then return min(1, rk) end
+    local w = State.data and State.data.dayNight and State.data.dayNight.weather
+    if w == "storm" then return 1.0 end
+    if w == "rain" then return 0.62 end
+    return 0
+end
+
+local function WeatherStormK()
+    local sk = DayNight.stormIntensity
+    if sk and sk > 0.001 then return min(1, sk) end
+    local w = State.data and State.data.dayNight and State.data.dayNight.weather
+    return (w == "storm") and 1.0 or 0
+end
+
+local function RainVelocity(stormK)
+    if stormK > 0.05 then
+        local g = 1.0 + 0.30 * sin(t_ * 1.25) + 0.16 * sin(t_ * 3.1 + 0.7)
+        local gust = 1.0 + (g - 1.0) * stormK
+        local vx = 92 + (255 * gust - 92) * stormK
+        local vy = 520 + (720 * (0.92 + 0.12 * gust) - 520) * stormK
+        return vx, vy
+    end
+    return 92 + sin(t_ * 0.9) * 16, 520
+end
+
+local function RaftBob()
+    local rk, sk = WeatherRainK(), WeatherStormK()
+    if rk <= 0.005 then
+        return floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    elseif sk > 0.2 then
+        local base = floor(sin(t_ * 2.0) * 1.6 + 0.5)
+        local rough = floor(sin(t_ * 2.9) * 2.4 + cos(t_ * 4.7) * 0.9 + 0.5)
+        return floor(base + (rough - base) * sk + 0.5)
+    end
+    return floor(sin(t_ * 1.4 + 0.4 * rk) * (1.2 + 0.4 * rk) + 0.5)
+end
+
 -- ===========================================================================
 -- 1. 海面：底色 + 远处压暗 + 深浅水斑
 -- ===========================================================================
 local DEPTH_CELL = Config.World.depthCell
 
 local function DrawOcean(vg)
-    Rect(vg, 0, 0, cw_, ch_, P.sea)
+    local bId = World.GetBiome and World.GetBiome() or "calm"
+    local zDef = Config.World and Config.World.zones and Config.World.zones[bId]
+    local cSea = (zDef and zDef.sea) or P.sea
+    local cDeep = (zDef and zDef.seaDeep) or P.seaDeep
+    local cLight = (zDef and zDef.seaLight) or P.seaLight
+
+    Rect(vg, 0, 0, cw_, ch_, cSea)
     -- 远处（画面上方）略深，拉开纵深
     nvgBeginPath(vg)
     nvgRect(vg, 0, 0, cw_, floor(ch_ * 0.45))
-    nvgFillPaint(vg, nvgLinearGradient(vg, 0, 0, 0, ch_ * 0.45, RGBA(P.seaDeep, 110), RGBA(P.seaDeep, 0)))
+    nvgFillPaint(vg, nvgLinearGradient(vg, 0, 0, 0, ch_ * 0.45, RGBA(cDeep, 118), RGBA(cDeep, 0)))
     nvgFill(vg)
     local cell = DEPTH_CELL * 0.6
     local l, r, b, tp = World.VisibleBounds(cell)
@@ -262,9 +335,145 @@ local function DrawOcean(vg)
             local rr = (2.0 + h3 * 2.6) * ppm_
             local br = 0.8 + 0.2 * sin(t_ * 0.25 + h1 * 9)
             if h3 < 0.55 then
-                Glow(vg, sx, sy, rr * 0.15, rr, P.seaDeep, 96 * br)
+                Glow(vg, sx, sy, rr * 0.15, rr, cDeep, 96 * br)
             else
-                Glow(vg, sx, sy, rr * 0.1, rr, P.seaLight, 70 * br)
+                Glow(vg, sx, sy, rr * 0.1, rr, cLight, 70 * br)
+            end
+        end
+    end
+    -- 极光海区/寒潮极光季：夜空水面折射梦幻极光带
+    if DayNight.IsAurora and DayNight.IsAurora() then
+        for i = 1, 3 do
+            local ay = floor(ch_ * (0.06 + i * 0.055) + sin(t_ * 0.8 + i) * 6)
+            local ax = floor(cw_ * 0.5 + cos(t_ * 0.4 + i * 1.3) * cw_ * 0.18)
+            local colA = (i % 2 == 1) and { 72, 238, 178 } or { 156, 116, 244 }
+            Glow(vg, ax, ay, cw_ * 0.12, cw_ * 0.52, colA, 46)
+        end
+    end
+    -- 生态微粒（火山火星 / 冰原飘雪 / 迷雾海孢，全合批 O(1) DrawCall）
+    if bId == "volcano" or bId == "glacier" or bId == "kelp" then
+        rbReset(2)
+        for i = 1, 14 do
+            local px = floor(((Hash(i, 91, 1) * cw_ + t_ * (bId == "glacier" and 18 or 12) * (i % 2 == 0 and 1 or -0.6)) % cw_))
+            local dirY = (bId == "volcano") and -22 or 18
+            local py = floor(((Hash(i, 92, 2) * ch_ + t_ * dirY) % ch_))
+            rbAdd((i % 2) + 1, px, py, (bId == "glacier") and 2 or 1, 2)
+        end
+        if bId == "volcano" then
+            rbFlush(vg, 2, { nvgRGBA(255, 142, 48, 210), nvgRGBA(255, 224, 96, 220) })
+        elseif bId == "glacier" then
+            rbFlush(vg, 2, { nvgRGBA(236, 248, 255, 215), nvgRGBA(168, 228, 255, 185) })
+        else
+            rbFlush(vg, 2, { nvgRGBA(118, 238, 188, 145), nvgRGBA(178, 255, 212, 110) })
+        end
+    end
+    local rainK = WeatherRainK()
+    if rainK > 0.005 then
+        local stormK = WeatherStormK()
+        Rect(vg, 0, 0, cw_, ch_, { 14, 48, 88 }, floor(42 * rainK + 38 * stormK))
+    end
+end
+
+local function DrawCurrents(vg)
+    rbReset(1)
+    local l, r, b, tp = World.VisibleBounds(24)
+    for idx, c in ipairs(Config.World.currents or {}) do
+        local minX, maxX = min(c.x1, c.x2) - c.width, max(c.x1, c.x2) + c.width
+        local minY, maxY = min(c.y1, c.y2) - c.width, max(c.y1, c.y2) + c.width
+        if not (maxX < l or minX > r or maxY < b or minY > tp) then
+            local vx, vy = c.x2 - c.x1, c.y2 - c.y1
+            local segLen = sqrt(vx * vx + vy * vy)
+            local steps = max(2, floor(segLen / 18))
+            local shift = (t_ * 0.45) % 1
+            for s = 0, steps - 1 do
+                local u = (s + shift) / steps
+                local wx = c.x1 + vx * u
+                local wy = c.y1 + vy * u
+                if wx >= l and wx <= r and wy >= b and wy <= tp then
+                    local sx, sy = World.ToScreen(wx, wy)
+                    if OnScreen(sx, sy, 28) then
+                        rbAdd(1, sx - 5, sy - 1, 10, 2)
+                        rbAdd(1, sx - 2, sy - 4, 4, 2)
+                    end
+                end
+            end
+        end
+    end
+    rbFlush(vg, 1, { nvgRGBA(184, 244, 255, 155) })
+end
+
+local function DrawLighthousesAndEncounters(vg)
+    local d = State.data and State.data.world or {}
+    local litMap = d.lighthouses or {}
+    for _, lh in ipairs(Config.World.lighthouses or {}) do
+        local sx, sy = World.ToScreen(lh.x, lh.y)
+        if OnScreen(sx, sy, 90) then
+            local isLit = litMap[lh.id] == true
+            local sz = floor(3.6 * ppm_ + 0.5)
+            if isLit then
+                Glow(vg, sx, sy - floor(sz * 0.25), sz * 0.25, sz * 1.15, { 255, 224, 118 }, 155)
+            end
+            UIKit.Draw(vg, isLit and "sea_lighthouse_on" or "sea_lighthouse_off", sx - floor(sz * 0.5), sy - floor(sz * 0.6), sz, sz, 1)
+        end
+    end
+    local enc = World.encounters or {}
+    for _, wp in ipairs(enc.whirlpools or {}) do
+        local sx, sy = World.ToScreen(wp.x, wp.y)
+        if OnScreen(sx, sy, 90) then
+            local sz = floor(3.4 * ppm_ + 0.5)
+            UIKit.Draw(vg, "sea_whirlpool", sx - floor(sz * 0.5), sy - floor(sz * 0.5), sz, sz, 0.92)
+            UIKit.DrawSpriteFrame(vg, "vfx_whirl", sx - floor(sz * 0.45), sy - floor(sz * 0.35), floor(sz * 0.9), floor(sz * 0.6), t_, 0.65)
+        end
+    end
+    for _, gy in ipairs(enc.geysers or {}) do
+        local sx, sy = World.ToScreen(gy.x, gy.y)
+        if OnScreen(sx, sy, 80) then
+            local sz = floor(2.8 * ppm_ + 0.5)
+            UIKit.Draw(vg, "sea_geyser", sx - floor(sz * 0.5), sy - floor(sz * 0.5), sz, sz, 1)
+            if gy.erupt then
+                UIKit.DrawSpriteFrame(vg, "vfx_lava", sx - floor(sz * 0.45), sy - floor(sz * 0.9), floor(sz * 0.9), floor(sz * 1.1), t_, 0.92)
+            elseif gy.cool and (gy.cd or 0) <= 0 then
+                StrokeEll(vg, sx, sy, sz * 0.48, sz * 0.32, P.gold, 210)
+            end
+        end
+    end
+    for _, ib in ipairs(enc.icebergs or {}) do
+        local sx, sy = World.ToScreen(ib.x, ib.y)
+        if OnScreen(sx, sy, 85) then
+            local sz = floor(3.0 * ppm_ + 0.5)
+            UIKit.Draw(vg, "sea_iceberg", sx - floor(sz * 0.5), sy - floor(sz * 0.52), sz, sz, (ib.cd or 0) > 0 and 0.65 or 1)
+        end
+    end
+    if enc.whale then
+        local w = enc.whale
+        local sx, sy = World.ToScreen(w.x, w.y)
+        if OnScreen(sx, sy, 95) then
+            local sz = floor(3.6 * ppm_ + 0.5)
+            UIKit.Draw(vg, "sea_whale", sx - floor(sz * 0.5), sy - floor(sz * 0.5), sz, sz, 1)
+        end
+        if w.lootSpot then
+            local lx, ly = World.ToScreen(w.lootSpot.x, w.lootSpot.y)
+            if OnScreen(lx, ly, 45) then
+                StrokeEll(vg, lx, ly, 12, 8, P.gold, 220)
+                Icons.Draw(vg, "ambergris", lx - 10, ly - 10, 20, 20)
+            end
+        end
+    end
+    if enc.ghost then
+        local sx, sy = World.ToScreen(enc.ghost.x, enc.ghost.y)
+        if OnScreen(sx, sy, 95) then
+            local sz = floor(3.4 * ppm_ + 0.5)
+            Glow(vg, sx, sy, sz * 0.2, sz * 0.9, { 92, 242, 218 }, 125)
+            UIKit.Draw(vg, "sea_ghost_ship", sx - floor(sz * 0.5), sy - floor(sz * 0.55), sz, sz, 0.95)
+        end
+    end
+    for _, kz in ipairs(enc.krakens or {}) do
+        if (World.time or 0) >= (kz.cdUntil or 0) then
+            local sx, sy = World.ToScreen(kz.x, kz.y)
+            if OnScreen(sx, sy, 95) then
+                local sz = floor(3.8 * ppm_ + 0.5)
+                StrokeEll(vg, sx, sy, sz * 0.52, sz * 0.36, { 236, 72, 76 }, 185)
+                UIKit.Draw(vg, "sea_kraken", sx - floor(sz * 0.5), sy - floor(sz * 0.55), sz, sz, 1)
             end
         end
     end
@@ -408,89 +617,33 @@ local function OnIsland(wx, wy)
 end
 
 local function DrawIsland(vg)
-    local sx, sy = World.ToScreen(ISL.x, ISL.y)
-    local R = ISL.radius * ppm_
-    if not OnScreen(sx, sy, R * 1.8) then return end
-    Glow(vg, sx, sy, R * 0.9, R * 1.9, P.shallow, 200)
-    Poly(vg, sx, sy, ISL_SHALLOW, ppm_, 0, 0, P.shallow, 210)
-    Poly(vg, sx, sy, ISL_SHALLOW, ppm_ * 0.9, -2, -2, P.shallowHi, 120)
-    -- 浅滩里的珊瑚与沙纹
-    rbReset(3)
-    for i = 1, 40 do
-        local a = Hash(i, 5, 51) * TAU
-        local d = (1.05 + Hash(i, 6, 52) * 0.22) * ISL.radius * ppm_
-        local x, y = sx + cos(a) * d, sy + sin(a) * d
-        local kind = i % 3 + 1
-        rbAdd(kind, x, y, 2, 2)
-        rbAdd(kind, x + 1, y - 1, 1, 1)
-    end
-    rbFlush(vg, 3, { RGBA(P.coral), RGBA(P.coral2), RGBA(P.shallowHi) })
-    Surf(vg, sx, sy, ISL_SAND, ppm_, 245, 3, 6)
-    Surf(vg, sx, sy, ISL_SAND, ppm_, 160, 9, 9, 6)
-    -- 沙滩：湿沙 → 干沙 → 左上受光
-    Poly(vg, sx, sy, ISL_SAND, ppm_, 0, 0, P.sandWet)
-    Poly(vg, sx, sy, ISL_SAND, ppm_ * 0.94, -1, -1, P.sand)
-    Poly(vg, sx, sy, ISL_SAND, ppm_ * 0.72, -4, -5, P.sandHi, 130)
-    -- 草地
-    Poly(vg, sx, sy, ISL_GRASS, ppm_, 1, 2, P.sandWet)
-    Poly(vg, sx, sy, ISL_GRASS, ppm_, 0, 0, P.grassDark)
-    Poly(vg, sx, sy, ISL_GRASS, ppm_ * 0.9, -1, -1, P.grass)
-    Poly(vg, sx, sy, ISL_GRASS, ppm_ * 0.55, -3, -4, P.grassHi, 150)
-    -- 沙粒 / 草簇 / 小花 / 贝壳 / 海星（像素点纹理，打破大色块）
-    rbReset(7)
-    local Rm = ISL.radius * ppm_
-    for i = 1, 260 do
-        local a = Hash(i, 7, 53) * TAU
-        local f = Hash(i, 8, 54)
-        local d = (0.62 + f * 0.32) * Rm
-        local x, y = sx + cos(a) * d, sy + sin(a) * d
-        if OnScreen(x, y, 2) then rbAdd((i % 3 == 0) and 2 or 1, x, y, (i % 5 == 0) and 2 or 1, 1) end
-    end
-    for i = 1, 150 do
-        local a = Hash(i, 11, 57) * TAU
-        local d = sqrt(Hash(i, 12, 58)) * 0.5 * Rm
-        local x, y = sx + cos(a) * d, sy + sin(a) * d
-        if OnScreen(x, y, 4) then
-            rbAdd(3, x, y, 3, 1)
-            rbAdd(3, x + 1, y - 1, 1, 1)
-            rbAdd(4, x + 1, y - 2, 1, 1)
-        end
-        if i % 9 == 0 then rbAdd(5, x + 4, y - 1, 2, 2) end
-    end
-    for i = 1, 18 do
-        local a = Hash(i, 9, 55) * TAU
-        local d = (0.7 + Hash(i, 10, 56) * 0.22) * Rm
-        local x, y = sx + cos(a) * d, sy + sin(a) * d
-        if i % 4 == 0 then
-            rbAdd(6, x - 1, y, 3, 1)
-            rbAdd(6, x, y - 1, 1, 3)
-        else
-            rbAdd(7, x, y, 2, 1)
+    local isls = Config.World.islands or { ISL }
+    for _, I in ipairs(isls) do
+        local sx, sy = World.ToScreen(I.x, I.y)
+        local R = (I.radius or 10) * ppm_
+        if OnScreen(sx, sy, R * 1.9) then
+            Glow(vg, sx, sy, R * 0.85, R * 1.65, P.shallow, 160 + floor(25 * sin(t_ * 2.0)))
+            local sz = floor(R * 2.45 + 0.5)
+            local drawn = I.sprite and UIKit.Draw(vg, I.sprite, sx - floor(sz * 0.5), sy - floor(sz * 0.52), sz, sz, 1)
+            if not drawn then
+                Poly(vg, sx, sy, ISL_SHALLOW, ppm_, 0, 0, P.shallow, 210)
+                Poly(vg, sx, sy, ISL_SAND, ppm_, 0, 0, P.sand)
+                Poly(vg, sx, sy, ISL_GRASS, ppm_, 0, 0, P.grass)
+            end
         end
     end
-    rbFlush(vg, 7, {
-        RGBA(P.sandWet, 150), RGBA(P.sandHi, 220), RGBA(P.grassDark), RGBA(P.grassHi),
-        RGBA(P.foam), RGBA(P.coral), RGBA(P.foam, 230),
-    })
-    -- 灌木丛（圆鼓鼓的三层小团，带果子）
-    for i = 1, 9 do
-        local a = Hash(i, 14, 59) * TAU
-        local d = (0.15 + Hash(i, 15, 60) * 0.3) * Rm
-        local x, y = floor(sx + cos(a) * d), floor(sy + sin(a) * d)
-        local r = 4 + floor(Hash(i, 16, 61) * 4)
-        Ell(vg, x + 2, y + 3, r + 1, r * 0.6, P.grassDark, 200)
-        Ell(vg, x, y, r + 1, r, P.outline)
-        Ell(vg, x, y, r, r - 1, P.leafDark)
-        Ell(vg, x - 1, y - 1, r - 2, r - 3, P.grass)
-        Rect(vg, x - floor(r * 0.5), y - floor(r * 0.6), 2, 1, P.grassHi)
-        if i % 3 == 0 then
-            Rect(vg, x + 1, y, 1, 1, P.coral)
-            Rect(vg, x - 2, y + 2, 1, 1, P.coral)
+    local trs = State.data and State.data.world and State.data.world.treasures
+    if trs then
+        for _, tr in ipairs(trs) do
+            if not tr.found then
+                local tx, ty = World.ToScreen(tr.x, tr.y)
+                if OnScreen(tx, ty, 36) then
+                    local pulse = 1 + 0.16 * sin(t_ * 4.5)
+                    StrokeEll(vg, tx, ty, 11 * pulse, 7 * pulse, P.gold, 215)
+                    Icons.Draw(vg, "map_x", tx - 11, ty - 11, 22, 22)
+                end
+            end
         end
-    end
-    for i, p in ipairs(PALMS) do
-        local bx, by = World.ToScreen(ISL.x + p[1], ISL.y + p[2])
-        if OnScreen(bx, by - p[3] * hk_ * 0.5, p[3] * hk_ + 2 * ppm_) then Palm(vg, bx, by, p[3], p[4], i) end
     end
 end
 
@@ -500,19 +653,22 @@ end
 local WAVE_CELL = Config.World.waveCell
 
 local function DrawWaterMarks(vg)
+    local rainK, stormK = WeatherRainK(), WeatherStormK()
     rbReset(6)
     local l, r, b, tp = World.VisibleBounds(1)
     local wc = WAVE_CELL
-    local drift = t_ * 3.2
+    local drift = t_ * 3.2 * (1 + 0.55 * rainK + 1.15 * stormK)
+    local wThresh = 0.62 + 0.10 * rainK + 0.12 * stormK
+    local lenMul = 1.0 + 0.38 * stormK
     for gx = floor(l / wc), floor(r / wc) do
         for gy = floor(b / wc), floor(tp / wc) do
             local h1 = Hash(gx, gy, 61)
-            if h1 < 0.62 then
+            if h1 < wThresh then
                 local h2, h3, h4 = Hash(gx, gy, 62), Hash(gx, gy, 63), Hash(gx, gy, 64)
-                local phase = (t_ * (0.20 + h4 * 0.16) + h3) % 1
+                local phase = (t_ * (0.20 + 0.08 * rainK + h4 * 0.16) + h3) % 1
                 if phase < 0.72 then
                     local a = sin(pi * phase / 0.72)
-                    local len = floor((3 + h4 * 6) * (0.55 + 0.45 * a) + 0.5)
+                    local len = floor((3 + h4 * 6) * lenMul * (0.55 + 0.45 * a) + 0.5)
                     local wx, wy = (gx + h2 * 0.8) * wc, (gy + h3 * 0.8) * wc
                     if OnIsland(wx, wy) then goto continue end
                     local sx, sy = World.ToScreen(wx, wy)
@@ -529,46 +685,52 @@ local function DrawWaterMarks(vg)
         RGBA(P.crest, 60), RGBA(P.crest, 120), RGBA(P.crest, 190),
         RGBA(P.seaDeep, 70), RGBA(P.seaDeep, 120), RGBA(P.seaDeep, 170),
     })
-    -- 十字波光
-    rbReset(2)
-    local gc = wc * 1.6
-    for gx = floor(l / gc), floor(r / gc) do
-        for gy = floor(b / gc), floor(tp / gc) do
-            if Hash(gx, gy, 71) < 0.36 then
-                local s = (t_ * 0.55 + Hash(gx, gy, 72)) % 1
-                if s < 0.2 then
-                    local k = sin(pi * s / 0.2)
-                    local wx, wy = (gx + Hash(gx, gy, 73)) * gc, (gy + Hash(gx, gy, 74)) * gc
-                    if OnIsland(wx, wy) then k = -1 end
-                    local x, y = World.ToScreen(wx, wy)
-                    if k >= 0 then
-                        rbAdd(2, x, y, 1, 1)
-                        rbAdd(1, x - 1, y, 1, 1); rbAdd(1, x + 1, y, 1, 1)
-                        rbAdd(1, x, y - 1, 1, 1); rbAdd(1, x, y + 1, 1, 1)
-                        if k > 0.65 then rbAdd(1, x - 2, y, 1, 1); rbAdd(1, x + 2, y, 1, 1) end
+    -- 十字波光（雨/风暴天压暗消退，避免阴雨天出现阳光闪烁）
+    if rainK < 0.45 then
+        local spMul = 1 - rainK * 2.1
+        rbReset(2)
+        local gc = wc * 1.6
+        for gx = floor(l / gc), floor(r / gc) do
+            for gy = floor(b / gc), floor(tp / gc) do
+                if Hash(gx, gy, 71) < 0.36 then
+                    local s = (t_ * 0.55 + Hash(gx, gy, 72)) % 1
+                    if s < 0.2 then
+                        local k = sin(pi * s / 0.2)
+                        local wx, wy = (gx + Hash(gx, gy, 73)) * gc, (gy + Hash(gx, gy, 74)) * gc
+                        if OnIsland(wx, wy) then k = -1 end
+                        local x, y = World.ToScreen(wx, wy)
+                        if k >= 0 then
+                            rbAdd(2, x, y, 1, 1)
+                            rbAdd(1, x - 1, y, 1, 1); rbAdd(1, x + 1, y, 1, 1)
+                            rbAdd(1, x, y - 1, 1, 1); rbAdd(1, x, y + 1, 1, 1)
+                            if k > 0.65 then rbAdd(1, x - 2, y, 1, 1); rbAdd(1, x + 2, y, 1, 1) end
+                        end
                     end
                 end
             end
         end
+        rbFlush(vg, 2, { RGBA(P.sparkleWarm, floor(150 * spMul)), RGBA(P.sparkle, floor(245 * spMul)) })
     end
-    rbFlush(vg, 2, { RGBA(P.sparkleWarm, 150), RGBA(P.sparkle, 245) })
-    -- 随洋流漂动的碎泡沫（让静止画面也有“水在流”的感觉）
+    -- 随洋流漂动的碎泡沫（风暴天拉长风卷碎沫）
     rbReset(1)
     local fc = 1.7
     local cur = Config.Debris.current
-    local ox, oy = (cur.x * t_) % fc, (cur.y * t_) % fc
+    local cMul = 1 + 0.6 * stormK
+    local ox, oy = (cur.x * cMul * t_) % fc, (cur.y * cMul * t_) % fc
+    local fThresh = 0.3 + 0.18 * stormK
     for gx = floor((l - ox) / fc), floor((r - ox) / fc) do
         for gy = floor((b - oy) / fc), floor((tp - oy) / fc) do
-            if Hash(gx, gy, 75) < 0.3 then
+            if Hash(gx, gy, 75) < fThresh then
                 local wx, wy = (gx + Hash(gx, gy, 76)) * fc + ox, (gy + Hash(gx, gy, 77)) * fc + oy
                 if not OnIsland(wx, wy) then
                     local x, y = World.ToScreen(wx, wy)
-                    rbAdd(1, x, y, (Hash(gx, gy, 78) < 0.4) and 2 or 1, 1)
+                    local wLen = (Hash(gx, gy, 78) < 0.4) and (2 + floor(2 * stormK)) or (1 + floor(stormK))
+                    rbAdd(1, x, y, wLen, 1)
                 end
             end
         end
     end
-    rbFlush(vg, 1, { RGBA(P.crest, 80) })
+    rbFlush(vg, 1, { RGBA(P.crest, 80 + floor(45 * stormK)) })
 end
 
 -- ===========================================================================
@@ -1017,6 +1179,25 @@ local function DrawHeroine(vg, cx, by, view, dir, pose)
         Sprites.Draw(vg, "arm_down", rx, y0 + 16, true)
         hx, hy = rx + 2, y0 + 21
     end
+
+    -- 角色冷热/不适/回血 Pixelfx 动画特效 + 像素气泡
+    local eff = State.GetEffects()
+    if eff.hot then
+        UIKit.DrawSpriteFrame(vg, "vfx_hot", t_, cx - 22, y0 - 4, 44, 48, 0.85)
+        DrawPixelBubble(vg, cx, y0 - 6, "status_hot")
+    elseif eff.cold then
+        UIKit.DrawSpriteFrame(vg, "vfx_cold", t_, cx - 22, y0 - 2, 44, 40, 0.85)
+        DrawPixelBubble(vg, cx, y0 - 6, "status_cold")
+    elseif eff.sick then
+        UIKit.DrawSpriteFrame(vg, "vfx_sick", t_, cx - 22, y0 - 2, 44, 40, 0.85)
+        DrawPixelBubble(vg, cx, y0 - 6, "status_sick")
+    elseif eff.soaked then
+        DrawPixelBubble(vg, cx, y0 - 6, "status_wet")
+    end
+    if (WR.healVfxUntil or 0) > t_ then
+        local elapsed = 1.9 - (WR.healVfxUntil - t_)
+        UIKit.DrawSpriteFrame(vg, "vfx_heal", elapsed, cx - 24, y0 - 16, 48, 62, 0.95)
+    end
     return hx, hy
 end
 
@@ -1037,16 +1218,22 @@ local function DrawCat(vg, cx, by)
     rbFlush(vg, 3, { RGBA(P.outline), RGBA(P.cat), RGBA(P.catStripe) })
     local blink = ((t_ * 0.35) % 1) < 0.05
     Sprites.DrawFeet(vg, blink and "cat_blink" or "cat", cx, by, false)
-    -- 打盹的 z
-    local zk = (t_ * 0.4) % 1
-    if zk < 0.8 then
-        local zx, zy = cx - 5 - floor(zk * 4), by - 16 - floor(zk * 10)
-        local a = 230 * (1 - zk / 0.8)
-        rbReset(1)
-        rbAdd(1, zx, zy, 3, 1)
-        rbAdd(1, zx + 1, zy + 1, 1, 1)
-        rbAdd(1, zx, zy + 2, 3, 1)
-        rbFlush(vg, 1, { RGBA(P.foam, a) })
+    -- 打盹的 z 或猫咪警戒/投喂像素气泡
+    if State.data and State.data.cat and State.data.cat.alert then
+        DrawPixelBubble(vg, cx, by - 19, "spear")
+    elseif (WR.catBubble.untilT or 0) > t_ and WR.catBubble.kind then
+        DrawPixelBubble(vg, cx, by - 19, WR.catBubble.kind)
+    else
+        local zk = (t_ * 0.4) % 1
+        if zk < 0.8 then
+            local zx, zy = cx - 5 - floor(zk * 4), by - 16 - floor(zk * 10)
+            local a = 230 * (1 - zk / 0.8)
+            rbReset(1)
+            rbAdd(1, zx, zy, 3, 1)
+            rbAdd(1, zx + 1, zy + 1, 1, 1)
+            rbAdd(1, zx, zy + 2, 3, 1)
+            rbFlush(vg, 1, { RGBA(P.foam, a) })
+        end
     end
 end
 
@@ -1207,6 +1394,26 @@ local CUTAWAY_DECK_SPRITES = {
     [3] = "deck_3f_pool",
 }
 
+local function OnRaftOrDeck(wx, wy)
+    if World.mode ~= "ocean" then return false end
+    local r = World.raft
+    local lx, ly = wx - r.x, wy - r.y
+    local gs = Config.Raft.gridSize
+    local gx, gy = floor(lx / gs + 0.5), floor(ly / gs + 0.5)
+    if Build.HasTile(gx, gy) then return true end
+    local vTier = math.max(1, math.min(#Config.Vehicles, (State.data and State.data.raft and State.data.raft.vehicle) or 1))
+    if vTier >= 2 then
+        local sp = VEHICLE_SPECS[vTier]
+        if sp then
+            local hrX = sp.w * 0.46
+            local hrY = sp.w * sp.aspect * 0.46
+            local dy = ly - sp.yBias
+            if (lx * lx) / (hrX * hrX) + (dy * dy) / (hrY * hrY) <= 1.0 then return true end
+        end
+    end
+    return false
+end
+
 local function DrawSteamPlume(vg, sx, topY, seedOff, boosted)
     local hMax = boosted and 30 or 22
     local rBase = boosted and 5.0 or 4.2
@@ -1351,7 +1558,7 @@ end
 local function DrawRaft(vg)
     local vTier = math.max(1, math.min(#Config.Vehicles, State.data.raft.vehicle or 1))
     local r = World.raft
-    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local bob = RaftBob()
     local sx, sy = World.ToScreen(r.x, r.y)
     local side = max(2, floor(0.14 * hk_ + 0.5))
 
@@ -1500,7 +1707,7 @@ local function DrawExtraTiles(vg)
     if State.ActiveDeck() > 1 then return end
     local r = World.raft
     local vTier = math.max(1, math.min(#Config.Vehicles, State.data.raft.vehicle or 1))
-    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local bob = RaftBob()
     local cell = floor(Config.Raft.gridSize * ppm_ + 0.5)
     local half = floor(cell * 0.5)
     local hasExtra = false
@@ -1610,9 +1817,7 @@ local function DrawFacilityEffectOverlay(vg, f, sx, sy, s, hs)
         if id == "grill" or id == "smelter" or id == "stew_pot" then
             local fl = 0.7 + 0.3 * sin(t_ * 14 + f.gx)
             Glow(vg, sx, sy - 4, 2, 16, P.flame, 110 * fl)
-            local sySmoke = sy - 14 - floor((t_ * 10) % 7)
-            Rect(vg, sx - 1, sySmoke, 2, 2, P.foam, 130)
-            Rect(vg, sx + 2, sySmoke - 3, 2, 2, P.foam, 85)
+            UIKit.DrawSpriteFrame(vg, "vfx_campfire", t_, sx - floor(s * 0.38), sy - floor(s * 0.66), floor(s * 0.76), floor(s * 0.76), 0.90)
         elseif id == "purifier" or id == "rain_catcher" then
             local dy = floor((t_ * 8) % 6)
             Rect(vg, sx - 3, sy - 11 - dy, 2, 2, P.shallowHi, 180)
@@ -1650,7 +1855,7 @@ end
 
 local function DrawBuiltFacilities(vg)
     local r = World.raft
-    local bob = floor(sin(t_ * 1.4) * 1.2 + 0.5)
+    local bob = RaftBob()
     local curD = State.ActiveDeck()
     local n = 0
     for _, f in pairs(State.data.raft.facilities) do
@@ -1720,11 +1925,22 @@ end
 local function DrawBuildGhost(vg)
     if not Build.mode.active then return end
     local r = World.raft
-    local lx, ly = Build.GridToLocal(Build.mode.gx, Build.mode.gy)
-    local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
     local cell = floor(Config.Raft.gridSize * ppm_ + 0.5)
     local half = floor(cell * 0.5)
-    local ok = Build.CanPlace(Build.mode.buildId, Build.mode.gx, Build.mode.gy)
+    local dk = State.ActiveDeck()
+    local rx, ry = Build.DeckBounds(dk)
+    for gy = -ry, ry do
+        for gx = -rx, rx do
+            if Build.CanPlace(Build.mode.buildId, gx, gy, dk) then
+                local vlx, vly = Build.GridToLocal(gx, gy)
+                local vsx, vsy = World.ToScreen(r.x + vlx, r.y + vly)
+                Rect(vg, vsx - half + 2, vsy - half + 2, cell - 4, cell - 4, P.grassHi, 55)
+            end
+        end
+    end
+    local lx, ly = Build.GridToLocal(Build.mode.gx, Build.mode.gy)
+    local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
+    local ok = Build.CanPlace(Build.mode.buildId, Build.mode.gx, Build.mode.gy, dk)
     local col = ok and P.grassHi or P.stripe
     Rect(vg, sx - half, sy - half, cell, cell, col, 115)
     nvgBeginPath(vg)
@@ -1814,43 +2030,449 @@ local function DrawMerchantBoat(vg)
     end
 end
 
-local function DrawDayNightWeather(vg)
+local RIP_B, RIP_N = { {}, {}, {}, {} }, { 0, 0, 0, 0 }
+local function ripReset()
+    for i = 1, 4 do RIP_N[i] = 0 end
+end
+local function ripAdd(i, x, y, rx, ry)
+    local n = RIP_N[i] + 4
+    local d = RIP_B[i]
+    d[n - 3], d[n - 2], d[n - 1], d[n] = floor(x + 0.5), floor(y + 0.5), max(0.6, rx), max(0.6, ry)
+    RIP_N[i] = n
+end
+local function ripFlush(vg, colors)
+    nvgStrokeWidth(vg, 1)
+    for i = 1, 4 do
+        local n = RIP_N[i]
+        if n > 0 and colors[i] then
+            local d = RIP_B[i]
+            nvgBeginPath(vg)
+            for j = 1, n, 4 do nvgEllipse(vg, d[j], d[j + 1], d[j + 2], d[j + 3]) end
+            nvgStrokeColor(vg, colors[i])
+            nvgStroke(vg)
+        end
+    end
+end
+
+local ISL_SPLASH_R2 = (Island.RADIUS * 0.94) ^ 2
+local function SkipSeaImpact(wx, wy, inIslandScene)
+    if inIslandScene then
+        return (wx * wx + wy * wy) < ISL_SPLASH_R2
+    end
+    return OnIsland(wx, wy) or OnRaftOrDeck(wx, wy)
+end
+
+-- ===========================================================================
+-- 9c. 世界锁定海面雨点水花与同心双环波纹（紧贴水面，压在漂流物与木筏之下）
+-- ===========================================================================
+local function DrawRainOceanSurface(vg, inIslandScene)
+    local rainK = WeatherRainK()
+    if rainK <= 0.01 then return end
+    local stormK = WeatherStormK()
+    local l, r, b, tp = World.VisibleBounds(2)
+
+    -- 1) 背景细密水面雨点（万点起泡碎水花，pure rbAdd 3 桶合批）
+    local pcell = 1.05 - 0.27 * stormK
+    local pChance = 0.58 * min(1, rainK / 0.58) + 0.27 * stormK
+    rbReset(3)
+    for gx = floor(l / pcell), floor(r / pcell) do
+        for gy = floor(b / pcell), floor(tp / pcell) do
+            if Hash(gx, gy, 400) < pChance then
+                local Tp = 0.42 + Hash(gx, gy, 401) * 0.34 - 0.08 * stormK
+                local raw = t_ / Tp + Hash(gx, gy, 402)
+                local cyc = floor(raw)
+                local u = raw - cyc
+                if u < 0.54 then
+                    local wx = (gx + 0.08 + 0.84 * Hash(gx, gy, cyc * 3 + 403)) * pcell
+                    local wy = (gy + 0.08 + 0.84 * Hash(gx, gy, cyc * 3 + 404)) * pcell
+                    if not SkipSeaImpact(wx, wy, inIslandScene) then
+                        local sx, sy = World.ToScreen(wx, wy)
+                        if OnScreen(sx, sy, 12) then
+                            local q = u / 0.54
+                            if q < 0.38 then
+                                local hop = floor(4 * q * (1 - q) * (3 + 2 * stormK) + 0.5)
+                                rbAdd(1, sx, sy, (q < 0.2) and 2 or 1, 1)
+                                rbAdd(1, sx, sy - 1 - hop, 1, 1)
+                            end
+                            if q >= 0.22 then
+                                local sp = floor(1 + q * (3.5 + 1.5 * stormK))
+                                local bk = (q < 0.55) and 2 or 3
+                                rbAdd(bk, sx - sp, sy, 1, 1)
+                                rbAdd(bk, sx + sp, sy, 1, 1)
+                                rbAdd(bk, sx, sy + floor(sp * 0.55), 1, 1)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    rbFlush(vg, 3, {
+        RGBA(P.foam, floor(225 * rainK)),
+        RGBA(P.crest, floor(170 * rainK)),
+        RGBA(P.seaLight, floor(130 * rainK)),
+    })
+
+    -- 2) 主击水同心双环波纹 + 像素水冠飞溅（与雨丝落地瞬间精确对位）
+    local hcell = 1.42 - 0.34 * stormK
+    local hChance = 0.68 * min(1, rainK / 0.58) + 0.24 * stormK
+    local uHit = 0.28
+    ripReset()
+    rbReset(3)
+    for gx = floor(l / hcell), floor(r / hcell) do
+        for gy = floor(b / hcell), floor(tp / hcell) do
+            if Hash(gx, gy, 501) < hChance then
+                local hPhase, hT = Hash(gx, gy, 502), Hash(gx, gy, 503)
+                local T = (0.72 + hT * 0.52) - stormK * (0.24 + hT * 0.18)
+                local raw = t_ / T + hPhase
+                local cyc = floor(raw)
+                local u = raw - cyc
+                if u >= uHit then
+                    local wx = (gx + 0.1 + 0.8 * Hash(gx, gy, cyc * 5 + 504)) * hcell
+                    local wy = (gy + 0.1 + 0.8 * Hash(gx, gy, cyc * 5 + 505)) * hcell
+                    if not SkipSeaImpact(wx, wy, inIslandScene) then
+                        local sx, sy = World.ToScreen(wx, wy)
+                        if OnScreen(sx, sy, 24) then
+                            local rp = (u - uHit) / (1 - uHit)
+                            local maxR = (8.5 + 3.5 * Hash(gx, gy, cyc + 506)) * (1 + 0.35 * stormK)
+                            local rx = 2.0 + rp * maxR
+                            local ry = rx * 0.55
+                            if rp < 0.78 then
+                                ripAdd(1, sx, sy + 1, rx, ry)
+                            end
+                            local ob = (rp < 0.28) and 2 or ((rp < 0.66) and 3 or 4)
+                            ripAdd(ob, sx, sy, rx, ry)
+                            if rp > 0.20 then
+                                local rp2 = (rp - 0.20) / 0.80
+                                local rx2 = 1.4 + rp2 * (maxR * 0.62)
+                                local ib = (rp2 < 0.25) and 2 or ((rp2 < 0.68) and 3 or 4)
+                                ripAdd(ib, sx, sy, rx2, rx2 * 0.55)
+                            end
+                            -- 新鲜波纹弧缘高光，赋予像素水波闪动感
+                            if rp < 0.55 then
+                                rbAdd(1, sx - rx * 0.65, sy - ry * 0.55, 2, 1)
+                                rbAdd(1, sx + rx * 0.65, sy + ry * 0.55, 2, 1)
+                            end
+                            -- 击水瞬间不对称像素水冠（底座溅杯 + 中柱 + 不对称 V 型水珠）
+                            if rp < 0.38 then
+                                local sp = rp / 0.38
+                                local arc = 4 * sp * (1 - sp)
+                                local asym = (Hash(gx, gy, cyc + 508) - 0.5) * 0.45
+                                local crownH = (6.0 + 2.8 * Hash(gx, gy, cyc + 507)) * (1 + 0.45 * stormK)
+                                local spreadX = 2.5 + sp * (4.8 + 2.6 * stormK)
+                                local windBias = stormK * sp * 2.4
+                                local dropSz = (sp < 0.36) and 2 or 1
+                                if sp < 0.28 then
+                                    rbAdd(1, sx - 1, sy - 1, 2, 2)
+                                    rbAdd(3, sx - 2, sy, 5, 2)
+                                end
+                                rbAdd(1, sx, sy - floor(arc * crownH) - 1, dropSz, 2)
+                                local lx = sx - spreadX * (1 + asym) + windBias * 0.4
+                                local rxD = sx + spreadX * (1 - asym) + windBias
+                                local lH = arc * crownH * (0.72 + asym * 0.25)
+                                local rH = arc * crownH * (0.72 - asym * 0.25)
+                                rbAdd(1, lx, sy - floor(lH), dropSz, dropSz)
+                                rbAdd(1, rxD, sy - floor(rH), dropSz, dropSz)
+                                if sp > 0.22 then
+                                    rbAdd(2, lx - 1.5, sy - floor(lH * 0.52), 1, 1)
+                                    rbAdd(2, rxD + 1.5, sy - floor(rH * 0.52), 1, 1)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    ripFlush(vg, {
+        RGBA(P.seaDeep, floor(115 * rainK)),
+        RGBA(P.foam, floor(228 * rainK)),
+        RGBA(P.crest, floor(175 * rainK)),
+        RGBA(P.crest, floor(92 * rainK)),
+    })
+    rbFlush(vg, 3, {
+        RGBA(P.foam, floor(245 * rainK)),
+        RGBA(P.crest, floor(205 * rainK)),
+        RGBA(P.shallowHi, floor(180 * rainK)),
+    })
+end
+
+-- ===========================================================================
+-- 9d. 船体甲板 / 岛屿陆地弹跳小水花（只在船板与陆地上触发，不画大水环）
+-- ===========================================================================
+local DECK_WET_COL = { 42, 88, 128 }
+
+local function DrawRainDeckSplashes(vg, inIslandScene)
+    local rainK = WeatherRainK()
+    if rainK <= 0.01 then return end
+    local stormK = WeatherStormK()
+    local dcell = 0.85 - 0.20 * stormK
+    local chance = 0.60 * min(1, rainK / 0.58) + 0.28 * stormK
+    local bob = inIslandScene and 0 or RaftBob()
+    local l, r, b, tp = World.VisibleBounds(1.5)
+    rbReset(3)
+    for gx = floor(l / dcell), floor(r / dcell) do
+        for gy = floor(b / dcell), floor(tp / dcell) do
+            if Hash(gx, gy, 601) < chance then
+                local Tp = 0.44 + Hash(gx, gy, 602) * 0.32
+                local raw = t_ / Tp + Hash(gx, gy, 603)
+                local cyc = floor(raw)
+                local u = raw - cyc
+                if u < 0.38 then
+                    local wx = (gx + 0.1 + 0.8 * Hash(gx, gy, cyc * 3 + 604)) * dcell
+                    local wy = (gy + 0.1 + 0.8 * Hash(gx, gy, cyc * 3 + 605)) * dcell
+                    local onGround = inIslandScene and ((wx * wx + wy * wy) < ISL_SPLASH_R2) or OnRaftOrDeck(wx, wy)
+                    if onGround then
+                        local sx, sy = World.ToScreen(wx, wy)
+                        sy = sy + bob
+                        if OnScreen(sx, sy, 10) then
+                            local sp = u / 0.38
+                            local hop = floor(4 * sp * (1 - sp) * (3.6 + 2.2 * stormK) + 0.5)
+                            local sprX = floor(1 + sp * 3.2)
+                            rbAdd(1, sx - 2, sy, 4, 2)
+                            rbAdd(2, sx - 1, sy, 3, 1)
+                            rbAdd(3, sx - sprX, sy - 1 - hop, 2, 1)
+                            rbAdd(3, sx + sprX - 1, sy - 1 - hop, 2, 1)
+                            if sp < 0.45 then rbAdd(3, sx, sy - 2 - hop, 1, 2) end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    rbFlush(vg, 3, {
+        RGBA(DECK_WET_COL, floor(105 * rainK)),
+        RGBA(P.shallowHi, floor(165 * rainK)),
+        RGBA(P.foam, floor(242 * rainK)),
+    })
+end
+
+local RAIN_FAR_COL   = { 176, 224, 248 }
+local RAIN_MID_BODY  = { 204, 240, 255 }
+local RAIN_NEAR_BODY = { 218, 244, 255 }
+local RAIN_TIP_COL   = { 242, 252, 255 }
+local STORM_MIST_COL = { 204, 236, 252 }
+local BOLT_GLOW_COL  = { 140, 218, 255 }
+local BOLT_CORE_COL  = { 255, 255, 255 }
+local FLASH_COL      = { 226, 244, 255 }
+
+local function DrawDayNightWeather(vg, inIslandScene)
     local r, g, b, a = DayNight.GetTint()
     if a > 0 then
         nvgBeginPath(vg)
         nvgRect(vg, 0, 0, cw_, ch_)
-        nvgFillColor(vg, nvgRGBA(r, g, b, a))
+        nvgFillColor(vg, nvgRGBA(A(r), A(g), A(b), A(a)))
         nvgFill(vg)
     end
+    local rainK, stormK = WeatherRainK(), WeatherStormK()
     local phase = DayNight.GetPhase()
-    if phase == "night" or phase == "dusk" then
+    if not inIslandScene and World.mode == "ocean" and (phase == "night" or phase == "dusk" or rainK > 0.1) then
         local raft = World.raft
         local curD = State.ActiveDeck()
-        for _, f in pairs(State.data.raft.facilities) do
-            if f.id == "lantern" and (f.deck or 1) == curD then
-                local lx, ly = Build.GridToLocal(f.gx, f.gy)
-                local sx, sy = World.ToScreen(raft.x + lx, raft.y + ly)
-                Glow(vg, sx, sy - 6, 6, 46, P.lantern, 120)
+        local ga = (phase == "night" or phase == "dusk") and 120 or floor((85 + 30 * stormK) * rainK)
+        if ga > 8 then
+            for _, f in pairs(State.data.raft.facilities) do
+                if f.id == "lantern" and (f.deck or 1) == curD then
+                    local lx, ly = Build.GridToLocal(f.gx, f.gy)
+                    local sx, sy = World.ToScreen(raft.x + lx, raft.y + ly)
+                    Glow(vg, sx, sy - 6, 6, 46, P.lantern, ga)
+                end
             end
         end
     end
-    local w = State.data.dayNight.weather
-    if w == "rain" or w == "storm" then
-        local cnt = (w == "storm") and 28 or 16
-        nvgBeginPath(vg)
-        for i = 1, cnt do
-            local rx = floor(((Hash(i, 1, 201) * cw_ + t_ * 90) % cw_))
-            local ry = floor(((Hash(i, 2, 202) * ch_ + t_ * 260) % ch_))
-            nvgMoveTo(vg, rx, ry)
-            nvgLineTo(vg, rx - 3, ry + 8)
+    if rainK > 0.01 then
+        local vx, vy = RainVelocity(stormK)
+        local spd = sqrt(vx * vx + vy * vy)
+        local dx, dy = vx / spd, vy / spd
+
+        -- 0) 风暴高空斜掠风雾气浪（营造狂风压迫感）
+        if stormK > 0.2 then
+            local mAlpha = floor(22 * stormK * (0.7 + 0.3 * abs(sin(t_ * 1.8))))
+            nvgBeginPath(vg)
+            for mi = 1, 7 do
+                local my = ((Hash(mi, 3, 710) * ch_ + t_ * (95 + mi * 18)) % (ch_ + 80)) - 40
+                local mx0 = -40 + ((t_ * (260 + mi * 35) + Hash(mi, 4, 711) * cw_) % (cw_ + 160)) - 80
+                nvgMoveTo(vg, mx0, my)
+                nvgLineTo(vg, mx0 + dx * 120, my + dy * 120)
+            end
+            nvgStrokeColor(vg, RGBA(STORM_MIST_COL, mAlpha))
+            nvgStrokeWidth(vg, 8)
+            nvgStroke(vg)
         end
-        nvgStrokeColor(vg, RGBA(P.crest, 130))
+
+        -- 1) 远景细密雨帘（紧凑边距 + 高屏内覆盖密度）
+        local spanW, spanH = cw_ + 64, ch_ + 64
+        local farN = floor(96 * rainK + 42 * stormK + 0.5)
+        nvgBeginPath(vg)
+        for i = 1, farN do
+            local sx = -32 + (Hash(i, 1, 721) * spanW + t_ * vx * 0.68) % spanW
+            local sy = -32 + (Hash(i, 2, 722) * spanH + t_ * vy * 0.68) % spanH
+            local len = (14 + Hash(i, 3, 723) * 8) * (1 + 0.48 * stormK)
+            nvgMoveTo(vg, sx - dx * len, sy - dy * len)
+            nvgLineTo(vg, sx, sy)
+        end
+        nvgStrokeColor(vg, RGBA(RAIN_FAR_COL, floor(96 * rainK + 30 * stormK)))
         nvgStrokeWidth(vg, 1)
         nvgStroke(vg)
+
+        -- 2) 落点直连高速雨箭（全长底层 + 顺滑叠亮前锋，精确命中水面坐标）
+        local hcell = 1.42 - 0.34 * stormK
+        local hChance = 0.68 * min(1, rainK / 0.58) + 0.24 * stormK
+        local uHit = 0.28
+        local l, rB, bB, tpB = World.VisibleBounds(6)
+        nvgBeginPath(vg)
+        for gx = floor(l / hcell), floor(rB / hcell) do
+            for gy = floor(bB / hcell), floor(tpB / hcell) do
+                if Hash(gx, gy, 501) < hChance then
+                    local hPhase, hT = Hash(gx, gy, 502), Hash(gx, gy, 503)
+                    local T = (0.72 + hT * 0.52) - stormK * (0.24 + hT * 0.18)
+                    local raw = t_ / T + hPhase
+                    local cyc = floor(raw)
+                    local u = raw - cyc
+                    if u < uHit then
+                        local wx = (gx + 0.1 + 0.8 * Hash(gx, gy, cyc * 5 + 504)) * hcell
+                        local wy = (gy + 0.1 + 0.8 * Hash(gx, gy, cyc * 5 + 505)) * hcell
+                        local sx, sy = World.ToScreen(wx, wy)
+                        local remain = (uHit - u) * T
+                        local tipX, tipY = sx - vx * remain, sy - vy * remain
+                        if OnScreen(tipX, tipY, 44) then
+                            local len = (20 + 8 * Hash(gx, gy, cyc + 508)) * (1 + 0.50 * stormK)
+                            nvgMoveTo(vg, tipX - dx * len, tipY - dy * len)
+                            nvgLineTo(vg, tipX, tipY)
+                        end
+                    end
+                end
+            end
+        end
+        nvgStrokeColor(vg, RGBA(RAIN_MID_BODY, floor(155 * rainK + 42 * stormK)))
+        nvgStrokeWidth(vg, 1.2 + 0.35 * stormK)
+        nvgStroke(vg)
+
+        nvgBeginPath(vg)
+        for gx = floor(l / hcell), floor(rB / hcell) do
+            for gy = floor(bB / hcell), floor(tpB / hcell) do
+                if Hash(gx, gy, 501) < hChance then
+                    local hPhase, hT = Hash(gx, gy, 502), Hash(gx, gy, 503)
+                    local T = (0.72 + hT * 0.52) - stormK * (0.24 + hT * 0.18)
+                    local raw = t_ / T + hPhase
+                    local cyc = floor(raw)
+                    local u = raw - cyc
+                    if u < uHit then
+                        local wx = (gx + 0.1 + 0.8 * Hash(gx, gy, cyc * 5 + 504)) * hcell
+                        local wy = (gy + 0.1 + 0.8 * Hash(gx, gy, cyc * 5 + 505)) * hcell
+                        local sx, sy = World.ToScreen(wx, wy)
+                        local remain = (uHit - u) * T
+                        local tipX, tipY = sx - vx * remain, sy - vy * remain
+                        if OnScreen(tipX, tipY, 44) then
+                            local len = (20 + 8 * Hash(gx, gy, cyc + 508)) * (1 + 0.50 * stormK)
+                            nvgMoveTo(vg, tipX - dx * (len * 0.42), tipY - dy * (len * 0.42))
+                            nvgLineTo(vg, tipX, tipY)
+                        end
+                    end
+                end
+            end
+        end
+        nvgStrokeColor(vg, RGBA(RAIN_TIP_COL, floor(215 * rainK + 35 * stormK)))
+        nvgStrokeWidth(vg, 1.25 + 0.35 * stormK)
+        nvgStroke(vg)
+
+        -- 3) 中景主雨丝（全长底层 + 顺滑叠亮前锋，零断层高速疾雨针）
+        local midN = floor(86 * rainK + 38 * stormK + 0.5)
+        nvgBeginPath(vg)
+        for i = 1, midN do
+            local sx = -32 + (Hash(i, 1, 731) * spanW + t_ * vx) % spanW
+            local sy = -32 + (Hash(i, 2, 732) * spanH + t_ * vy) % spanH
+            local len = (22 + Hash(i, 3, 733) * 10) * (1 + 0.45 * stormK)
+            nvgMoveTo(vg, sx - dx * len, sy - dy * len)
+            nvgLineTo(vg, sx, sy)
+        end
+        nvgStrokeColor(vg, RGBA(RAIN_MID_BODY, floor(155 * rainK + 42 * stormK)))
+        nvgStrokeWidth(vg, 1.2 + 0.35 * stormK)
+        nvgStroke(vg)
+
+        nvgBeginPath(vg)
+        for i = 1, midN do
+            local sx = -32 + (Hash(i, 1, 731) * spanW + t_ * vx) % spanW
+            local sy = -32 + (Hash(i, 2, 732) * spanH + t_ * vy) % spanH
+            local len = (22 + Hash(i, 3, 733) * 10) * (1 + 0.45 * stormK)
+            nvgMoveTo(vg, sx - dx * (len * 0.42), sy - dy * (len * 0.42))
+            nvgLineTo(vg, sx, sy)
+        end
+        nvgStrokeColor(vg, RGBA(RAIN_TIP_COL, floor(215 * rainK + 35 * stormK)))
+        nvgStrokeWidth(vg, 1.25 + 0.35 * stormK)
+        nvgStroke(vg)
+
+        -- 4) 近景疾雨丝（全长 + 前 38% 纯白锋利尖端）
+        local nearN = floor(30 * rainK + 18 * stormK + 0.5)
+        nvgBeginPath(vg)
+        for i = 1, nearN do
+            local sx = -32 + (Hash(i, 1, 741) * spanW + t_ * vx * 1.35) % spanW
+            local sy = -32 + (Hash(i, 2, 742) * spanH + t_ * vy * 1.35) % spanH
+            local len = (30 + Hash(i, 3, 743) * 12) * (1 + 0.42 * stormK)
+            nvgMoveTo(vg, sx - dx * len, sy - dy * len)
+            nvgLineTo(vg, sx, sy)
+        end
+        nvgStrokeColor(vg, RGBA(RAIN_NEAR_BODY, floor(168 * rainK + 45 * stormK)))
+        nvgStrokeWidth(vg, 1.45 + 0.45 * stormK)
+        nvgStroke(vg)
+
+        nvgBeginPath(vg)
+        for i = 1, nearN do
+            local sx = -32 + (Hash(i, 1, 741) * spanW + t_ * vx * 1.35) % spanW
+            local sy = -32 + (Hash(i, 2, 742) * spanH + t_ * vy * 1.35) % spanH
+            local len = (30 + Hash(i, 3, 743) * 12) * (1 + 0.42 * stormK)
+            nvgMoveTo(vg, sx - dx * (len * 0.38), sy - dy * (len * 0.38))
+            nvgLineTo(vg, sx, sy)
+        end
+        nvgStrokeColor(vg, RGBA(BOLT_CORE_COL, floor(228 * rainK + 27 * stormK)))
+        nvgStrokeWidth(vg, 1.55 + 0.45 * stormK)
+        nvgStroke(vg)
+    end
+
+    -- 5) 分叉像素闪电（电蓝外晕 + 纯白锋利内核）+ 冷白电闪遮罩
+    local bolt = DayNight.lightningBolt
+    if bolt and bolt.active then
+        local bFade = max(0, 1 - (bolt.life or 0) / max(0.05, bolt.maxLife or 0.24))
+        if bFade > 0.02 then
+            local bx = (bolt.xNorm or 0.5) * cw_
+            local by = -4
+            local segs = 10
+            local stepY = (ch_ * 0.52) / segs
+            for pass = 1, 2 do
+                local px, py = bx, by
+                nvgBeginPath(vg)
+                nvgMoveTo(vg, px, py)
+                for s = 1, segs do
+                    local nx = px + (Hash(s, bolt.seed or 1, 901) - 0.46) * 26
+                    local ny = by + s * stepY
+                    nvgLineTo(vg, nx, ny)
+                    if s == 3 or s == 6 then
+                        local dirB = (s == 3) and -1 or 1
+                        local b1x = nx + dirB * (14 + Hash(s, bolt.seed or 1, 902) * 14)
+                        local b1y = ny + stepY * 0.85
+                        local b2x = b1x + dirB * (8 + Hash(s, bolt.seed or 1, 903) * 10)
+                        local b2y = b1y + stepY * 0.75
+                        nvgMoveTo(vg, nx, ny)
+                        nvgLineTo(vg, b1x, b1y)
+                        nvgLineTo(vg, b2x, b2y)
+                        nvgMoveTo(vg, nx, ny)
+                    end
+                    px, py = nx, ny
+                end
+                if pass == 1 then
+                    nvgStrokeColor(vg, RGBA(BOLT_GLOW_COL, floor(155 * bFade)))
+                    nvgStrokeWidth(vg, 3.8)
+                else
+                    nvgStrokeColor(vg, RGBA(BOLT_CORE_COL, floor(255 * bFade)))
+                    nvgStrokeWidth(vg, 1.5)
+                end
+                nvgStroke(vg)
+            end
+        end
     end
     if DayNight.lightningAlpha > 1 then
         nvgBeginPath(vg); nvgRect(vg, 0, 0, cw_, ch_)
-        nvgFillColor(vg, nvgRGBA(255, 255, 255, floor(DayNight.lightningAlpha)))
+        nvgFillColor(vg, RGBA(FLASH_COL, floor(DayNight.lightningAlpha)))
         nvgFill(vg)
     end
 end
@@ -1940,10 +2562,13 @@ local CLOUD_TILE = 48
 
 local function DrawCloudShadows(vg)
     local cam = World.cam
+    local rainK, stormK = WeatherRainK(), WeatherStormK()
+    local spdMul = 1 + 0.9 * rainK + 1.4 * stormK
+    local alpha = floor(34 + 22 * rainK + 26 * stormK)
     for i = 1, #CLOUDS do
         local c = CLOUDS[i]
-        local wx = c[1] + t_ * 0.45
-        local wy = c[2] - t_ * 0.16
+        local wx = c[1] + t_ * 0.45 * spdMul
+        local wy = c[2] - t_ * 0.16 * spdMul
         wx = cam.x + ((wx - cam.x + CLOUD_TILE * 0.5) % CLOUD_TILE) - CLOUD_TILE * 0.5
         wy = cam.y + ((wy - cam.y + CLOUD_TILE * 0.5) % CLOUD_TILE) - CLOUD_TILE * 0.5
         local sx, sy = World.ToScreen(wx, wy)
@@ -1951,76 +2576,140 @@ local function DrawCloudShadows(vg)
         if OnScreen(sx, sy, r * 2) then
             for j = 0, 1 do
                 local ox, oy, rr = j * r * 0.55, -j * r * 0.25, r * (1.2 - j * 0.35)
-                Glow(vg, sx + ox, sy + oy, rr * 0.2, rr, P.shadow, 34)
+                Glow(vg, sx + ox, sy + oy, rr * 0.2, rr, P.shadow, alpha)
             end
         end
     end
 end
 
 local function DrawLight(vg)
-    nvgBeginPath(vg)
-    nvgRect(vg, 0, 0, cw_, ch_)
-    nvgFillPaint(vg, nvgRadialGradient(vg, 0, 0, 0, max(cw_, ch_) * 0.75,
-        nvgRGBA(255, 240, 200, 40), nvgRGBA(255, 240, 200, 0)))
-    nvgFill(vg)
+    local rainK, stormK = WeatherRainK(), WeatherStormK()
+    local sunAlpha = floor(40 * max(0, 1 - rainK * 1.5))
+    if sunAlpha > 1 then
+        nvgBeginPath(vg)
+        nvgRect(vg, 0, 0, cw_, ch_)
+        nvgFillPaint(vg, nvgRadialGradient(vg, 0, 0, 0, max(cw_, ch_) * 0.75,
+            nvgRGBA(255, 240, 200, sunAlpha), nvgRGBA(255, 240, 200, 0)))
+        nvgFill(vg)
+    end
     local m = max(cw_, ch_)
+    local vigAlpha = floor(70 + 28 * rainK + 26 * stormK)
     nvgBeginPath(vg)
     nvgRect(vg, 0, 0, cw_, ch_)
-    nvgFillPaint(vg, nvgRadialGradient(vg, cw_ * 0.5, ch_ * 0.52, m * 0.45, m * 0.8, RGBA(P.shadow, 0), RGBA(P.shadow, 70)))
+    nvgFillPaint(vg, nvgRadialGradient(vg, cw_ * 0.5, ch_ * 0.52, m * 0.45, m * 0.8, RGBA(P.shadow, 0), RGBA(P.shadow, vigAlpha)))
     nvgFill(vg)
 end
 
 -- ===========================================================================
--- 12. 屏幕外指示：小岛方向徽标（像素）；距离文字由 UI 层叠加
+-- 12. 屏幕外多目标指南针徽标（最近岛屿/藏宝图钉/Home灯塔）
 -- ===========================================================================
-local function DrawIslandHint(vg)
-    WR.hint = nil
-    if not WR.showIslandHint then return end
-    local ix, iy = World.ToScreen(ISL.x, ISL.y)
-    if OnScreen(ix, iy, -ISL.radius * ppm_ * 0.5) then return end
+WR.hints = {}
+
+local function ProjectEdgeBeacon(tx, ty, offscreenR, colBody, iconKind, prefix)
+    local ix, iy = World.ToScreen(tx, ty)
+    if OnScreen(ix, iy, -(offscreenR or 12)) then return nil end
     local rx, ry = World.ToScreen(World.raft.x, World.raft.y)
     local dx, dy = ix - rx, iy - ry
     local len = sqrt(dx * dx + dy * dy)
-    if len < 1 then return end
+    if len < 1 then return nil end
     dx, dy = dx / len, dy / len
     local R = 9
-    local m = 12 + R
+    local m = 14 + R
     local left, right = m, cw_ - m
     local top, bottom = ch_ * 0.24, ch_ * 0.72
     local tMax = 1e9
     if dx > 0 then tMax = min(tMax, (right - rx) / dx) elseif dx < 0 then tMax = min(tMax, (left - rx) / dx) end
     if dy > 0 then tMax = min(tMax, (bottom - ry) / dy) elseif dy < 0 then tMax = min(tMax, (top - ry) / dy) end
-    local px, py = floor(rx + dx * tMax), floor(ry + dy * tMax)
+    return {
+        px = floor(rx + dx * tMax), py = floor(ry + dy * tMax),
+        dx = dx, dy = dy, R = R, col = colBody, icon = iconKind,
+        dist = max(0, floor(sqrt((tx - World.raft.x)^2 + (ty - World.raft.y)^2) + 0.5)),
+        prefix = prefix or "",
+    }
+end
+
+local function DrawSingleBeacon(vg, b)
+    local px, py, dx, dy, R = b.px, b.py, b.dx, b.dy, b.R
     local pulse = floor(sin(t_ * 4) + 0.5)
     local ax, ay = px + dx * (R + 6 + pulse), py + dy * (R + 6 + pulse)
     local nx, ny = -dy, dx
     nvgBeginPath(vg)
     nvgMoveTo(vg, ax + dx, ay + dy)
-    nvgLineTo(vg, px + dx * R + nx * 6, py + dy * R + ny * 6)
-    nvgLineTo(vg, px + dx * R - nx * 6, py + dy * R - ny * 6)
+    nvgLineTo(vg, px + dx * R + nx * 5.5, py + dy * R + ny * 5.5)
+    nvgLineTo(vg, px + dx * R - nx * 5.5, py + dy * R - ny * 5.5)
     nvgClosePath(vg)
-    nvgFillColor(vg, RGBA(P.goldDeep))
-    nvgFill(vg)
-    nvgBeginPath(vg)
-    nvgMoveTo(vg, ax - dx, ay - dy)
-    nvgLineTo(vg, px + dx * (R - 1) + nx * 4, py + dy * (R - 1) + ny * 4)
-    nvgLineTo(vg, px + dx * (R - 1) - nx * 4, py + dy * (R - 1) - ny * 4)
-    nvgClosePath(vg)
-    nvgFillColor(vg, RGBA(P.gold))
+    nvgFillColor(vg, RGBA(b.col))
     nvgFill(vg)
     Ell(vg, px, py, R + 2, R + 2, P.outline)
     Ell(vg, px, py, R + 1, R + 1, P.foam)
-    Ell(vg, px, py, R - 1, R - 1, P.shallow)
-    Rect(vg, px - 6, py + 2, 13, 3, P.sand)
-    Rect(vg, px - 5, py + 4, 11, 1, P.sandWet)
-    Rect(vg, px, py - 4, 1, 7, P.palmTrunk)
-    Rect(vg, px - 4, py - 5, 4, 1, P.palmLeafDark)
-    Rect(vg, px + 1, py - 5, 4, 1, P.palmLeafDark)
-    Rect(vg, px - 2, py - 6, 5, 1, P.palmLeaf)
-    Rect(vg, px - 5, py - 4, 1, 1, P.palmLeafDark)
-    Rect(vg, px + 5, py - 4, 1, 1, P.palmLeafDark)
-    local dist = max(0, floor(World.islandDist - Config.World.reachDist + 0.5))
-    WR.hint = { x = px, y = (dy > 0.5) and (py - R - 8) or (py + R + 8), dist = dist }
+    Ell(vg, px, py, R - 1, R - 1, b.col)
+    if b.icon then
+        Icons.Draw(vg, b.icon, px - 6, py - 6, 12, 12)
+    end
+    return { x = px, y = (dy > 0.5) and (py - R - 8) or (py + R + 8), dist = b.dist, prefix = b.prefix }
+end
+
+local function DrawIslandHint(vg)
+    WR.hint = nil
+    WR.hints = {}
+    if World.mode ~= "ocean" then return end
+    local list = {}
+    if WR.showIslandHint then
+        local nearI, bestD2 = ISL, 1e12
+        for _, I in ipairs(Config.World.islands or { ISL }) do
+            local d2 = (I.x - World.raft.x)^2 + (I.y - World.raft.y)^2
+            if d2 < bestD2 then bestD2 = d2; nearI = I end
+        end
+        local b = ProjectEdgeBeacon(nearI.x, nearI.y, (nearI.radius or 9) * ppm_ * 0.5, P.gold, "island", "")
+        if b then
+            b.dist = max(0, b.dist - Config.World.reachDist)
+            list[#list + 1] = b
+        end
+    end
+    local pinTgt = State.data and State.data.world and State.data.world.radioTarget
+    if pinTgt then
+        pinTgt = { x = pinTgt.x, y = pinTgt.y, prefix = "讯", icon = "radio_beacon" }
+    end
+    if not pinTgt then
+        local trs = State.data and State.data.world and State.data.world.treasures
+        if trs then
+            for _, tr in ipairs(trs) do
+                if not tr.found then pinTgt = { x = tr.x, y = tr.y, prefix = "宝", icon = "map_x" }; break end
+            end
+        end
+    end
+    if not pinTgt then
+        local pins = State.data and State.data.world and State.data.world.customPins
+        if pins and #pins > 0 then
+            pinTgt = { x = pins[#pins].x, y = pins[#pins].y, prefix = "标", icon = "map_pin" }
+        end
+    end
+    if not pinTgt then
+        local lit = (State.data and State.data.world and State.data.world.lighthouses) or {}
+        local bestLh, bd2 = nil, 1e14
+        for _, lh in ipairs(Config.World.lighthouses or {}) do
+            if not lit[lh.id] then
+                local dd = (lh.x - World.raft.x) ^ 2 + (lh.y - World.raft.y) ^ 2
+                if dd < bd2 then bd2 = dd; bestLh = lh end
+            end
+        end
+        if bestLh and bd2 > 45 * 45 then
+            pinTgt = { x = bestLh.x, y = bestLh.y, prefix = "塔", icon = "lighthouse_lens" }
+        end
+    end
+    if pinTgt then
+        local b = ProjectEdgeBeacon(pinTgt.x, pinTgt.y, 14, P.stripe, pinTgt.icon, pinTgt.prefix)
+        if b then list[#list + 1] = b end
+    end
+    if (World.raft.x * World.raft.x + World.raft.y * World.raft.y) > 45 * 45 then
+        local b = ProjectEdgeBeacon(0, 0, 14, P.shallow, "anchor", "家")
+        if b then list[#list + 1] = b end
+    end
+    for i, b in ipairs(list) do
+        local info = DrawSingleBeacon(vg, b)
+        WR.hints[i] = info
+        if i == 1 then WR.hint = info end
+    end
 end
 
 -- 大型可探索海岛多边形半径表（半径 ~11.5m，26m×22m 多区地貌）
@@ -2154,12 +2843,16 @@ end
 local islRenderList_ = {}
 local ISL_SEA_OUTER = { 40, 109, 169 }
 local function DrawIslandScene(vg)
-    -- 1. 外海纯色与像素波纹底衬 + 整岛 16-bit 像素地形底图（含自然岸线、沙滩、石沙小径、池塘、遗迹石台）
-    Rect(vg, 0, 0, cw_, ch_, ISL_SEA_OUTER)
+    -- 1. 按当前岛屿生态动态选择外海色与 16-bit 像素全岛地形底图
+    local prof = Island.GetActiveProfile and Island.GetActiveProfile() or { bgKey = "scene_island_bg", seaColor = ISL_SEA_OUTER, biomeType = "beach" }
+    Rect(vg, 0, 0, cw_, ch_, prof.seaColor or ISL_SEA_OUTER)
     DrawWaterMarks(vg)
     local bx0, by0 = World.ToScreen(-14.2, 14.2)
     local bx1, by1 = World.ToScreen(14.2, -14.2)
-    local hasBgTex = UIKit.Draw(vg, "scene_island_bg", bx0, by0, bx1 - bx0, by1 - by0, 1)
+    local hasBgTex = UIKit.Draw(vg, prof.bgKey or "scene_island_bg", bx0, by0, bx1 - bx0, by1 - by0, 1)
+    if not hasBgTex then
+        hasBgTex = UIKit.Draw(vg, "scene_island_bg", bx0, by0, bx1 - bx0, by1 - by0, 1)
+    end
     if not hasBgTex then
         DrawOcean(vg)
         DrawWaterMarks(vg)
@@ -2171,6 +2864,7 @@ local function DrawIslandScene(vg)
         Poly(vg, cx, cy, BIG_SAND, ppm_, 0, 0, P.sand)
         Poly(vg, cx, cy, BIG_GRASS, ppm_, 0, 0, P.grass)
     end
+    DrawRainOceanSurface(vg, true)
 
     -- 2. 南岸泊船木栈桥 & 停靠在栈桥左侧的竹木筏（避让右下角按键群）
     DrawDockedMiniRaft(vg, -2.5, -9.5)
@@ -2186,7 +2880,7 @@ local function DrawIslandScene(vg)
         end
     end
 
-    -- 3. 北端高地遗迹石柱 + Y 排序 14 个交互资源点 & 玩家角色
+    -- 3. 生态专属实景地标互动据点 + Y 排序资源节点 & 玩家角色
     Island.EnsureNodes()
     local p = Island.player
     local count = 0
@@ -2194,15 +2888,22 @@ local function DrawIslandScene(vg)
         count = count + 1
         islRenderList_[count] = { y = n.y, kind = "node", node = n }
     end
-    for _, pxOff in ipairs({ -1.6, 4.4 }) do
+    for _, lm in ipairs(Island.GetLandmarks and Island.GetLandmarks() or {}) do
         count = count + 1
-        islRenderList_[count] = { y = 8.2, kind = "pillar", x = pxOff }
+        islRenderList_[count] = { y = lm.y, kind = "landmark", lm = lm }
+    end
+    if prof.biomeType == "beach" or prof.biomeType == "lighthouse" then
+        for _, pxOff in ipairs({ -1.6, 4.4 }) do
+            count = count + 1
+            islRenderList_[count] = { y = 8.2, kind = "pillar", x = pxOff }
+        end
     end
     count = count + 1
     islRenderList_[count] = { y = p.y, kind = "player" }
     for i = count + 1, #islRenderList_ do islRenderList_[i] = nil end
     table.sort(islRenderList_, function(a, b) return a.y > b.y end)
 
+    local nearLm = Island.NearestLandmark and Island.NearestLandmark()
     for i = 1, count do
         local item = islRenderList_[i]
         if item.kind == "player" then
@@ -2216,9 +2917,27 @@ local function DrawIslandScene(vg)
             if not UIKit.Draw(vg, "icon_isl_pillar", px - floor(ps * 0.5), py - floor(ps * 0.8), ps, ps, 1) then
                 Rect(vg, px - 5, py - 21, 10, 22, P.rockDark)
             end
+        elseif item.kind == "landmark" then
+            local lm = item.lm
+            local lx, ly = World.ToScreen(lm.x, lm.y)
+            local ls = max(46, floor(2.9 * ppm_))
+            if lm.done then
+                Glow(vg, lx, ly - floor(ls * 0.3), ls * 0.25, ls * 0.72, { 112, 238, 178 }, 155)
+            end
+            if nearLm and nearLm.id == lm.id then
+                StrokeEll(vg, lx, ly + 4, ls * 0.45, ls * 0.28, P.gold, 235)
+            end
+            Icons.Draw(vg, lm.icon, lx - floor(ls * 0.5), ly - floor(ls * 0.78), ls, ls, 1)
         else
             DrawIslandNode(vg, item.node)
         end
+    end
+    if Island.lightningRing and Island.lightningRing.active then
+        local lr = Island.lightningRing
+        local lx, ly = World.ToScreen(lr.x, lr.y)
+        local rad = (lr.r or 2.2) * ppm_
+        StrokeEll(vg, lx, ly, rad, rad * 0.62, { 128, 224, 255 }, 225)
+        UIKit.DrawSpriteFrame(vg, "vfx_lightning", lx - floor(rad * 0.65), ly - floor(rad * 0.9), floor(rad * 1.3), floor(rad * 1.3), t_, 0.9)
     end
 
     -- 可采集目标金环与浮动小箭头
@@ -2231,7 +2950,9 @@ local function DrawIslandScene(vg)
         local aw = Sprites.Size("arrow")
         Sprites.Draw(vg, "arrow", nx - floor(aw / 2), ny - 26 + bob, false, 1, 255)
     end
+    DrawRainDeckSplashes(vg, true)
     DrawLight(vg)
+    DrawDayNightWeather(vg, true)
 end
 
 -- ===========================================================================
@@ -2291,19 +3012,28 @@ local function DrawHeroDiver(vg, sx, sy, face, kickT, invuln)
     Rect(vg, sx + 4 * dx - 2, sy + 2 + floor(kick * 0.5), 5, 3, P.skinShade)
 end
 
+local DIVE_VISUALS = {
+    shallow = { bg = "scene_dive_bg",         wreck = "scene_dive_wreck",        top = { 201, 243, 241 }, bot = { 195, 165, 112 } },
+    kelp    = { bg = "scene_dive_bg_kelp",    wreck = "scene_dive_wreck_sub",    top = { 198, 242, 228 }, bot = { 164, 152, 98 } },
+    volcano = { bg = "scene_dive_bg_volcano", wreck = "scene_dive_wreck_temple", top = { 112, 98, 96 },   bot = { 62, 42, 40 } },
+    abyss   = { bg = "scene_dive_bg_abyss",   wreck = "scene_dive_wreck_ghost",  top = { 34, 62, 108 },   bot = { 148, 198, 228 } },
+}
+
 local function DrawDiveScene(vg)
-    -- 1. 16-bit 像素深海峡谷底图（含海面碎浪、两侧珊瑚岩壁、阶梯深海与沙丘海床 + 上下纯色延展防露边）
+    -- 1. 按沉船所属海域动态切换 4 套 16-bit 深海峡谷底图与奇观沉船
+    local dVis = DIVE_VISUALS[Dive.biome or "shallow"] or DIVE_VISUALS.shallow
     Rect(vg, 0, 0, cw_, ch_, P.seaFar)
     local bgX0, bgY0 = World.ToScreen(-13.5, 2.6)
     local bgX1, bgY1 = World.ToScreen(13.5, -19.4)
     local _, surfY = World.ToScreen(0, 0)
     if bgY0 > 0 then
-        Rect(vg, 0, 0, cw_, math.ceil(bgY0) + 1, { 201, 243, 241 })
+        Rect(vg, 0, 0, cw_, math.ceil(bgY0) + 1, dVis.top)
     end
     if bgY1 < ch_ then
-        Rect(vg, 0, floor(bgY1) - 1, cw_, ch_ - floor(bgY1) + 2, { 195, 165, 112 })
+        Rect(vg, 0, floor(bgY1) - 1, cw_, ch_ - floor(bgY1) + 2, dVis.bot)
     end
-    local hasDiveBg = UIKit.Draw(vg, "scene_dive_bg", bgX0, bgY0, bgX1 - bgX0, bgY1 - bgY0, 1)
+    local hasDiveBg = UIKit.Draw(vg, dVis.bg, bgX0, bgY0, bgX1 - bgX0, bgY1 - bgY0, 1)
+    if not hasDiveBg then hasDiveBg = UIKit.Draw(vg, "scene_dive_bg", bgX0, bgY0, bgX1 - bgX0, bgY1 - bgY0, 1) end
     if not hasDiveBg then
         nvgBeginPath(vg)
         nvgRect(vg, 0, 0, cw_, ch_)
@@ -2364,8 +3094,11 @@ local function DrawDiveScene(vg)
     do
         local wx0, wy0 = World.ToScreen(-6.8, -7.2)
         local wx1, wy1 = World.ToScreen(6.8, -16.2)
-        if not UIKit.Draw(vg, "scene_dive_wreck", wx0, wy0, wx1 - wx0, wy1 - wy0, 1) then
-            Rect(vg, wx0, wy0, wx1 - wx0, wy1 - wy0, OLD_WOOD_DARK)
+        local wkKey = dVis.wreck or "scene_dive_wreck"
+        if not UIKit.Draw(vg, wkKey, wx0, wy0, wx1 - wx0, wy1 - wy0, 1) then
+            if not UIKit.Draw(vg, "scene_dive_wreck", wx0, wy0, wx1 - wx0, wy1 - wy0, 1) then
+                Rect(vg, wx0, wy0, wx1 - wx0, wy1 - wy0, OLD_WOOD_DARK)
+            end
         end
     end
 
@@ -2554,9 +3287,15 @@ local function DrawDiveScene(vg)
         rbFlush(vg, 1, { RGBA(P.foam, 210) })
     end
     local m = max(cw_, ch_)
+    local dx, dy = World.ToScreen(Dive.diver.x, Dive.diver.y)
+    local isAbyss = (Dive.biome == "abyss")
+    local hasLantern = State.GetEquipBonuses and State.GetEquipBonuses().abyssSight
+    local innerR = isAbyss and (hasLantern and m * 0.42 or m * 0.24) or (m * 0.45)
+    local outerR = isAbyss and (hasLantern and m * 0.85 or m * 0.62) or (m * 0.85)
+    local darkA = isAbyss and (hasLantern and 105 or 165) or 75
     nvgBeginPath(vg)
     nvgRect(vg, 0, 0, cw_, ch_)
-    nvgFillPaint(vg, nvgRadialGradient(vg, cw_ * 0.5, ch_ * 0.5, m * 0.45, m * 0.85, RGBA(P.shadow, 0), RGBA(P.shadow, 75)))
+    nvgFillPaint(vg, nvgRadialGradient(vg, isAbyss and dx or (cw_ * 0.5), isAbyss and dy or (ch_ * 0.5), innerR, outerR, RGBA(P.shadow, 0), RGBA(P.shadow, darkA)))
     nvgFill(vg)
 end
 
@@ -2577,17 +3316,30 @@ function WR.DrawWorld(vg, w, h)
         DrawDiveScene(vg)
         return
     end
+    local qt, qa = DayNight.quakeT or 0, DayNight.quakeAmp or 0
+    local shx, shy = 0, 0
+    if qt > 0 and qa > 0 then
+        local decay = min(1, qt / 0.25)
+        shx = floor(sin(t_ * 78) * qa * decay + 0.5)
+        shy = floor(cos(t_ * 64 + 1.1) * qa * 0.8 * decay + 0.5)
+    end
+    nvgSave(vg)
+    if shx ~= 0 or shy ~= 0 then nvgTranslate(vg, shx, shy) end
     if World.mode == "island" then
         DrawIslandScene(vg)
+        nvgRestore(vg)
         return
     end
     DrawOcean(vg)
+    DrawCurrents(vg)
     DrawSeaLife(vg)
     DrawIsland(vg)
+    DrawLighthousesAndEncounters(vg)
     DrawWaterMarks(vg)
     for i, rk in ipairs(Config.World.rocks) do DrawRock(vg, rk, i) end
     for i, wk in ipairs(Config.World.wrecks) do DrawWreck(vg, wk, i) end
     DrawWakeAndSplash(vg)
+    DrawRainOceanSurface(vg, false)
     DrawDebris(vg)
     DrawExtraTiles(vg)
     DrawRaft(vg)
@@ -2595,30 +3347,43 @@ function WR.DrawWorld(vg, w, h)
     DrawBuildGhost(vg)
     DrawShark(vg)
     DrawMerchantBoat(vg)
+    DrawRainDeckSplashes(vg, false)
     DrawFishing(vg)
     DrawHook(vg)
     DrawMarker(vg)
     DrawGulls(vg)
     DrawCloudShadows(vg)
     DrawLight(vg)
-    DrawDayNightWeather(vg)
+    DrawDayNightWeather(vg, false)
+    nvgRestore(vg)
     DrawIslandHint(vg)
 end
 
---- UI 层叠加（清晰文字）：小岛距离
+--- UI 层叠加（清晰文字）：小岛 / 宝藏 / 回航距离
 function WR.DrawOverlay(vg)
-    local hint = WR.hint
-    if not hint then return end
+    if World.mode ~= "ocean" then return end
+    local list = (WR.hints and #WR.hints > 0) and WR.hints or (WR.hint and { WR.hint } or nil)
+    if not list then return end
     local u = World.ui
-    local x, y = u.ox + (hint.x + 0.5) * u.s, u.oy + hint.y * u.s
     local face = (UI.Theme and UI.Theme.FontFace) and UI.Theme.FontFace("sans", "bold") or "sans"
     nvgFontFace(vg, face)
-    nvgFontSize(vg, 13)
+    nvgFontSize(vg, 12)
     nvgTextAlign(vg, ALIGN_CENTER + ALIGN_MIDDLE)
-    nvgFillColor(vg, RGBA(P.outline, 230))
-    nvgText(vg, x + 1, y + 1.5, hint.dist .. "m")
-    nvgFillColor(vg, RGBA(P.foam))
-    nvgText(vg, x, y, hint.dist .. "m")
+    local maxW = (cw_ or 180) * (u.s or 2)
+    local prevX, prevY = -999, -999
+    for _, hint in ipairs(list) do
+        local x = max(u.ox + 34, min(u.ox + maxW - 34, u.ox + (hint.x + 0.5) * u.s))
+        local y = u.oy + hint.y * u.s
+        if math.abs(y - prevY) < 14 and math.abs(x - prevX) < 52 then
+            y = prevY + 15
+        end
+        prevX, prevY = x, y
+        local txt = (hint.prefix or "") .. hint.dist .. "m"
+        nvgFillColor(vg, RGBA(P.outline, 230))
+        nvgText(vg, x + 1, y + 1.5, txt)
+        nvgFillColor(vg, RGBA(P.foam))
+        nvgText(vg, x, y, txt)
+    end
 end
 
 --- 画布倍率（与 PixelCanvas.PickK 一致）

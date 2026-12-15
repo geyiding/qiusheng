@@ -31,6 +31,16 @@ World.splash = {}
 World.islandDist = 999
 World.boostType = nil
 World.merchantPos = { x = 5.5, y = -3.8 }
+World.encounters = {
+    whirlpools = {},
+    geysers = {},
+    icebergs = {},
+    krakens = {},
+    whale = { x = 480, y = 260, ang = 0, lootSpot = nil, lootCd = 16, spotted = false },
+    ghost = { x = -60, y = 840, ang = 0 },
+}
+World.inCurrentName = nil
+World.tailwindActive = false
 
 local WAKE_N = 22
 local SPLASH_N = 6
@@ -241,8 +251,11 @@ function World.Init()
     World.time = 0
     World.mode = "ocean"
     local r = World.raft
-    r.x, r.y, r.vx, r.vy, r.speed, r.face, r.throwFace = 0, 0, 0, 0, 0, math.pi * 0.5, nil
-    World.cam.x, World.cam.y = 0, 0
+    local savedW = State.data and State.data.world
+    r.x = (savedW and savedW.raftX) or 0
+    r.y = (savedW and savedW.raftY) or 0
+    r.vx, r.vy, r.speed, r.face, r.throwFace = 0, 0, 0, math.pi * 0.5, nil
+    World.cam.x, World.cam.y = r.x, r.y
     World.camMeters = World.TargetCamMeters()
     lastVehicleTier_ = State.data.raft.vehicle or 1
     local h = World.hook
@@ -254,7 +267,28 @@ function World.Init()
     InitDebris()
     Shark.Init()
     Fishing.Cancel()
-    World.islandDist = math.sqrt(Dist2(0, 0, Config.World.island.x, Config.World.island.y))
+    World.encounters = {
+        whirlpools = {},
+        geysers = {},
+        icebergs = {},
+        krakens = {},
+        whale = { x = 480, y = 260, ang = 0, lootSpot = nil, lootCd = 16, spotted = false },
+        ghost = { x = -60, y = 840, ang = 0 },
+    }
+    local enc = Config.World.encounters or {}
+    for _, wp in ipairs(enc.whirlpools or {}) do
+        World.encounters.whirlpools[#World.encounters.whirlpools + 1] = { id = wp.id, x = wp.x, y = wp.y, r = wp.r, lootCd = 0 }
+    end
+    for _, gy in ipairs(enc.geysers or {}) do
+        World.encounters.geysers[#World.encounters.geysers + 1] = { id = gy.id, x = gy.x, y = gy.y, r = gy.r, phase = gy.phase or 0, cd = 0, cool = false, erupt = false }
+    end
+    for _, ib in ipairs(enc.icebergs or {}) do
+        World.encounters.icebergs[#World.encounters.icebergs + 1] = { id = ib.id, x = ib.ax, y = ib.ay, ax = ib.ax, ay = ib.ay, r = ib.r, rx = ib.rx, ry = ib.ry, spd = ib.spd, cd = 0 }
+    end
+    for _, kz in ipairs(enc.krakenZones or {}) do
+        World.encounters.krakens[#World.encounters.krakens + 1] = { id = kz.id, x = kz.x, y = kz.y, r = kz.r, hits = 0, need = 3, cdUntil = 0 }
+    end
+    World.islandDist = math.sqrt(Dist2(r.x, r.y, Config.World.island.x, Config.World.island.y))
     print("[World] debris=" .. #World.debris .. " obstacles=" .. #obstacles_)
 end
 
@@ -281,11 +315,446 @@ function World.TrySalvage()
     return true
 end
 
+function World.GetBiome()
+    return State.BiomeAt(World.raft.x, World.raft.y)
+end
+
 function World.GetSeaZone()
-    local d = math.sqrt(World.raft.x * World.raft.x + World.raft.y * World.raft.y)
-    if d >= 240 then return "far" end
-    if d >= 110 then return "mid" end
-    return "near"
+    local b = World.GetBiome()
+    if b == "calm" then return "near"
+    elseif b == "kelp" then return "mid"
+    elseif b == "deep" then return "far"
+    end
+    return b
+end
+
+local lastBiome_ = nil
+local trailLastX_, trailLastY_ = nil, nil
+
+local function RevealChunksNear(wx, wy, chunkSpan)
+    local d = State.data
+    if not d then return end
+    d.visitedChunks = d.visitedChunks or {}
+    local cx = math.floor((wx or 0) / 32 + 0.5)
+    local cy = math.floor((wy or 0) / 32 + 0.5)
+    local sp = chunkSpan or 1
+    for ox = -sp, sp do
+        for oy = -sp, sp do
+            d.visitedChunks[(cx + ox) .. "," .. (cy + oy)] = true
+        end
+    end
+end
+
+function World.TrackExploration()
+    local d = State.data
+    if not d then return end
+    d.visitedChunks = d.visitedChunks or {}
+    d.island = d.island or {}
+    d.island.discovered = d.island.discovered or { near_1 = true }
+    d.world = d.world or { raftX = 0, raftY = 0, homeBeacon = true, customPins = {}, revealedAreas = {}, treasures = {}, trail = {}, lighthouses = {}, puzzles = {} }
+    d.world.lighthouses = d.world.lighthouses or {}
+    local rx, ry = World.raft.x, World.raft.y
+    d.world.raftX = rx
+    d.world.raftY = ry
+
+    RevealChunksNear(rx, ry, 1)
+
+    -- 航迹面包屑：每移动 18m 记一点，保留最近 80 点
+    d.world.trail = d.world.trail or {}
+    if not trailLastX_ then
+        local tr = d.world.trail
+        if #tr > 0 then
+            trailLastX_, trailLastY_ = tr[#tr][1], tr[#tr][2]
+        else
+            trailLastX_, trailLastY_ = rx, ry
+            tr[1] = { math.floor(rx + 0.5), math.floor(ry + 0.5) }
+        end
+    end
+    local dxT, dyT = rx - trailLastX_, ry - trailLastY_
+    if (dxT * dxT + dyT * dyT) >= 324 then
+        trailLastX_, trailLastY_ = rx, ry
+        local tr = d.world.trail
+        tr[#tr + 1] = { math.floor(rx + 0.5), math.floor(ry + 0.5) }
+        if #tr > 80 then table.remove(tr, 1) end
+    end
+
+    -- 自动发现 65m 内岛屿与 70m 内古灯塔
+    for _, I in ipairs(Config.World.islands or {}) do
+        if not d.island.discovered[I.id] and Dist2(rx, ry, I.x, I.y) <= (65 * 65) then
+            d.island.discovered[I.id] = true
+            State.Emit("toast", "发现新岛：" .. I.name)
+        end
+    end
+    for _, lh in ipairs(Config.World.lighthouses or {}) do
+        if Dist2(rx, ry, lh.x, lh.y) <= (70 * 70) then
+            RevealChunksNear(lh.x, lh.y, 1)
+        end
+    end
+    if d.world.radioTarget and Dist2(rx, ry, d.world.radioTarget.x, d.world.radioTarget.y) <= (40 * 40) then
+        d.world.radioTarget = nil
+    end
+
+    -- 生物群落海域切换提醒 + 任务统计
+    local biome = World.GetBiome()
+    if d.questStats and d.questStats.biomes and not d.questStats.biomes[biome] then
+        State.RecordStat("biome", biome, 1)
+    end
+    if lastBiome_ and biome ~= lastBiome_ then
+        State.Emit("zoneChanged", biome)
+    end
+    lastBiome_ = biome
+end
+
+function World.UseTelescope()
+    local d = State.data
+    d.visitedChunks = d.visitedChunks or {}
+    d.island.discovered = d.island.discovered or {}
+    RevealChunksNear(World.raft.x, World.raft.y, 3)
+    local revealedIsl = nil
+    local bestD2 = 1e12
+    for _, I in ipairs(Config.World.islands or {}) do
+        if not d.island.discovered[I.id] then
+            local dd = Dist2(World.raft.x, World.raft.y, I.x, I.y)
+            if dd < bestD2 then bestD2 = dd; revealedIsl = I end
+        end
+    end
+    if revealedIsl then
+        d.island.discovered[revealedIsl.id] = true
+        RevealChunksNear(revealedIsl.x, revealedIsl.y, 1)
+    end
+    State.Emit("mapReveal", revealedIsl and revealedIsl.name or nil)
+    return true, revealedIsl
+end
+
+function World.UseRadioBeacon()
+    local d = State.data
+    d.world = d.world or {}
+    d.world.lighthouses = d.world.lighthouses or {}
+    d.island.discovered = d.island.discovered or {}
+    local rx, ry = World.raft.x, World.raft.y
+    local best, bestD2 = nil, 1e15
+    for _, lh in ipairs(Config.World.lighthouses or {}) do
+        if not d.world.lighthouses[lh.id] then
+            local dd = Dist2(rx, ry, lh.x, lh.y)
+            if dd < bestD2 then bestD2 = dd; best = { x = lh.x, y = lh.y, name = lh.name, kind = "lighthouse" } end
+        end
+    end
+    for _, I in ipairs(Config.World.islands or {}) do
+        if not d.island.discovered[I.id] then
+            local dd = Dist2(rx, ry, I.x, I.y) * 0.85
+            if dd < bestD2 then bestD2 = dd; best = { x = I.x, y = I.y, name = I.name, kind = "island" } end
+        end
+    end
+    if not best then
+        local allIsl = Config.World.islands or {}
+        local pick = allIsl[#allIsl]
+        if pick then best = { x = pick.x, y = pick.y, name = pick.name, kind = "island" } end
+    end
+    if best then
+        d.world.radioTarget = best
+        RevealChunksNear(best.x, best.y, 1)
+        State.Emit("radioLock", best)
+        return true, best
+    end
+    return false
+end
+
+function World.GetCurrentPush(wx, wy)
+    for _, c in ipairs(Config.World.currents or {}) do
+        local vx, vy = c.x2 - c.x1, c.y2 - c.y1
+        local len2 = vx * vx + vy * vy
+        if len2 > 1 then
+            local t = ((wx - c.x1) * vx + (wy - c.y1) * vy) / len2
+            if t >= 0 and t <= 1 then
+                local px, py = c.x1 + vx * t, c.y1 + vy * t
+                local d2 = Dist2(wx, wy, px, py)
+                if d2 <= (c.width * c.width) then
+                    local len = math.sqrt(len2)
+                    return vx / len, vy / len, c.speedMult or 1.65, c.name
+                end
+            end
+        end
+    end
+    return nil
+end
+
+function World.NearLighthouse(maxDist)
+    local r = (maxDist or 16) + HullExtra()
+    local r2 = r * r
+    for _, lh in ipairs(Config.World.lighthouses or {}) do
+        if Dist2(World.raft.x, World.raft.y, lh.x, lh.y) <= r2 then
+            return lh
+        end
+    end
+    return nil
+end
+
+function World.InteractLighthouse(lh, forceFree)
+    lh = lh or World.NearLighthouse()
+    if not lh then return false, "far" end
+    local d = State.data
+    d.world = d.world or {}
+    d.world.lighthouses = d.world.lighthouses or {}
+    if d.world.lighthouses[lh.id] then
+        return true, "already_lit", lh
+    end
+    if not forceFree and lh.cost and not State.HasCost(lh.cost) then
+        return false, "lack", lh
+    end
+    if not forceFree and lh.cost then
+        State.SpendCost(lh.cost)
+    end
+    d.world.lighthouses[lh.id] = true
+    local span = math.max(2, math.floor((lh.revealR or 180) / 32))
+    RevealChunksNear(lh.x, lh.y, span)
+    for _, I in ipairs(Config.World.islands or {}) do
+        if Dist2(lh.x, lh.y, I.x, I.y) <= (lh.revealR * lh.revealR) then
+            d.island.discovered[I.id] = true
+        end
+    end
+    State.AddXP(90)
+    State.RecordStat("lighthouse", lh.id, 1)
+    State.Emit("lighthouseLit", lh)
+    return true, "lit", lh
+end
+
+function World.WarpToLighthouse(lhId)
+    local d = State.data
+    if not d or not d.world or not d.world.lighthouses or not d.world.lighthouses[lhId] then
+        return false, "unlit"
+    end
+    local target = nil
+    for _, lh in ipairs(Config.World.lighthouses or {}) do
+        if lh.id == lhId then target = lh; break end
+    end
+    if not target then return false, "missing" end
+    World.raft.x = target.x + 8
+    World.raft.y = target.y - 10
+    World.raft.vx, World.raft.vy, World.raft.speed = 0, 0, 0
+    World.cam.x, World.cam.y = World.raft.x, World.raft.y
+    World.TrackExploration()
+    State.Emit("warp", target)
+    return true, target
+end
+
+function World.NearGeyser()
+    local rx, ry = World.raft.x, World.raft.y
+    local rad = 14 + HullExtra()
+    for _, gy in ipairs(World.encounters.geysers or {}) do
+        if gy.cool and (gy.cd or 0) <= 0 and Dist2(rx, ry, gy.x, gy.y) <= (rad * rad) then
+            return gy
+        end
+    end
+    return nil
+end
+
+function World.HarvestGeyser(gy)
+    gy = gy or World.NearGeyser()
+    if not gy then return false, "busy" end
+    gy.cd = 35
+    State.AddItem("obsidian", 1)
+    State.AddItem("sulfur", 2)
+    if math.random() < 0.35 then State.AddItem("steam_core", 1) end
+    State.AddXP(42)
+    State.Emit("geyserHarvest", gy)
+    return true
+end
+
+function World.NearIceberg()
+    local rx, ry = World.raft.x, World.raft.y
+    local rad = 14 + HullExtra()
+    for _, ib in ipairs(World.encounters.icebergs or {}) do
+        if (ib.cd or 0) <= 0 and Dist2(rx, ry, ib.x, ib.y) <= (rad * rad) then
+            return ib
+        end
+    end
+    return nil
+end
+
+function World.MineIceberg(ib)
+    ib = ib or World.NearIceberg()
+    if not ib then return false, "cd" end
+    ib.cd = 35
+    local eq = State.GetEquipBonuses and State.GetEquipBonuses() or {}
+    local qty = 2 + ((eq.iceBonus or 0) > 0 and 2 or 0)
+    State.AddItem("ice_crystal", qty)
+    State.AddItem("frost_berry", 1)
+    State.AddXP(40)
+    State.Emit("icebergMine", qty)
+    return true, qty
+end
+
+function World.NearWhaleLoot()
+    local sp = World.encounters.whale and World.encounters.whale.lootSpot
+    if not sp then return nil end
+    local rad = 12 + HullExtra()
+    if Dist2(World.raft.x, World.raft.y, sp.x, sp.y) <= (rad * rad) then
+        return sp
+    end
+    return nil
+end
+
+function World.CollectWhaleLoot()
+    local sp = World.NearWhaleLoot()
+    if not sp then return false end
+    World.encounters.whale.lootSpot = nil
+    State.AddItem("ambergris", 1)
+    State.AddItem("whale_oil", 1)
+    State.AddXP(55)
+    State.Emit("whaleSpot", "collect")
+    return true
+end
+
+function World.NearGhostShip()
+    local gs = World.encounters.ghost
+    if not gs then return nil end
+    local rad = 16 + HullExtra()
+    if Dist2(World.raft.x, World.raft.y, gs.x, gs.y) <= (rad * rad) then
+        return gs
+    end
+    return nil
+end
+
+function World.GhostTrade()
+    if not World.NearGhostShip() then return false, "far" end
+    if State.Count("deep_pearl") >= 1 then
+        State.AddItem("deep_pearl", -1)
+        State.AddItem("ghost_lantern", 1)
+        State.AddXP(80)
+        State.Emit("ghostTrade", "ghost_lantern")
+        return true, "ghost_lantern"
+    elseif State.Count("coin") >= 65 then
+        State.AddItem("coin", -65)
+        State.AddItem("abyssal_relic", 1)
+        State.AddXP(65)
+        State.Emit("ghostTrade", "abyssal_relic")
+        return true, "abyssal_relic"
+    end
+    return false, "lack"
+end
+
+function World.ActiveKraken()
+    local now = World.time or 0
+    local rx, ry = World.raft.x, World.raft.y
+    local rad = 22 + HullExtra()
+    for _, kz in ipairs(World.encounters.krakens or {}) do
+        if now >= (kz.cdUntil or 0) and Dist2(rx, ry, kz.x, kz.y) <= (rad * rad) then
+            return kz
+        end
+    end
+    return nil
+end
+
+function World.HitKraken(kz)
+    kz = kz or World.ActiveKraken()
+    if not kz then return false end
+    local dmg = (State.Count("harpoon_steel") > 0 or State.Count("spear") > 0) and 2 or 1
+    kz.hits = (kz.hits or 0) + dmg
+    if kz.hits >= (kz.need or 3) then
+        kz.hits = 0
+        kz.cdUntil = (World.time or 0) + 180
+        State.AddItem("abyssal_relic", 1)
+        State.AddItem("royal_compass", 1)
+        State.AddItem("coin", 45)
+        State.AddXP(120)
+        if State.data and State.data.world then
+            State.data.world.krakenRepels = (State.data.world.krakenRepels or 0) + 1
+        end
+        State.Emit("krakenRepel", true)
+        return true, true
+    end
+    State.Emit("krakenRepel", false)
+    return true, false
+end
+
+function World.SpawnBottleTreasure()
+    local d = State.data
+    d.world = d.world or {}
+    d.world.treasures = d.world.treasures or {}
+    local active = 0
+    for _, tr in ipairs(d.world.treasures) do
+        if not tr.found then active = active + 1 end
+    end
+    if active >= 5 then
+        for i = #d.world.treasures, 1, -1 do
+            if d.world.treasures[i].found then table.remove(d.world.treasures, i) end
+        end
+    end
+    local ang = math.random() * math.pi * 2
+    local dist = 34 + math.random() * 44
+    local tx = math.floor(World.raft.x + math.cos(ang) * dist + 0.5)
+    local ty = math.floor(World.raft.y + math.sin(ang) * dist + 0.5)
+    local spot = { x = tx, y = ty, found = false, day = d.dayNight.day or 1 }
+    table.insert(d.world.treasures, spot)
+    if #d.world.treasures > 6 then table.remove(d.world.treasures, 1) end
+    local tcx = math.floor(tx / 32 + 0.5)
+    local tcy = math.floor(ty / 32 + 0.5)
+    d.visitedChunks[tcx .. "," .. tcy] = true
+    State.Emit("treasureSpawn", spot)
+    return spot
+end
+
+function World.NearTreasure()
+    local d = State.data
+    local trs = d and d.world and d.world.treasures
+    if not trs then return nil end
+    local r = 7.5 + HullExtra()
+    local r2 = r * r
+    for i, tr in ipairs(trs) do
+        if not tr.found and Dist2(World.raft.x, World.raft.y, tr.x, tr.y) <= r2 then
+            return tr, i
+        end
+    end
+    return nil
+end
+
+function World.DigTreasure()
+    local tr, idx = World.NearTreasure()
+    if not tr then return false, "far" end
+    tr.found = true
+    local hasShovel = State.Count("shovel") > 0
+    local coinGain = hasShovel and math.random(24, 38) or math.random(14, 24)
+    State.AddItem("coin", coinGain)
+    State.AddItem("deep_pearl", 1)
+    if hasShovel then
+        State.AddItem("chart_piece", 1)
+    end
+    if math.random() < 0.6 then
+        State.AddItem("seed_pumpkin", 1)
+    end
+    State.AddXP(45)
+    State.Emit("treasureFound", coinGain, hasShovel)
+    table.remove(State.data.world.treasures, idx)
+    return true, coinGain
+end
+
+function World.TowHome()
+    local r = World.raft
+    r.x, r.y, r.vx, r.vy, r.speed = 0, 0, 0, 0, 0
+    World.cam.x, World.cam.y = 0, 0
+    if State.data and State.data.world then
+        State.data.world.raftX = 0
+        State.data.world.raftY = 0
+    end
+    World.TrackExploration()
+    State.Emit("towHome")
+    return true
+end
+
+function World.ToggleCustomPin(wx, wy)
+    local d = State.data
+    d.world = d.world or {}
+    d.world.customPins = d.world.customPins or {}
+    local pins = d.world.customPins
+    for i, p in ipairs(pins) do
+        if Dist2(p.x, p.y, wx, wy) <= 18 * 18 then
+            table.remove(pins, i)
+            return false, #pins
+        end
+    end
+    if #pins >= 8 then table.remove(pins, 1) end
+    pins[#pins + 1] = { x = math.floor(wx + 0.5), y = math.floor(wy + 0.5) }
+    return true, #pins
 end
 
 function World.NearReef()
@@ -394,13 +863,17 @@ function World.GetPrimaryAction()
         return "dive_harpoon", "射叉", "dive_harpoon", (Dive.FindAimFish() ~= nil)
     end
     if World.mode == "island" then
+        local lm = Island.NearestLandmark and Island.NearestLandmark()
+        if lm then
+            return "landmark", lm.cta or "互动", lm.icon or "anchor", true
+        end
         local ready = Island.NearestNode() ~= nil
         return "gather", "采集", "gather", ready
     end
     return "salvage", "打捞", "hand", World.HasTargetInRange()
 end
 
--- 独立场景交互按钮动作（仅管外部邂逅与转场：上浮/返航/赶鲨/商人/登岛/潜水；竹筏设施改由直接点击开启）
+-- 独立场景交互按钮动作（仅管外部邂逅与转场：上浮/返航/赶鲨/海妖/灯塔/奇观/商人/登岛/潜水）
 function World.GetInteractAction()
     if World.mode == "dive" then
         return "surface", "上浮", "sail", (Dive.diver.y >= -3.6 or Dive.TotalHaulCount() >= 6)
@@ -409,7 +882,19 @@ function World.GetInteractAction()
         return "leave_island", "返航", "sail", Island.NearDock()
     end
     if Shark.IsThreat() then return "shark", "赶鲨", "spear", true end
+    if World.ActiveKraken() then return "kraken", "击退", "spear", true end
+    local lh = World.NearLighthouse()
+    if lh and not (State.data.world and State.data.world.lighthouses and State.data.world.lighthouses[lh.id]) then
+        return "lighthouse", "点亮", "lighthouse_lens", true
+    end
+    if World.NearGhostShip() then return "ghost_ship", "幽灵商", "ghost_lantern", true end
+    if World.NearWhaleLoot() then return "whale_loot", "龙涎香", "ambergris", true end
+    if World.NearGeyser() then return "geyser", "采硫", "obsidian", true end
+    if World.NearIceberg() then return "iceberg", "凿冰", "ice_crystal", true end
     if World.NearMerchant() then return "merchant", "交易", "merchant", true end
+    if World.NearTreasure and World.NearTreasure() then
+        return "treasure", "挖宝", "shovel", true
+    end
     local isl = World.NearIsland()
     if isl and (State.data.level >= 2 or State.data.quest >= 10) then
         return "island", "登岛", "island", true
@@ -481,13 +966,45 @@ local function UpdateRaft(dt, mx, my)
     local len = math.sqrt(mx * mx + my * my)
     if len > 1 then mx, my, len = mx / len, my / len, 1 end
     if anchored then mx, my, len = 0, 0, 0 end
+
+    -- 顺风风帆 (+20%) 与六大洋流高速带 (x1.65+)
+    local sails = State.FacilityCount("sail")
+    local tailwind = false
+    if sails > 0 and len > 0.1 and DayNight.windAngle then
+        local head = math.atan(my, mx)
+        local diff = math.abs(((head - DayNight.windAngle + math.pi) % (math.pi * 2)) - math.pi)
+        if diff <= math.pi / 3 then
+            maxSpd = maxSpd * 1.20
+            tailwind = true
+        end
+    end
+    World.tailwindActive = tailwind
+
+    local curDx, curDy, curMul, curName = World.GetCurrentPush(r.x, r.y)
+    World.inCurrentName = curName
+    if curMul then
+        maxSpd = maxSpd * curMul
+    end
+
     local tvx, tvy = mx * maxSpd, my * maxSpd
+    if curDx and not anchored then
+        tvx = tvx + curDx * 3.8
+        tvy = tvy + curDy * 3.8
+    end
     local rate = (len > 0.01) and (R.accel / R.maxSpeed * 2) or (R.drag / R.maxSpeed * 2)
     local k = math.min(1, rate * dt)
     r.vx = r.vx + (tvx - r.vx) * k
     r.vy = r.vy + (tvy - r.vy) * k
     r.x = r.x + r.vx * dt
     r.y = r.y + r.vy * dt
+    -- 2400m 世界软半径围栏（1200m 处柔和回弹）
+    local maxR = (Config.World and Config.World.worldRadius) or 1200
+    local r2 = r.x * r.x + r.y * r.y
+    if r2 > maxR * maxR then
+        local d = math.sqrt(r2)
+        r.x = r.x * (maxR / d)
+        r.y = r.y * (maxR / d)
+    end
     -- 风暴侧风推船（下锚可稳住船身）
     if eff.storm and not anchored then
         r.x = r.x + 0.85 * dt
@@ -495,7 +1012,7 @@ local function UpdateRaft(dt, mx, my)
     end
     for i = 1, #obstacles_ do
         local o = obstacles_[i]
-        local minD = o.r + R.radius
+        local minD = o.r + World.HullRadius()
         local dx, dy = r.x - o.x, r.y - o.y
         local d2 = dx * dx + dy * dy
         if d2 < minD * minD and d2 > 1e-6 then
@@ -623,6 +1140,76 @@ local function UpdateCamera(dt)
     World.cam.y = World.cam.y + (ty - World.cam.y) * k
 end
 
+local function UpdateEncounters(dt)
+    local enc = Config.World and Config.World.encounters or {}
+    local t = World.time or 0
+    local rx, ry = World.raft.x, World.raft.y
+    local anchored = Build.HasAnchor()
+
+    -- 蓝鲸环游 & 定期吐纳龙涎香
+    local wr = enc.whaleRoute
+    if wr and World.encounters.whale then
+        local w = World.encounters.whale
+        w.ang = t * (wr.spd or 0.055)
+        w.x = wr.cx + math.cos(w.ang) * wr.rx
+        w.y = wr.cy + math.sin(w.ang) * wr.ry
+        if Dist2(rx, ry, w.x, w.y) <= 45 * 45 and not w.spotted then
+            w.spotted = true
+            State.Emit("whaleSpot", "sight")
+        elseif Dist2(rx, ry, w.x, w.y) > 85 * 85 then
+            w.spotted = false
+        end
+        w.lootCd = (w.lootCd or 16) - dt
+        if w.lootCd <= 0 then
+            w.lootCd = 24
+            w.lootSpot = { x = w.x + (rand() - 0.5) * 8, y = w.y + (rand() - 0.5) * 8 }
+        end
+    end
+
+    -- 幽灵船巡游
+    local gsCfg = enc.ghostShip
+    if gsCfg and World.encounters.ghost then
+        local g = World.encounters.ghost
+        g.ang = t * (gsCfg.spd or 0.075)
+        g.x = gsCfg.cx + math.cos(g.ang) * gsCfg.rx
+        g.y = gsCfg.cy + math.sin(g.ang) * gsCfg.ry
+    end
+
+    -- 浮冰缓缓飘移
+    for _, ib in ipairs(World.encounters.icebergs or {}) do
+        if (ib.cd or 0) > 0 then ib.cd = math.max(0, ib.cd - dt) end
+        local a = t * (ib.spd or 0.1)
+        ib.x = ib.ax + math.cos(a) * (ib.rx or 24)
+        ib.y = ib.ay + math.sin(a * 0.8) * (ib.ry or 18)
+    end
+
+    -- 熔岩间歇泉冷却/喷发节律 (14s 周期: 9..14s 为可采冷却期)
+    for _, gy in ipairs(World.encounters.geysers or {}) do
+        if (gy.cd or 0) > 0 then gy.cd = math.max(0, gy.cd - dt) end
+        local p = (t + (gy.phase or 0)) % 14
+        gy.erupt = (p >= 4 and p < 8.5)
+        gy.cool = (p >= 8.5)
+    end
+
+    -- 漩涡加速外圈与轻柔牵引
+    for _, wp in ipairs(World.encounters.whirlpools or {}) do
+        if (wp.lootCd or 0) > 0 then wp.lootCd = math.max(0, wp.lootCd - dt) end
+        local d2 = Dist2(rx, ry, wp.x, wp.y)
+        local rOuter = (wp.r or 14) * 1.75
+        if not anchored and d2 < rOuter * rOuter and d2 > 1.0 then
+            local d = math.sqrt(d2)
+            local tx, ty = -(ry - wp.y) / d, (rx - wp.x) / d
+            World.raft.x = World.raft.x + tx * 2.4 * dt
+            World.raft.y = World.raft.y + ty * 2.4 * dt
+            if d < (wp.r or 14) and (wp.lootCd or 0) <= 0 then
+                wp.lootCd = 28
+                State.AddItem("glow_kelp", 1)
+                State.Emit("toast", "漩涡卷起荧光海藻！")
+            end
+        end
+    end
+end
+
 function World.Update(dt, mx, my, playing)
     World.time = World.time + dt
     local vNow = (State.data and State.data.raft and State.data.raft.vehicle) or 1
@@ -650,10 +1237,14 @@ function World.Update(dt, mx, my, playing)
         UpdateCamera(dt)
         return
     end
-    UpdateRaft(dt, mx or 0, my or 0)
-    UpdateDebris(dt)
-    UpdateHook(dt)
-    UpdateMarker(dt)
+    if playing then
+        UpdateRaft(dt, mx or 0, my or 0)
+        UpdateEncounters(dt)
+        World.TrackExploration()
+        UpdateDebris(dt)
+        UpdateHook(dt)
+        UpdateMarker(dt)
+    end
     UpdateFx(dt)
     UpdateCamera(dt)
     if playing then

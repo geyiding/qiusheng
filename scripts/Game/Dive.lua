@@ -6,6 +6,7 @@
 --   3. 风险-回报随身战利品袋：安全上浮 100% 入包；水下缺氧昏迷救援损失 50% 收获
 -- ============================================================================
 
+local Config = require("Game/Config")
 local State = require("Game/State")
 
 local Dive = {
@@ -15,6 +16,7 @@ local Dive = {
     SURFACE_Y = 0,
     active = false,
     wreckIdx = 1,
+    biome = "shallow",
     time = 0,
     ox = 100,
     oxMax = 100,
@@ -123,12 +125,14 @@ function Dive.Start(wreckIdx, force)
     Dive.active = true
     Dive.wreckIdx = wreckIdx
     Dive.time = 0
-    Dive.oxMax = 100
-    Dive.ox = 100
+    local eq = State.GetEquipBonuses and State.GetEquipBonuses() or {}
+    Dive.oxMax = 100 + (eq.oxBonus or 0)
+    Dive.ox = Dive.oxMax
     Dive.collectedCount = 0
     Dive.totalCount = #INTERACT_SPECS
     Dive.fishCaught = 0
     Dive.sharkHits = 0
+    Dive.sharkMeatDrops = 0
     Dive.haul = {}
 
     local d = Dive.diver
@@ -148,8 +152,39 @@ function Dive.Start(wreckIdx, force)
     hp.cd = 0
     hp.hitFish = nil
 
+    local wSpec = Config.World and Config.World.wrecks and Config.World.wrecks[wreckIdx]
+    local wTier = (wSpec and wSpec.tier) or ((wreckIdx <= 3) and 1 or ((wreckIdx <= 6) and 2 or ((wreckIdx <= 9) and 3 or 4)))
+    local dBiome = (wSpec and wSpec.diveBiome) or "shallow"
+    Dive.biome = dBiome
     Dive.treasures = {}
     for i, t in ipairs(INTERACT_SPECS) do
+        local lootList = {}
+        local tName = t.name
+        for _, it in ipairs(t.loot) do
+            local lid, lqty = it[1], it[2]
+            if wTier == 1 and (lid == "steam_core" or lid == "deep_pearl") then
+                lid = (lid == "steam_core") and "metal" or "coin"
+                lqty = (lid == "coin") and 8 or 2
+            elseif wTier == 2 and lid == "steam_core" then
+                lid = "glow_kelp"
+                lqty = 2
+            elseif wTier >= 3 and (lid == "coin" or lid == "metal") then
+                lqty = math.floor(lqty * 1.4)
+            end
+            lootList[#lootList + 1] = { lid, lqty }
+        end
+        if dBiome == "kelp" and i == 5 then
+            tName = "潜艇声纳箱"
+            lootList[#lootList + 1] = { "glow_kelp", 2 }
+        elseif dBiome == "volcano" and (i == 5 or i == 6) then
+            tName = (i == 5) and "黑曜祭坛匣" or "热泉矿匣"
+            lootList[#lootList + 1] = { "obsidian", 1 }
+            lootList[#lootList + 1] = { "sulfur", 1 }
+        elseif dBiome == "abyss" and (i == 5 or i == 6) then
+            tName = (i == 5) and "幽灵船长箱" or "极渊圣匣"
+            lootList[#lootList + 1] = { "abyssal_relic", 1 }
+            lootList[#lootList + 1] = { "ice_crystal", 1 }
+        end
         Dive.treasures[i] = {
             id = i,
             x = t.x,
@@ -160,14 +195,38 @@ function Dive.Start(wreckIdx, force)
             work = 0,
             workNeed = t.workNeed or 1,
             shake = 0,
-            name = t.name,
-            loot = t.loot,
+            name = tName,
+            loot = lootList,
             taken = false,
         }
     end
 
+    local biomeFish = FISH_SPECS
+    if dBiome == "volcano" then
+        biomeFish = {}
+        for idx, f in ipairs(FISH_SPECS) do
+            local copy = {}
+            for k, v in pairs(f) do copy[k] = v end
+            if idx >= 4 and idx <= 6 then
+                copy.fishId = "crab_lava"
+                copy.name = "火山赤蟹"
+            end
+            biomeFish[idx] = copy
+        end
+    elseif dBiome == "abyss" then
+        biomeFish = {}
+        for idx, f in ipairs(FISH_SPECS) do
+            local copy = {}
+            for k, v in pairs(f) do copy[k] = v end
+            if idx >= 7 then
+                copy.fishId = (idx == 8) and "fish_angler" or "fish_ice_cod"
+                copy.name = (idx == 8) and "深渊灯鱼" or "极地冰鳕"
+            end
+            biomeFish[idx] = copy
+        end
+    end
     Dive.fish = {}
-    for i, f in ipairs(FISH_SPECS) do
+    for i, f in ipairs(biomeFish) do
         Dive.fish[i] = {
             id = i,
             fishId = f.fishId,
@@ -432,7 +491,8 @@ local function UpdateHarpoon(dt)
             if f.alive and not f.hooked then
                 local dx, dy = f.x - hp.x, f.y - hp.y
                 if dx * dx + dy * dy <= 0.72 * 0.72 then
-                    f.hp = f.hp - 1
+                    local dmg = (State.Count("harpoon_steel") > 0) and 2 or 1
+                    f.hp = f.hp - dmg
                     f.spook = 1.6
                     for _ = 1, 4 do SpawnBubble(f.x, f.y, 1.8) end
                     if f.hp <= 0 then
@@ -452,8 +512,11 @@ local function UpdateHarpoon(dt)
                 if dx * dx + dy * dy <= 1.28 * 1.28 then
                     h.stun = 4.5
                     Dive.sharkHits = Dive.sharkHits + 1
-                    local droppedMeat = (Dive.sharkHits % 2 == 0)
-                    if droppedMeat then AddToHaul("shark_meat", 1) end
+                    local droppedMeat = (Dive.sharkHits % 2 == 0) and ((Dive.sharkMeatDrops or 0) < 2)
+                    if droppedMeat then
+                        Dive.sharkMeatDrops = (Dive.sharkMeatDrops or 0) + 1
+                        AddToHaul("shark_meat", 1)
+                    end
                     for _ = 1, 6 do SpawnBubble(h.x, h.y, 2.2) end
                     State.Emit("diveSharkHit", droppedMeat)
                     hp.state = "reel"

@@ -91,6 +91,28 @@ function UIKit.Draw(nvg, name, x, y, w, h, alpha)
     return true
 end
 
+function UIKit.DrawSpriteFrame(nvg, name, timeSec, x, y, w, h, alpha)
+    local m = Manifest.images and Manifest.images[name]
+    if not m or not m.fw or not m.fh then return false end
+    local e = GetEntry(nvg, name)
+    if not e then return false end
+    local frames = m.frames or 1
+    local fps = m.fps or 30
+    local idx = floor((timeSec or 0) * fps)
+    if m.loop ~= false then
+        idx = idx % frames
+    else
+        idx = min(frames - 1, max(0, idx))
+    end
+    local cols = m.cols or max(1, floor(e.w / m.fw))
+    local col = idx % cols
+    local row = floor(idx / cols)
+    x, y, w, h = floor(x + 0.5), floor(y + 0.5), floor(w + 0.5), floor(h + 0.5)
+    if w <= 0 or h <= 0 then return true end
+    BlitSlice(nvg, e, col * m.fw, row * m.fh, m.fw, m.fh, x, y, w, h, alpha or 1, false, false, 0, 0, 0, 0)
+    return true
+end
+
 local function DrawFallbackFrame(nvg, name, x, y, w, h, alpha)
     local st = FALLBACK_STYLE[name]
     if not st then return end
@@ -449,11 +471,13 @@ function UIKit.TabBar(labels, onSelect, height)
     local tabs = {}
     local activeIdx = 1
     local rowChildren = {}
+    local nTabs = #labels
+    local fontSz = (nTabs >= 6) and 13 or ((nTabs >= 5) and 14 or 16)
     for i, text in ipairs(labels) do
         local slice = NineSlice({ preset = (i == 1) and "tab_on" or "tab_off" })
         local lbl = UI.Label({
             text = text,
-            fontSize = 16,
+            fontSize = fontSz,
             fontColor = (i == 1) and Config.UIColor.ink or Config.UIColor.text,
             fontWeight = "bold",
             textAlign = "center",

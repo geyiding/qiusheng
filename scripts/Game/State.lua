@@ -45,6 +45,12 @@ local BAG_EXEMPT = {
     royal_compass = true,
     chart_piece = true,
     message_note = true,
+    obsidian = true,
+    ice_crystal = true,
+    ambergris = true,
+    abyssal_relic = true,
+    sunstone = true,
+    lighthouse_lens = true,
 }
 
 local function FreshData()
@@ -55,6 +61,9 @@ local function FreshData()
         hp = Config.Survival.max,
         water = Config.Survival.max,
         food = Config.Survival.max,
+        temp = 24.0,
+        wet = 0,
+        sickTimer = 0,
         level = 1,
         xp = 0,
         quest = 1,
@@ -67,6 +76,12 @@ local function FreshData()
             cup_empty = 1,
             hook = 1,
         },
+        equip = {
+            head = nil,
+            body = nil,
+            charm = nil,
+        },
+        overflow = {},
         questStats = {
             built = {},
             crafted = {},
@@ -76,6 +91,12 @@ local function FreshData()
             harvested = 0,
             repelShark = 0,
             orders = 0,
+            cooked = 0,
+            sickCured = 0,
+            lighthouses = 0,
+            biomes = {},
+            islandsVisited = {},
+            puzzlesDone = 0,
         },
         raft = {
             tiles = DefaultTiles(),
@@ -84,12 +105,29 @@ local function FreshData()
             activeDeck = 1,
             anchored = false,
             fuel = 0,
+            rescueCount = 0,
+        },
+        world = {
+            raftX = 0,
+            raftY = 0,
+            homeBeacon = true,
+            customPins = {},
+            revealedAreas = {},
+            treasures = {},
+            trail = {},
+            lighthouses = {},
+            puzzles = {},
+            windAngle = 0.6,
+            radioTarget = nil,
+            bazaarBuffUntil = 0,
+            coralBuffUntil = 0,
+            krakenRepels = 0,
         },
         blueprints = {
             foundation = true, chest = true, purifier = true, grill = true,
             planter = true, sail = true, workbench = true, net = true, anchor = true,
             bed = true, rain_catcher = true, lantern = true, shark_fence = true,
-            smelter = true, loom = true, stew_pot = false, coop = false,
+            smelter = true, loom = true, stew_pot = true, coop = false,
             beehive = false, greenhouse = false, sprinkler = false, hammock = true, parasol = true,
         },
         codex = { fish = {}, crops = {} },
@@ -97,12 +135,14 @@ local function FreshData()
         cat = { name = Config.Cat.defaultName, mood = 10, affinity = 1, lastPetAt = 0, rescueCdUntil = 0, alert = false },
         island = { nodes = {}, resetAt = 0, byId = {}, discovered = { near_1 = true } },
         wrecks = { cooldowns = {} },
-        merchant = { active = false, timer = 0, stock = {} },
+        merchant = { active = false, timer = 0, stock = {}, lastSpawnDay = 0 },
         orders = { slots = {}, nextRefreshAt = 0 },
         buffs = { doubleSalvageUntil = 0, satiatedUntil = 0, xpBoostUntil = 0, rescueShieldUntil = 0 },
-        adLimits = { day = 1, revive = 0, doubleSalvage = 0, ripenCrop = 0, refreshShop = 0 },
+        adLimits = { day = 1, utcDay = os.date("!%Y-%m-%d"), revive = 0, doubleSalvage = 0, ripenCrop = 0, refreshShop = 0 },
         milestones = { raft = 0, fish = 0, voyage = 0, trade = 0 },
+        tutorial = { step = 1, active = true, seenFirst = {} },
         guideDismissed = false,
+        statusGuideDismissed = false,
         redeemedCodes = {},
         visitedChunks = {},
     }
@@ -224,13 +264,151 @@ function State.RodLevel()
     return 0
 end
 
+function State.CanAdd(id, n)
+    if (n or 1) <= 0 then return true end
+    if BAG_EXEMPT[id] or State.Count(id) > 0 then return true end
+    if State.UsedSlots() < State.Capacity() then return true end
+    local ov = State.data.overflow or {}
+    for _, slot in ipairs(ov) do
+        if slot.id == id then return true end
+    end
+    return #ov < (Config.Survival.overflowCap or 12)
+end
+
+function State.PushOverflow(id, n)
+    if not id or (n or 0) <= 0 then return 0 end
+    State.data.overflow = State.data.overflow or {}
+    local ov = State.data.overflow
+    for _, slot in ipairs(ov) do
+        if slot.id == id then
+            slot.n = (slot.n or 0) + n
+            State.Emit("overflow", id, n)
+            return n
+        end
+    end
+    local cap = Config.Survival.overflowCap or 12
+    if #ov >= cap then
+        State.Emit("bagFull", id)
+        return 0
+    end
+    ov[#ov + 1] = { id = id, n = n }
+    State.Emit("overflow", id, n)
+    return n
+end
+
+function State.ClaimOverflow(idx)
+    local ov = State.data.overflow or {}
+    local slot = ov[idx]
+    if not slot or (slot.n or 0) <= 0 then return false, "empty" end
+    local id, n = slot.id, slot.n
+    if (not BAG_EXEMPT[id]) and State.Count(id) == 0 and State.UsedSlots() >= State.Capacity() then
+        return false, "full"
+    end
+    table.remove(ov, idx)
+    State.AddItem(id, n, true)
+    State.Emit("overflow")
+    return true, id, n
+end
+
+function State.DiscardItem(id, qty)
+    if not id or id == "coin" then return false, "locked" end
+    local cur = State.Count(id)
+    if cur <= 0 then return false, "empty" end
+    if id == "hook" and cur <= 1 then return false, "keep_hook" end
+    local drop = math.min(cur - ((id == "hook") and 1 or 0), math.max(1, qty or cur))
+    if drop <= 0 then return false, "keep_hook" end
+    State.AddItem(id, -drop)
+    return true, drop
+end
+
+function State.GetEquipBonuses()
+    local eq = State.data.equip or {}
+    local sum = { hotMit = 0, coldMit = 0, wetMit = 0, sickMit = 0, oxBonus = 0, heatShield = 0, speedBonus = 0, iceBonus = 0, abyssSight = false, nightSafe = false }
+    for _, slot in ipairs({ "head", "body", "charm" }) do
+        local id = eq[slot]
+        local def = id and Config.Items[id]
+        local st = def and def.stats
+        if st then
+            for k, v in pairs(st) do
+                if type(v) == "number" then
+                    sum[k] = (sum[k] or 0) + v
+                elseif v then
+                    sum[k] = v
+                end
+            end
+        end
+    end
+    sum.hotMit = math.min(0.90, sum.hotMit)
+    sum.coldMit = math.min(0.90, sum.coldMit)
+    sum.wetMit = math.min(0.90, sum.wetMit)
+    sum.sickMit = math.min(0.75, sum.sickMit)
+    return sum
+end
+
+function State.BiomeAt(wx, wy)
+    wx, wy = wx or 0, wy or 0
+    local d = math.sqrt(wx * wx + wy * wy)
+    if d <= 340 then return "calm" end
+    if wy > 640 and wx > -320 and wx < 540 then return "storm_grave" end
+    if wx <= 80 and wy <= 140 then return "kelp" end
+    if wx > 260 and wy <= -220 and d > 480 then return "volcano" end
+    if wx <= -200 and wy > 140 then return "glacier" end
+    return "deep"
+end
+
+function State.GetSeason()
+    local dn = State.data and State.data.dayNight or {}
+    local seasons = Config.Seasons or {}
+    if #seasons == 0 then
+        return { id = 1, name = "晴季", full = "风和晴季", tempMod = 0, rainBoost = 0, fishMult = 1.0 }
+    end
+    local idx = dn.seasonOverride or ((math.floor(((dn.day or 1) - 1) / 5) % #seasons) + 1)
+    idx = math.max(1, math.min(#seasons, idx))
+    return seasons[idx]
+end
+
+function State.EquipItem(id)
+    local def = Config.Items[id]
+    if not def or not def.slot then return false, "invalid" end
+    if State.Count(id) <= 0 then return false, "empty" end
+    local d = State.data
+    d.equip = d.equip or {}
+    local slot = def.slot
+    local old = d.equip[slot]
+    d.inv[id] = d.inv[id] - 1
+    if old and old ~= "" then
+        State.AddItem(old, 1, true)
+    end
+    d.equip[slot] = id
+    State.Emit("inv", id, -1, d.inv[id])
+    State.Emit("equip", slot, id, old)
+    State.Emit("stats")
+    return true, slot
+end
+
+function State.UnequipSlot(slot)
+    local d = State.data
+    if not d.equip or not d.equip[slot] then return false, "empty" end
+    local old = d.equip[slot]
+    d.equip[slot] = nil
+    State.AddItem(old, 1, true)
+    State.Emit("equip", slot, nil, old)
+    State.Emit("stats")
+    return true, old
+end
+
 function State.AddItem(id, n, forceBypass)
     n = n or 1
     local d = State.data.inv
     local prev = d[id] or 0
     if n > 0 and prev == 0 and (not BAG_EXEMPT[id]) and (not forceBypass) then
         if State.UsedSlots() >= State.Capacity() then
-            State.Emit("bagFull", id)
+            local pushed = State.PushOverflow(id, n)
+            if pushed > 0 then
+                State.Emit("inv", id, 0, d[id] or 0)
+                State.CheckQuest()
+                return pushed, true
+            end
             return 0, false
         end
     end
@@ -258,28 +436,87 @@ function State.SpendCost(cost)
 end
 
 -- ---------------------------------------------------------------------------
--- 使用食物/饮品
+-- 使用食物 / 饮品 / 装备 / 功能道具
 -- ---------------------------------------------------------------------------
 function State.UseItem(id)
     local def = Config.Items[id]
-    if not def or not def.use or State.Count(id) <= 0 then return false, "empty" end
+    if not def or State.Count(id) <= 0 then return false, "empty" end
+    if def.slot then
+        return State.EquipItem(id)
+    end
+    if not def.use then return false, "empty" end
     local d = State.data
     local mx = Config.Survival.max
     local u = def.use
+
+    if u.action == "telescope" then
+        State.Emit("useTelescope")
+        return true, "telescope"
+    elseif u.action == "radio_beacon" then
+        State.Emit("useRadioBeacon")
+        return true, "radio_beacon"
+    elseif u.action == "message_note" then
+        d.inv[id] = d.inv[id] - 1
+        State.Emit("inv", id, -1, d.inv[id])
+        State.Emit("useBottle")
+        return true, "message_note"
+    end
+
     local canHeal = (u.hp or 0) > 0 and d.hp < mx
     local canWater = (u.water or 0) > 0 and d.water < mx
     local canFood = (u.food or 0) > 0 and d.food < mx
-    if not canHeal and not canWater and not canFood and not u.satiated and not u.xpBoost then
+    local canCure = (u.sick or 0) < 0 and (d.sickTimer or 0) > 0
+    local canCool = (u.cool or 0) > 0 and (d.temp or 24) > 25
+    local canWarm = (u.warm or 0) > 0 and (d.temp or 24) < 23
+    local canFuel = (u.fuel or 0) > 0 and (d.raft.vehicle or 1) >= 4
+    if not canHeal and not canWater and not canFood and not canCure and not canCool and not canWarm and not canFuel and not u.satiated and not u.xpBoost then
         return false, "full"
     end
+
     d.inv[id] = d.inv[id] - 1
     d.water = math.min(mx, d.water + (u.water or 0))
     d.food = math.min(mx, d.food + (u.food or 0))
-    d.hp = math.min(mx, d.hp + (u.hp or 0))
+    if (u.hp or 0) < 0 then
+        d.hp = math.max(10, d.hp + u.hp)
+    else
+        d.hp = math.min(mx, d.hp + (u.hp or 0))
+    end
+    if u.cool and u.cool > 0 then
+        d.temp = math.max(22, (d.temp or 24) - u.cool)
+    end
+    if u.warm and u.warm > 0 then
+        d.temp = math.min(26, (d.temp or 24) + u.warm)
+    end
+    if u.wet and u.wet < 0 then
+        d.wet = math.max(0, (d.wet or 0) + u.wet)
+    end
+    if u.fuel and u.fuel > 0 then
+        d.raft.fuel = math.min(300, (d.raft.fuel or 0) + u.fuel)
+        State.Emit("raft")
+    end
+    if u.sick then
+        if u.sick < 0 then
+            local before = d.sickTimer or 0
+            d.sickTimer = math.max(0, before + u.sick)
+            if before > 0 and d.sickTimer <= 0 then
+                State.RecordStat("sick_cured", id, 1)
+            end
+        elseif u.sick > 0 and not State.godMode then
+            d.sickTimer = math.max(d.sickTimer or 0, u.sick)
+        end
+    end
+    if def.rawRisk and def.rawRisk > 0 and not State.godMode and (d.dayNight.day >= 2 or (d.quest or 1) >= 5) then
+        local eq = State.GetEquipBonuses()
+        local chance = def.rawRisk * (1 - (eq.sickMit or 0))
+        if math.random() < chance then
+            d.sickTimer = math.max(d.sickTimer or 0, 28)
+            State.Emit("rawSick", id)
+        end
+    end
     if u.satiated then d.buffs.satiatedUntil = os.time() + u.satiated end
     if u.xpBoost then d.buffs.xpBoostUntil = os.time() + u.xpBoost end
-    if id == "cup_freshwater" then
-        d.inv.cup_empty = (d.inv.cup_empty or 0) + 1
+    if id == "cup_freshwater" or id == "cup_seawater" then
+        State.AddItem("cup_empty", 1, true)
     end
     State.Emit("inv", id, -1, d.inv[id])
     State.Emit("stats")
@@ -334,15 +571,23 @@ end
 
 function State.GetEffects()
     local d = State.data
+    local S = Config.Survival
     local eff = {}
-    eff.thirsty = d.water < 25
-    eff.hungry = d.food < 25
+    eff.thirsty = d.water < (S.thirstThresh or 25)
+    eff.hungry = d.food < (S.hungerThresh or 25)
     eff.satiated = (d.water > 80 and d.food > 80) or ((d.buffs.satiatedUntil or 0) > os.time())
     eff.raining = d.dayNight.weather == "rain"
     eff.storm = d.dayNight.weather == "storm"
     local t = d.dayNight.time or 0.2
     local isNight = t >= Config.DayNight.duskEnd and t < Config.DayNight.nightEnd
-    eff.darkNight = isNight and State.FacilityCount("lantern") == 0
+    local eq = State.GetEquipBonuses()
+    eff.darkNight = isNight and State.FacilityCount("lantern") == 0 and not eq.nightSafe
+    eff.temp = d.temp or 24
+    eff.wet = d.wet or 0
+    eff.hot = eff.temp >= (S.tempNeutralMax or 35)
+    eff.cold = eff.temp <= (S.tempNeutralMin or 15)
+    eff.soaked = eff.wet >= 60
+    eff.sick = (d.sickTimer or 0) > 0
     eff.casual = Prefs.data.casualMode == true
     eff.protected = (d.buffs.rescueShieldUntil or 0) > os.time()
     eff.comfortMit = math.min(0.36, math.floor(State.GetComfort() / 25) * 0.06)
@@ -402,6 +647,20 @@ function State.RecordStat(kind, key, delta)
         st.repelShark = (st.repelShark or 0) + delta
     elseif kind == "order" then
         st.orders = (st.orders or 0) + delta
+    elseif kind == "cook" then
+        st.cooked = (st.cooked or 0) + delta
+    elseif kind == "sick_cured" then
+        st.sickCured = (st.sickCured or 0) + delta
+    elseif kind == "lighthouse" then
+        st.lighthouses = (st.lighthouses or 0) + delta
+    elseif kind == "biome" then
+        st.biomes = st.biomes or {}
+        if key then st.biomes[key] = true end
+    elseif kind == "island_visit" then
+        st.islandsVisited = st.islandsVisited or {}
+        if key then st.islandsVisited[key] = true end
+    elseif kind == "puzzle" then
+        st.puzzlesDone = (st.puzzlesDone or 0) + delta
     end
     State.CheckQuest()
 end
@@ -433,6 +692,16 @@ function State.QuestProgress()
     if q.type == "order" then return math.min(st.orders or 0, q.count), q.count end
     if q.type == "codex_fish" then return math.min(State.CodexFishCount(), q.count), q.count end
     if q.type == "comfort" then return math.min(State.GetComfort(), q.count), q.count end
+    if q.type == "lighthouse" then
+        local cnt = 0
+        for _, v in pairs((d.world and d.world.lighthouses) or {}) do if v then cnt = cnt + 1 end end
+        cnt = math.max(cnt, st.lighthouses or 0)
+        return math.min(cnt, q.count), q.count
+    end
+    if q.type == "biome" then
+        local visited = (st.biomes and st.biomes[q.target]) or (State.BiomeAt(d.world and d.world.raftX or 0, d.world and d.world.raftY or 0) == q.target)
+        return visited and 1 or 0, 1
+    end
     if q.type == "reach" then
         return (State.islandDist <= Config.World.reachDist) and 1 or 0, 1
     end
@@ -440,13 +709,21 @@ function State.QuestProgress()
 end
 
 function State.GetComfort()
+    local counts = {}
     local c = 0
     for _, f in pairs(State.data.raft.facilities) do
+        local bonus = 0
         for _, b in ipairs(Config.Builds) do
             if b.id == f.id then
-                c = c + (b.comfort or 0)
+                bonus = b.comfort or 0
                 break
             end
+        end
+        if bonus > 0 then
+            local k = (counts[f.id] or 0) + 1
+            counts[f.id] = k
+            local mul = (k == 1) and 1.0 or ((k == 2) and 0.5 or 0.25)
+            c = c + math.max(1, math.floor(bonus * mul + 0.5))
         end
     end
     return c
@@ -551,52 +828,197 @@ function State.NextQuest()
 end
 
 -- ---------------------------------------------------------------------------
--- 生存属性衰减
+-- 生存属性衰减、冷热潮湿、与四大保底机制
 -- ---------------------------------------------------------------------------
-local function HasAnyConsumable()
-    for id, cnt in pairs(State.data.inv) do
-        if cnt and cnt > 0 then
-            local def = Config.Items[id]
-            if def and def.use then return true end
+function State.EnsureAdLimitsDay()
+    local al = State.data.adLimits
+    if not al then return end
+    local curDay = (State.data.dayNight and State.data.dayNight.day) or 1
+    local curUtc = os.date("!%Y-%m-%d")
+    if al.day ~= curDay or (al.utcDay and al.utcDay ~= curUtc) then
+        al.day = curDay
+        al.utcDay = curUtc
+        al.revive = 0
+        al.doubleSalvage = 0
+        al.ripenCrop = 0
+        al.refreshShop = 0
+    end
+end
+
+local lastCatFeedAt_ = 0
+
+local function ConsumeSafeByNeed(need)
+    local d = State.data
+    local ok = false
+    if need == "water" then
+        for _, id in ipairs({ "herbal_tea", "cup_freshwater", "coconut", "watermelon" }) do
+            if (d.inv[id] or 0) > 0 then
+                ok = State.UseItem(id)
+                break
+            end
+        end
+    elseif need == "food" then
+        for _, id in ipairs({ "dish_fish_soup", "dish_veggie_stew", "dish_crab_feast", "fish_cooked", "potato_baked", "coconut", "honey" }) do
+            if (d.inv[id] or 0) > 0 then
+                ok = State.UseItem(id)
+                break
+            end
+        end
+        if not ok then
+            for id, cnt in pairs(d.inv) do
+                local def = cnt > 0 and Config.Items[id]
+                if def and def.use and (def.use.food or 0) > 0 and not def.rawRisk then
+                    ok = State.UseItem(id)
+                    break
+                end
+            end
         end
     end
-    return false
+    if ok then
+        local now = os.time()
+        if (now - lastCatFeedAt_) >= 15 then
+            lastCatFeedAt_ = now
+            State.Emit("catFeed", need)
+        end
+    end
+    return ok
+end
+
+local function MarkFirstStatus(kind)
+    local tut = State.data.tutorial
+    if not tut then return end
+    tut.seenFirst = tut.seenFirst or {}
+    if not tut.seenFirst[kind] then
+        tut.seenFirst[kind] = true
+        State.Emit("firstStatus", kind)
+    end
 end
 
 function State.Tick(dt)
     if not State.playing then return end
     local d = State.data
     if d.dead then return end
+    State.EnsureAdLimitsDay()
     if State.godMode then
         d.hp, d.water, d.food = Config.Survival.max, Config.Survival.max, Config.Survival.max
+        d.temp, d.wet, d.sickTimer = 24.0, 0, 0
         State.Emit("stats")
         return
     end
+
     local S = Config.Survival
+    local eq = State.GetEquipBonuses()
+    local tod = (d.dayNight and d.dayNight.time) or 0.2
+    local wx = (d.dayNight and d.dayNight.weather) or "sunny"
+    local hasWarmStation = (State.FacilityCount("grill") + State.FacilityCount("smelter") + State.FacilityCount("lantern") + State.FacilityCount("stew_pot")) > 0
+    local hasShade = (State.FacilityCount("parasol") > 0) or ((d.raft.vehicle or 1) >= 4)
+
+    -- 新手第 1 天前 4 个引导步骤：先掌握淡水果腹与凉茶，不触发极端冷热与中毒（防死局）
+    local newbieSafe = (d.dayNight.day or 1) <= 1 and (d.quest or 1) <= 4
+    if newbieSafe then
+        d.temp = 24.0
+        d.wet = math.min(d.wet or 0, 35)
+        d.sickTimer = 0
+    else
+        -- 潮湿度更新
+        local wetGain = 0
+        if wx == "rain" then wetGain = 2.8 elseif wx == "storm" then wetGain = 5.0 end
+        if wetGain > 0 then
+            if hasShade then wetGain = wetGain * 0.35 end
+            wetGain = wetGain * (1 - (eq.wetMit or 0))
+            d.wet = math.min(100, (d.wet or 0) + wetGain * dt)
+        else
+            local dryRate = hasWarmStation and 6.5 or 3.8
+            d.wet = math.max(0, (d.wet or 0) - dryRate * dt)
+        end
+
+        -- 体温/环境温估算（结合海域生物群落 + 四季轮换）
+        local wxPos = (d.world and d.world.raftX) or 0
+        local wyPos = (d.world and d.world.raftY) or 0
+        local bId = State.BiomeAt(wxPos, wyPos)
+        local zDef = Config.World and Config.World.zones and Config.World.zones[bId]
+        local sDef = State.GetSeason()
+        local baseT = 24 + ((zDef and zDef.tempMod) or 0) + ((sDef and sDef.tempMod) or 0)
+        if wetGain > 0 and zDef and zDef.wetMult then
+            d.wet = math.min(100, (d.wet or 0) + wetGain * math.max(0, (zDef.wetMult - 1.0)) * dt)
+        end
+        local sunDelta = 0
+        if tod >= 0.30 and tod <= 0.60 then
+            local factor = (wx == "sunny") and 1.0 or ((wx == "cloudy") and 0.45 or 0.1)
+            sunDelta = 13.5 * factor
+            if hasShade then sunDelta = sunDelta - 6.0 end
+        elseif tod >= Config.DayNight.duskEnd or tod < 0.08 then
+            sunDelta = -10.5
+        elseif tod >= 0.08 and tod < 0.18 then
+            sunDelta = -4.0
+        end
+        local wxDelta = (wx == "rain" and -4.0) or (wx == "storm" and -7.5) or 0
+        local wetDelta = ((d.wet or 0) >= 55) and -4.0 or 0
+        local fireDelta = hasWarmStation and (tod >= Config.DayNight.duskEnd and 8.5 or 2.5) or 0
+        local targetT = baseT + sunDelta + wxDelta + wetDelta + fireDelta
+        if targetT > 26 then
+            targetT = 26 + (targetT - 26) * (1 - (eq.hotMit or 0))
+        elseif targetT < 22 then
+            targetT = 22 - (22 - targetT) * (1 - (eq.coldMit or 0))
+        end
+        d.temp = (d.temp or 24) + (targetT - (d.temp or 24)) * math.min(1, dt * 0.16)
+    end
+
+    if (d.sickTimer or 0) > 0 then
+        d.sickTimer = math.max(0, d.sickTimer - dt * (1 + (eq.sickMit or 0)))
+    end
+
     local eff = State.GetEffects()
+    if eff.hot then MarkFirstStatus("hot") end
+    if eff.cold then MarkFirstStatus("cold") end
+    if eff.soaked then MarkFirstStatus("wet") end
+    if eff.sick then MarkFirstStatus("sick") end
+
     local baseK = (eff.casual and 0.5 or 1.0)
         * (eff.protected and 0.5 or 1.0)
         * (1 - (eff.comfortMit or 0))
         * (eff.satiated and 0.65 or 1.0)
-    local waterK = eff.raining and (baseK * 0.6) or baseK
+    local waterK = (eff.raining and (baseK * 0.6) or baseK) * (eff.hot and 1.35 or 1.0)
+    local foodK = baseK * (eff.cold and 1.25 or 1.0)
     d.water = math.max(0, d.water - S.waterDecay * waterK * dt)
-    d.food = math.max(0, d.food - S.foodDecay * baseK * dt)
+    d.food = math.max(0, d.food - S.foodDecay * foodK * dt)
 
+    -- 保底 #1：橘猫自动投喂分类水/粮 + 急救包裹
     local now = os.time()
-    if (d.water < 16 or d.food < 16) and now >= ((d.cat and d.cat.rescueCdUntil) or 0) then
-        if not HasAnyConsumable() then
-            d.cat = d.cat or {}
-            d.cat.rescueCdUntil = now + 180
-            State.AddItem("cup_freshwater", 1, true)
-            State.AddItem("fish_cooked", 1, true)
-            State.Emit("catRescue")
-        end
+    if d.water < 16 then ConsumeSafeByNeed("water") end
+    if d.food < 16 then ConsumeSafeByNeed("food") end
+    if (d.water < 12 or d.food < 12) and now >= ((d.cat and d.cat.rescueCdUntil) or 0) then
+        d.cat = d.cat or {}
+        d.cat.rescueCdUntil = now + 240
+        State.AddItem("cup_freshwater", 1, true)
+        State.AddItem("fish_cooked", 1, true)
+        State.Emit("catRescue")
     end
 
+    -- 扣血或回血（轻松版海上饥荒保底 #2：自然消耗最低降到 20HP，不会因饿渴冷热直接致死）
+    local passiveDrain = 0
     if d.water <= 0 or d.food <= 0 then
-        d.hp = math.max(0, d.hp - S.starveDamage * (eff.casual and 0.5 or 1.0) * dt)
-    elseif d.water > 60 and d.food > 60 then
-        d.hp = math.min(S.max, d.hp + S.regen * dt)
+        passiveDrain = passiveDrain + (S.starveDamage or 1.4) * (eff.casual and 0.5 or 1.0)
+    end
+    if eff.hot or eff.cold then passiveDrain = passiveDrain + 0.45 end
+    if eff.sick then passiveDrain = passiveDrain + 0.40 end
+
+    if passiveDrain > 0 then
+        if d.hp > 20 then
+            d.hp = math.max(20, d.hp - passiveDrain * dt)
+        end
+        if d.hp <= 22 and now >= ((d.cat and d.cat.rescueCdUntil) or 0) then
+            d.cat = d.cat or {}
+            d.cat.rescueCdUntil = now + 300
+            d.raft.rescueCount = (d.raft.rescueCount or 0) + 1
+            d.water = math.max(d.water, 38)
+            d.food = math.max(d.food, 38)
+            d.hp = math.max(d.hp, 38)
+            d.buffs.rescueShieldUntil = now + 75
+            State.Emit("merchantAid")
+        end
+    elseif d.water > 60 and d.food > 60 and not eff.sick and not eff.hot and not eff.cold then
+        d.hp = math.min(S.max, d.hp + (S.regen or 0.32) * dt)
     end
     State.Emit("stats")
     if d.hp <= 0 then
@@ -662,6 +1084,38 @@ function State.Deserialize(tbl)
         end
     end
     Merge(fresh, tbl)
+    -- P0 修复：避免死亡存档或 1.3s questFinished 自动保存窗永久卡死，补齐新结构
+    if fresh.dead then
+        fresh.dead = false
+        fresh.hp = math.max(35, fresh.hp or 35)
+        fresh.water = math.max(40, fresh.water or 40)
+        fresh.food = math.max(40, fresh.food or 40)
+    end
+    if fresh.questFinished then
+        if (fresh.quest or 1) < #Config.Quests then
+            fresh.quest = (fresh.quest or 1) + 1
+            fresh.salvaged = 0
+            fresh.used = 0
+        end
+        fresh.questFinished = false
+    end
+    fresh.equip = fresh.equip or { head = nil, body = nil, charm = nil }
+    fresh.overflow = fresh.overflow or {}
+    fresh.world = fresh.world or { raftX = 0, raftY = 0, homeBeacon = true, customPins = {}, revealedAreas = {}, treasures = {}, trail = {}, lighthouses = {}, puzzles = {}, windAngle = 0.6 }
+    fresh.world.customPins = fresh.world.customPins or {}
+    fresh.world.revealedAreas = fresh.world.revealedAreas or {}
+    fresh.world.treasures = fresh.world.treasures or {}
+    fresh.world.trail = fresh.world.trail or {}
+    fresh.world.lighthouses = fresh.world.lighthouses or {}
+    fresh.world.puzzles = fresh.world.puzzles or {}
+    fresh.world.windAngle = fresh.world.windAngle or 0.6
+    fresh.questStats.biomes = fresh.questStats.biomes or {}
+    fresh.questStats.islandsVisited = fresh.questStats.islandsVisited or {}
+    fresh.tutorial = fresh.tutorial or { step = 1, active = true, seenFirst = {} }
+    fresh.tutorial.seenFirst = fresh.tutorial.seenFirst or {}
+    fresh.temp = fresh.temp or 24.0
+    fresh.wet = fresh.wet or 0
+    fresh.sickTimer = fresh.sickTimer or 0
     -- 保证初始 3x3 地基至少有 1 格存活，并收敛载具阶数与激活甲板层
     local count = 0
     for _ in pairs(fresh.raft.tiles) do count = count + 1 end
@@ -673,6 +1127,7 @@ function State.Deserialize(tbl)
     local maxD = (vDef and vDef.decks) or 1
     fresh.raft.activeDeck = math.max(1, math.min(maxD, math.floor(fresh.raft.activeDeck or 1)))
     State.data = fresh
+    State.EnsureAdLimitsDay()
     State.Emit("reset")
     State.Emit("stats")
     State.Emit("quest")

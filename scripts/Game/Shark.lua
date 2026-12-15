@@ -30,6 +30,16 @@ function Shark.IsThreat()
     return Shark.state == "approach" or Shark.state == "bite"
 end
 
+local function CanDropSharkMeat()
+    local d = State.data
+    local curDay = (d.dayNight and d.dayNight.day) or 1
+    if d.sharkMeatDay ~= curDay then
+        d.sharkMeatDay = curDay
+        d.sharkMeatCount = 0
+    end
+    return (d.sharkMeatCount or 0) < (Config.Shark.maxDailyMeat or 4)
+end
+
 function Shark.Hit()
     if not Shark.IsThreat() and Shark.state ~= "circle" then return false, "far" end
     local dmg = (State.Count("spear") > 0) and 2 or 1
@@ -37,23 +47,32 @@ function Shark.Hit()
     if Shark.hits >= Config.Shark.hitsToRepel then
         Shark.state = "flee"
         Shark.timer = Config.Shark.fleeDuration
+        Shark.cooldown = Config.Shark.threatCooldown or 90
         Shark.hits = 0
         Shark.targetTile = nil
         State.data.cat.alert = false
-        State.AddItem("shark_meat", 1)
+        local gotMeat = CanDropSharkMeat()
+        if gotMeat then
+            State.data.sharkMeatCount = (State.data.sharkMeatCount or 0) + 1
+            State.AddItem("shark_meat", 1)
+        end
         State.AddXP(30)
         State.RecordStat("repel_shark", "shark", 1)
-        State.Emit("sharkRepelled")
-        return true, "repelled"
+        State.Emit("sharkRepelled", gotMeat)
+        return true, "repelled", gotMeat
     end
     return true, "hit"
 end
 
 function Shark.Update(dt, raftX, raftY)
-    if State.data.level < Config.Shark.unlockLevel then
+    if (State.data.level or 1) < (Config.Shark.unlockLevel or 3)
+        or State.TileCount() < (Config.Shark.minTiles or 12) then
         Shark.state = "dormant"
         State.data.cat.alert = false
         return
+    end
+    if (Shark.cooldown or 0) > 0 then
+        Shark.cooldown = math.max(0, Shark.cooldown - dt)
     end
     local eff = State.GetEffects()
     if eff.protected then

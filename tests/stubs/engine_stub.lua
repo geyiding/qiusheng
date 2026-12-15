@@ -149,6 +149,12 @@ local function Component(kind)
         if sound == nil then error("SoundSource:Play(nil)") end
         self.playing = sound
     end
+    function c:Stop()
+        self.playing = nil
+    end
+    function c:IsPlaying()
+        return self.playing ~= nil
+    end
     return c
 end
 

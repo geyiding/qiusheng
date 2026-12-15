@@ -15,13 +15,22 @@ function Craft.FindRecipe(id)
 end
 
 function Craft.GetWorkbenchLevel()
-    local maxLv = 0
+    local maxLv = State.data.workbenchLv or 0
     for _, f in pairs(State.data.raft.facilities) do
         if f.id == "workbench" then
             maxLv = math.max(maxLv, f.level or 1)
         end
     end
     return maxLv
+end
+
+function Craft.GetUpgradeCost(lv)
+    if (lv or 1) == 1 then
+        return { { "plank", 6 }, { "nail", 6 }, { "scrap", 4 } }
+    elseif (lv or 1) == 2 then
+        return { { "metal", 6 }, { "plank", 8 }, { "glass", 2 } }
+    end
+    return nil
 end
 
 function Craft.CanCraft(id)
@@ -54,13 +63,12 @@ function Craft.UpgradeWorkbench()
         if f.id == "workbench" then wb = f; break end
     end
     if not wb then return false, "no_wb" end
-    local lv = wb.level or 1
+    local lv = math.max(wb.level or 1, State.data.workbenchLv or 1)
     if lv >= 3 then return false, "max" end
-    local cost = (lv == 1)
-        and { { "plank", 6 }, { "nail", 6 }, { "scrap", 4 } }
-        or { { "metal", 6 }, { "plank", 8 }, { "glass", 2 } }
+    local cost = Craft.GetUpgradeCost(lv)
     if not State.SpendCost(cost) then return false, "cost" end
     wb.level = lv + 1
+    State.data.workbenchLv = wb.level
     State.AddXP(40)
     State.Emit("raft")
     return true, wb.level

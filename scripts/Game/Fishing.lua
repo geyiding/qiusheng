@@ -26,22 +26,48 @@ Fishing.onBite = nil
 Fishing.onCatch = nil
 Fishing.onEscape = nil
 
+local ZONE_ALIAS = {
+    near = "near", calm = "near",
+    mid = "mid", kelp = "mid",
+    far = "far", deep = "far",
+    volcano = "volcano", glacier = "glacier", storm_grave = "storm_grave",
+}
+local RARITY_WEIGHT = { ["普通"] = 60, ["少见"] = 28, ["稀有"] = 10, ["传说"] = 2 }
+
 local function PickFish(zone, nearReef)
+    local normZone = ZONE_ALIAS[zone or "near"] or zone or "near"
     local phase = DayNight.GetPhase()
     local rain = (State.data.dayNight.weather == "rain" or State.data.dayNight.weather == "storm")
-    local pool = {}
+    local pool, totalW = {}, 0
     for _, f in ipairs(Config.Fish) do
         local ok = true
-        if f.zone == "mid" and zone == "near" then ok = false end
-        if f.zone == "far" and zone ~= "far" then ok = false end
-        if f.zone == "reef" and not nearReef then ok = false end
+        if f.zone == "volcano" or f.zone == "glacier" or f.zone == "storm_grave" then
+            ok = (normZone == f.zone)
+        else
+            if f.zone == "mid" and normZone == "near" then ok = false end
+            if f.zone == "far" and normZone == "near" then ok = false end
+            if f.zone == "calm" and normZone ~= "near" then ok = false end
+            if f.zone == "reef" and not nearReef then ok = false end
+        end
         if f.phase == "night" and phase ~= "night" then ok = false end
         if f.phase == "day" and phase == "night" then ok = false end
+        if f.phase == "twi" and (phase ~= "dawn" and phase ~= "dusk") then ok = false end
         if f.phase == "rain" and not rain then ok = false end
-        if ok then pool[#pool + 1] = f end
+        if ok then
+            local w = RARITY_WEIGHT[f.rarity] or 20
+            if normZone == f.zone then w = w * 2.5 end
+            totalW = totalW + w
+            pool[#pool + 1] = { fish = f, w = w }
+        end
     end
-    if #pool == 0 then pool[1] = Config.Fish[1] end
-    return pool[math.random(#pool)]
+    if #pool == 0 then return Config.Fish[1] end
+    local roll = math.random() * totalW
+    local acc = 0
+    for _, entry in ipairs(pool) do
+        acc = acc + entry.w
+        if roll <= acc then return entry.fish end
+    end
+    return pool[#pool].fish
 end
 
 function Fishing.IsActive()
@@ -54,7 +80,10 @@ function Fishing.Start(wx, wy, zone, nearReef)
     local rodLv = State.RodLevel()
     Fishing.state = "wait"
     Fishing.timer = 0
-    Fishing.waitDur = math.max(1.5, (3.2 + math.random() * 2.5) * (1 - (rodLv - 1) * 0.15))
+    Fishing.waitDur = math.max(1.2, (3.2 + math.random() * 2.5) * (1 - (rodLv - 1) * 0.15))
+    local sDef = State.GetSeason and State.GetSeason()
+    if sDef and (sDef.fishMult or 1) > 1 then Fishing.waitDur = Fishing.waitDur / sDef.fishMult end
+    if State.data.world and (State.data.world.coralBuffUntil or 0) > os.time() then Fishing.waitDur = Fishing.waitDur * 0.72 end
     if State.GetEffects().hungry then Fishing.waitDur = Fishing.waitDur * 1.25 end
     Fishing.bobberX = wx
     Fishing.bobberY = wy
@@ -130,7 +159,8 @@ function Fishing.Update(dt)
             Fishing.Cancel()
             local isNew = not State.data.codex.fish[caught.id]
             State.data.codex.fish[caught.id] = true
-            State.AddItem(caught.id, 1)
+            local qty = (State.data.world and (State.data.world.coralBuffUntil or 0) > os.time() and math.random() < 0.45) and 2 or 1
+            State.AddItem(caught.id, qty)
             State.AddXP(caught.xp or 15)
             State.RecordStat("fish", caught.id, 1)
             State.data.cat.mood = math.min(20, (State.data.cat.mood or 10) + 1)

@@ -131,7 +131,7 @@ local coconutCell = UIStub.Find(function(w)
 end)
 Check(coconutCell ~= nil, "coconut cell visible in food tab")
 UIStub.Click(coconutCell)
-UIStub.Click(FindText("食用"))
+UIStub.Click(FindText("使用"))
 Check(State.data.water > 40, "coconut restored water")
 Stub.keysPress[KEY_ESCAPE] = true
 Frames(1)
@@ -158,7 +158,7 @@ Check(State.TileCount() == 10, "raft now 10 tiles")
 Check(Build.Place("purifier", 2, 0), "placed purifier")
 Check(Build.Place("foundation", 2, 1), "placed 2nd foundation")
 Check(Build.Place("chest", 2, 1), "placed chest")
-Check(State.Capacity() == 28, "chest increased bag capacity to 28")
+Check(State.Capacity() == 30, "chest increased bag capacity to 30")
 Check(Build.Place("grill", 0, 1), "placed grill")
 Check(Build.Place("planter", -1, 1), "placed planter")
 Check(Build.Place("workbench", 1, -1), "placed workbench")
@@ -330,7 +330,9 @@ Stub.files["save.json"] = nil; Stub.files["save.bak"] = nil
 Save.StartupSync()
 Check(Hud.IsBlocking(), "cloudFail popup opened when no local save and cloud fails")
 UIStub.Click(FindText("开始新档"))
-Check(not Hud.IsBlocking(), "cloudFail closed on explicit new save choice")
+Check(Hud.IsBlocking() and FindText("确认新档") ~= nil, "cloudFail requires 2-step confirm for new save")
+UIStub.Click(FindText("确认新档"))
+Check(not Hud.IsBlocking(), "cloudFail closed on explicit 2-step new save choice")
 clientCloud = nil
 
 -- 更新公告指纹未读可消
@@ -683,7 +685,8 @@ do
     CheckGuideTarget(4, "木筏地基")                        -- build base -> foundation
     CheckGuideTarget(6, "净水器")                          -- build facility -> purifier
     CheckGuideTarget(9, "种植箱")                          -- build home -> planter
-    CheckGuideTarget(16, "大帆竹筏")                       -- build vehicle -> tier 2
+    CheckGuideTarget(16, "工作台")                         -- build facility -> workbench (pre-vehicle)
+    CheckGuideTarget(18, "大帆竹筏")                       -- build vehicle -> tier 2
     -- 无鱼竿时点击钓鱼任务前往应精准跳到制作页木制鱼竿
     State.data.inv.rod = nil; State.data.inv.rod_2 = nil; State.data.inv.rod_3 = nil; State.data.inv.rod_4 = nil
     CheckGuideTarget(5, "木制鱼竿")
@@ -829,8 +832,8 @@ do
     State.data.island.byId.near_1.nodes[1].taken = true
     Island.EnsureNodes("near_2")
     Check(State.data.island.byId.near_2.nodes[1].taken == false, "island near_2 keeps independent untouched nodes from near_1")
-    World.raft.x, World.raft.y = 0, 260
-    Check(World.GetSeaZone() == "far", "260m triggers calibrated far sea zone")
+    World.raft.x, World.raft.y = 420, 380
+    Check(World.GetSeaZone() == "far", "deep biome (>340m) triggers far sea zone")
     World.raft.x, World.raft.y = 0, 0
     State.data.raft.vehicle = 4
     State.AddItem("wood", 5)
@@ -838,6 +841,336 @@ do
     Check(State.AddFuel() and Build.GetSpeedBonus() > sp0, "AddFuel powers Tier 4+ ship speed boost")
     State.AddXP(12000)
     Check(State.data.blueprints.greenhouse == true, "level-up safety net auto-unlocks reached blueprint")
+
+    -- 雨天与风暴天气渲染、闪电分叉、微震、海岛下雨与天气循环音效回归校验
+    local Audio = require("Game/Audio")
+    local thunderFired = false
+    State.On("thunder", function() thunderFired = true end)
+    World.mode = "ocean"
+    State.data.raft.vehicle = 1
+    State.SetActiveDeck(1)
+    State.data.dayNight.time = 0.25
+    State.data.dayNight.weather = "rain"
+    DayNight.SnapWeather()
+    Check(math.abs(DayNight.rainIntensity - 0.62) < 0.01, "rainIntensity snaps to 0.62")
+    Check(DayNight.NightFactor() >= 0.34, "rain daytime raises NightFactor for lantern contrast")
+    local callsBeforeRain = Stub.nvgCalls
+    Frames(20)
+    RenderAll("weather_rain_ocean")
+    Check(Stub.nvgCalls > callsBeforeRain + 200, "rain ocean scene renders dense ripples, splashes and streaks")
+
+    State.data.dayNight.weather = "storm"
+    DayNight.SnapWeather()
+    DayNight.TriggerLightning()
+    Check(thunderFired, "TriggerLightning emits thunder event")
+    Check(DayNight.lightningBolt.active and DayNight.quakeT > 0, "lightning activates forked bolt and quake")
+    Frames(4)
+    RenderAll("weather_storm_ocean")
+
+    World.EnterIsland("near_1")
+    State.data.dayNight.weather = "rain"
+    DayNight.SnapWeather()
+    Frames(8)
+    RenderAll("weather_rain_island")
+    World.LeaveIsland()
+    Audio.SyncWeather("sunny", "ocean", 0.5, true)
+    State.data.dayNight.weather = "sunny"
+    DayNight.SnapWeather()
+end
+
+-- ---------------------------------------------------------------------------
+-- 13. Phase 0 & Phase 1 轻松版海上饥荒全闭环校验
+-- ---------------------------------------------------------------------------
+do
+    -- A. 新手第1天前4任务6分钟自然生存保底：不冻死、不中暑、不反胃、不真死亡
+    State.Reset()
+    State.playing = true
+    State.data.hp = 60
+    State.data.water = 22
+    State.data.food = 22
+    State.data.dayNight.day = 1
+    State.data.quest = 2
+    for _ = 1, 360 do
+        State.Tick(1.0)
+    end
+    Check(not State.data.dead and State.data.hp >= 20, "newbie 6-min idle survives with soft floor >= 20 HP")
+    Check((State.data.temp or 24) >= 17 and (State.data.temp or 24) <= 33, "newbie Day-1 thermal stays safely inside [17, 33]")
+    Check((State.data.sickTimer or 0) == 0, "newbie Day-1 quest<=4 guarded against poisoning/sickness")
+
+    -- B. Deserialize 修复：死亡存档复活、1.3s questFinished 卡死恢复、adLimits 日期重置
+    local broken = State.Serialize()
+    broken.dead = true
+    broken.hp = 0
+    broken.quest = 3
+    broken.questFinished = true
+    broken.adLimits = { day = 1, utcDay = "2000-01-01", revive = 9, doubleSalvage = 3, ripenCrop = 5, refreshShop = 2 }
+    broken.dayNight.day = 3
+    Check(State.Deserialize(broken), "Deserialize handles broken save")
+    Check(not State.data.dead and State.data.hp >= 35, "Deserialize recovers dead save")
+    Check(State.data.quest == 4 and not State.data.questFinished, "Deserialize unlocks questFinished lock")
+    Check(State.data.adLimits.day == 3 and State.data.adLimits.doubleSalvage == 0, "Deserialize resets stale adLimits")
+
+    -- C. 溢出篮与丢弃：占满18格后新物品入 overflow，唯一抓钩禁丢，清包可领回溢出
+    State.Reset()
+    State.playing = true
+    local fillPool = { "plank", "nail", "rope", "cloth", "metal", "glass", "sand", "stone", "clay", "straw", "herb", "coconut", "potato", "carrot", "tomato" }
+    for _, id in ipairs(fillPool) do State.AddItem(id, 1) end
+    while State.UsedSlots() < State.Capacity() do
+        State.AddItem("honey", 1)
+    end
+    State.AddItem("watermelon", 2)
+    Check(#(State.data.overflow or {}) >= 1, "overflow basket receives unique item when bag is full")
+    local okDropHook, hookReason = State.DiscardItem("hook", 1)
+    Check((not okDropHook) and hookReason == "keep_hook" and State.Count("hook") == 1, "last hook protected from discard")
+    local okDropWood = State.DiscardItem("wood", 99)
+    Check(okDropWood and State.Count("wood") == 0, "discard wood frees a bag slot")
+    local okClaim = State.ClaimOverflow(1)
+    Check(okClaim and State.Count("watermelon") >= 2, "ClaimOverflow moves overflow item into bag")
+
+    -- D. 3槽装备 + 冷热潮湿 + 海水杯/海草凉茶解法
+    State.AddItem("equip_straw_hat", 1, true)
+    State.AddItem("equip_diving_cap", 1, true)
+    State.AddItem("equip_raincoat", 1, true)
+    State.AddItem("equip_coral_charm", 1, true)
+    Check(State.EquipItem("equip_straw_hat"), "equipped straw hat")
+    Check(State.EquipItem("equip_raincoat"), "equipped raincoat")
+    Check(State.EquipItem("equip_coral_charm"), "equipped coral charm")
+    Check(State.EquipItem("equip_diving_cap") and State.Count("equip_straw_hat") == 1, "swapping head gear refunds old hat")
+    local bonuses = State.GetEquipBonuses()
+    Check(bonuses.oxBonus == 35 and bonuses.wetMit >= 0.85 and bonuses.sickMit >= 0.50, "equip bonuses stack across 3 slots")
+    Check(State.UnequipSlot("head") and State.Count("equip_diving_cap") == 1, "unequip restores item to bag")
+
+    State.data.dayNight.day = 2
+    State.data.quest = 6
+    State.data.hp = 90; State.data.water = 50; State.data.food = 90
+    State.AddItem("cup_seawater", 1, true)
+    State.AddItem("herbal_tea", 1, true)
+    State.data.temp = 38.0
+    Check(State.GetEffects().hot, "temp 38 triggers hot debuff")
+    Check(State.UseItem("cup_seawater"), "drink seawater works in emergency")
+    Check((State.data.sickTimer or 0) > 0 and State.Count("cup_empty") >= 1, "seawater adds sickTimer & returns empty cup")
+    Check(State.UseItem("herbal_tea"), "herbal tea drinkable")
+    Check((State.data.sickTimer or 0) == 0 and (State.data.temp or 24) < 35, "herbal tea cures sick & cools temp")
+
+    -- E. 建造层级拆除 / BFS断桥防护 / 连续放置 / 修船需木 / 集雨桶晴天不产水 / 炖锅7种菜
+    State.Reset()
+    State.playing = true
+    State.data.level = 15
+    State.data.raft.vehicle = 4
+    State.AddItem("wood", 60); State.AddItem("plank", 20); State.AddItem("metal", 10); State.AddItem("scrap", 10); State.AddItem("nail", 10); State.AddItem("plastic", 10); State.AddItem("cloth", 10); State.AddItem("leaf", 10)
+    Check(Build.Place("foundation", 2, 0, 0, 1), "built bridge foundation (2,0)")
+    Check(Build.Place("foundation", 3, 0, 0, 1), "built tip foundation (3,0)")
+    local okBreak, breakReason = Build.Demolish(2, 0, 1)
+    Check((not okBreak) and breakReason == "disconnected", "BFS rejects disconnecting deck foundation")
+    Check(Build.Place("lantern", 1, 1, 0, 1), "placed lantern deck 1")
+    State.SetActiveDeck(2)
+    Check(Build.Place("chest", 1, 1, 0, 2), "placed chest deck 2")
+    local okDem2, demKind2 = Build.Demolish(1, 1, 2)
+    Check(okDem2 and demKind2 == "facility" and Build.GetFacility(1, 1, 1) ~= nil, "demolish deck 2 preserves deck 1")
+    State.SetActiveDeck(1)
+
+    local brokenFac = Build.GetFacility(1, 1, 1)
+    brokenFac.damaged = true
+    local keepWood = State.Count("wood")
+    State.data.inv.wood = 0
+    local okRep0, repErr0 = Build.RepairFacility(brokenFac)
+    Check((not okRep0) and repErr0 == "lack" and brokenFac.damaged, "repair fails cleanly with 0 wood")
+    State.data.inv.wood = keepWood
+    Check(Build.RepairFacility(brokenFac) and not brokenFac.damaged, "repair consumes 1 wood and fixes facility")
+
+    Build.Place("rain_catcher", 3, 0, 0, 1)
+    Build.Place("sprinkler", 1, 0, 0, 1)
+    local rc = Build.GetFacility(3, 0, 1)
+    State.data.dayNight.weather = "sunny"
+    Facilities.Update(30, os.time())
+    Check(rc.state == "idle", "rain_catcher does NOT fill under sunny weather even with sprinkler")
+    State.data.dayNight.weather = "rain"
+    Facilities.Update(30, os.time())
+    Check(rc.state == "ready" and rc.output == "cup_freshwater", "rain_catcher fills during rain")
+    State.data.dayNight.weather = "sunny"
+
+    Build.Place("stew_pot", 1, -1, 0, 1)
+    local pot = Build.GetFacility(1, -1, 1)
+    State.AddItem("fish_sardine", 2, true); State.AddItem("potato", 2, true); State.AddItem("cup_freshwater", 2, true)
+    Check(Facilities.StartStewPot(pot, "dish_fish_soup"), "stew_pot cooks fish soup")
+    Facilities.Update(20, os.time())
+    Check(pot.state == "ready" and pot.output == "dish_fish_soup", "stew_pot completes dish_fish_soup")
+
+    Build.Place("planter", -1, 1, 0, 1)
+    local plt2 = Build.GetFacility(-1, 1, 1)
+    State.data.level = 2
+    State.AddItem("seed_pumpkin", 2, true)
+    local okLockSeed, seedErr = Facilities.Plant(plt2, "seed_pumpkin")
+    Check((not okLockSeed) and seedErr == "level", "planter blocks seed_pumpkin below Lv.4")
+    State.data.level = 5
+    Check(Facilities.Plant(plt2, "seed_pumpkin"), "planter plants seed_pumpkin at Lv.5")
+
+    -- F. 望远镜 / 漂流瓶藏宝 / 回原点拖船 / 商人防同日多刷+无套利 / 鲨鱼限肉 / 钓鱼黄昏权重
+    State.data.world.raftX, State.data.world.raftY = 60, -45
+    World.Init()
+    Check(World.raft.x == 60 and World.raft.y == -45, "raft world pos persists across World.Init")
+    World.TrackExploration()
+    Check(World.GetBiome() == "calm", "GetBiome matches distance")
+    State.AddItem("telescope", 1, true)
+    Check(State.UseItem("telescope"), "UseItem telescope triggers mapReveal")
+    State.AddItem("message_note", 1, true)
+    Check(State.UseItem("message_note") and #(State.data.world.treasures or {}) >= 1, "message_note spawns world treasure X")
+    local tr1 = State.data.world.treasures[1]
+    World.raft.x, World.raft.y = tr1.x, tr1.y
+    State.AddItem("shovel", 1, true)
+    Check(World.NearTreasure() ~= nil and World.DigTreasure(), "NearTreasure + DigTreasure digs loot cleanly")
+    World.TowHome()
+    Check(World.raft.x == 0 and World.raft.y == 0, "TowHome returns raft safely to (0,0)")
+
+    State.data.dayNight.day = 4
+    State.data.merchant.active = false
+    State.data.merchant.lastSpawnDay = 0
+    Check(Island.TryDailyMerchant(), "TryDailyMerchant spawns once on new day")
+    State.data.merchant.active = false
+    Check(not Island.TryDailyMerchant(), "TryDailyMerchant blocks same-day re-spawn after expiry")
+    for _, mp in ipairs(Config.Merchant.pool) do
+        local sPrice = (Config.Items[mp.id] and Config.Items[mp.id].sell) or 0
+        Check(mp.price >= sPrice * (mp.n or 1), "no merchant arbitrage for " .. mp.id)
+    end
+
+    State.data.dayNight.time = 0.68 -- dusk -> twi!
+    State.AddItem("rod", 1, true)
+    Check(DayNight.GetPhase() == "dusk" and World.StartFishing(), "twi fishing starts at dusk")
+    Fishing.Cancel()
+
+    -- G. DevConsole 第6分类（新测10按钮）全通验证
+    local DevConsole = require("Game/DevConsole")
+    _G.GetUserId = function() return 366429660 end
+    for slot = 1, 10 do
+        local okExec = DevConsole.Exec(6, slot)
+        Check(okExec, "DevConsole Tab 6 slot " .. slot .. " succeeds")
+    end
+
+    -- Section 14: 2400m 六大生态海域、9岛据点、4潜海生态、6灯塔跃迁、洋流、四季、无线电与远海奇遇
+    do
+        local World = require("Game/World")
+        local Island = require("Game/Island")
+        local Dive = require("Game/Dive")
+        local UIKitManifest = require("Game/UIKitManifest")
+
+        -- 1. 六大生态域坐标判定
+        Check(State.BiomeAt(0, 0) == "calm", "BiomeAt(0,0) is calm")
+        Check(State.BiomeAt(-380, -240) == "kelp", "BiomeAt(-380,-240) is kelp")
+        Check(State.BiomeAt(420, 380) == "deep", "BiomeAt(420,380) is deep")
+        Check(State.BiomeAt(820, -680) == "volcano", "BiomeAt(820,-680) is volcano")
+        Check(State.BiomeAt(-760, 680) == "glacier", "BiomeAt(-760,680) is glacier")
+        Check(State.BiomeAt(120, 980) == "storm_grave", "BiomeAt(120,980) is storm_grave")
+
+        -- 2. 全 9 座海岛登岛与地标交互/解谜
+        local islands = Config.World.islands or {}
+        Check(#islands == 9, "Config.World.islands has 9 islands")
+        for _, isl in ipairs(islands) do
+            World.EnterIsland(isl.id)
+            local prof = Island.GetActiveProfile()
+            local lms = Island.GetLandmarks()
+            Check(prof and prof.id == isl.id, "Island profile active for " .. isl.id)
+            if isl.id ~= "near_1" then
+                Check(lms and #lms >= 1, "Island has >=1 landmark for " .. isl.id)
+            end
+            if isl.id == "kelp_mangrove" then
+                local lastRes = false
+                for _, lm in ipairs(lms) do
+                    lastRes = Island.InteractLandmark(lm, true)
+                end
+                Check(lastRes and State.data.world.puzzles.mangrove_vault, "Mangrove 3-totem puzzle unlocks vault")
+            elseif isl.id == "near_2" or isl.id == "volcano_1" or isl.id == "glacier_1" or isl.id == "storm_1" then
+                local okLm = Island.InteractLandmark(lms[1], true)
+                Check(okLm, "InteractLandmark succeeds on " .. isl.id)
+            end
+            World.LeaveIsland()
+        end
+
+        -- 3. 4 大潜水生态域（shallow / kelp / volcano / abyss）
+        local diveCases = {
+            { idx = 1, biome = "shallow" },
+            { idx = 4, biome = "kelp" },
+            { idx = 7, biome = "volcano" },
+            { idx = 10, biome = "abyss" },
+        }
+        for _, dc in ipairs(diveCases) do
+            Check(World.EnterDive(dc.idx, true), "Dive.Start succeeds for wreck " .. dc.idx)
+            Check(Dive.biome == dc.biome, "Dive.biome matches " .. dc.biome)
+            World.LeaveDive("test")
+        end
+
+        -- 4. 6 座灯塔点亮与跨海跃迁
+        local lhs = Config.World.lighthouses or {}
+        Check(#lhs == 6, "Config.World.lighthouses has 6 lighthouses")
+        local lhCalm = lhs[1]
+        local lhVolcano = lhs[4]
+        World.raft.x, World.raft.y = lhCalm.x, lhCalm.y
+        Check(World.InteractLighthouse(lhCalm, true) and State.data.world.lighthouses[lhCalm.id], "Lighthouse calm lit")
+        World.raft.x, World.raft.y = lhVolcano.x, lhVolcano.y
+        Check(World.InteractLighthouse(lhVolcano, true) and State.data.world.lighthouses[lhVolcano.id], "Lighthouse volcano lit")
+        World.TowHome()
+        Check(World.WarpToLighthouse(lhVolcano.id), "WarpToLighthouse volcano succeeds")
+        local dxW, dyW = World.raft.x - lhVolcano.x, World.raft.y - lhVolcano.y
+        Check((dxW * dxW + dyW * dyW) <= 225, "WarpToLighthouse moves raft near target")
+
+        -- 5. 洋流、四季、无线电信标、远海奇遇与 18 新道具图标
+        local _, _, spdMult = World.GetCurrentPush(-180, -110)
+        Check(spdMult and spdMult > 1.0, "GetCurrentPush boosts inside coral jetstream")
+        State.data.dayNight.seasonOverride = nil
+        local seenSeasons = {}
+        local sCount = 0
+        for _, dnum in ipairs({ 1, 6, 11, 16 }) do
+            State.data.dayNight.day = dnum
+            local ss = State.GetSeason()
+            if ss and ss.id and not seenSeasons[ss.id] then
+                seenSeasons[ss.id] = true
+                sCount = sCount + 1
+            end
+        end
+        Check(sCount == 4, "4 distinct seasons cycle across days")
+        State.data.dayNight.day = 1
+
+        State.AddItem("radio_beacon", 1, true)
+        Check(World.UseRadioBeacon() and State.data.world.radioTarget ~= nil, "UseRadioBeacon sets radioTarget")
+
+        local gy = World.encounters.geysers[1]
+        gy.cool = true; gy.cd = 0
+        World.raft.x, World.raft.y = gy.x, gy.y
+        Check(World.HarvestGeyser(gy), "HarvestGeyser succeeds")
+
+        local ib = World.encounters.icebergs[1]
+        ib.cd = 0
+        World.raft.x, World.raft.y = ib.x, ib.y
+        Check(World.MineIceberg(ib), "MineIceberg succeeds")
+
+        World.encounters.whale.lootSpot = { x = 480, y = 260, ttl = 20 }
+        World.raft.x, World.raft.y = 480, 260
+        Check(World.CollectWhaleLoot(), "CollectWhaleLoot succeeds")
+
+        local gs = World.encounters.ghost
+        World.raft.x, World.raft.y = gs.x, gs.y
+        State.AddItem("deep_pearl", 1, true)
+        Check(World.GhostTrade(), "GhostTrade succeeds with deep_pearl")
+
+        local kz = World.encounters.krakens[1]
+        kz.cdUntil = 0; kz.hits = 0
+        World.raft.x, World.raft.y = kz.x, kz.y
+        State.AddItem("harpoon_steel", 1, true)
+        local h1, rep1 = World.HitKraken(kz)
+        local h2, rep2 = World.HitKraken(kz)
+        Check(h1 and h2 and (rep1 or rep2), "HitKraken repels kraken with steel harpoon")
+
+        local newItems = {
+            "obsidian", "ice_crystal", "ambergris", "abyssal_relic", "glow_kelp", "sulfur",
+            "frost_berry", "sunstone", "radio_beacon", "harpoon_steel", "equip_thermal_suit",
+            "icebreaker_kit", "lighthouse_lens", "crab_lava", "fish_ice_cod", "fish_angler",
+            "whale_oil", "ghost_lantern",
+        }
+        for _, id in ipairs(newItems) do
+            Check(Config.Items[id] ~= nil, "Config.Items has " .. id)
+            Check(UIKitManifest.images["icon_" .. id] ~= nil, "UIKitManifest has icon_" .. id)
+        end
+        World.TowHome()
+    end
 end
 
 Stop()

@@ -171,6 +171,34 @@ function Build.Place(buildId, gx, gy, rot, deck)
     return true
 end
 
+local function IsFoundationConnectedAfterRemoval(gx, gy)
+    local removeKey = Build.Key(gx, gy, 1)
+    local tiles = State.data.raft.tiles
+    local total = 0
+    for k in pairs(tiles) do
+        if k ~= removeKey then total = total + 1 end
+    end
+    if total == 0 then return false end
+    local startKey = Build.Key(0, 0, 1)
+    if removeKey == startKey or not tiles[startKey] then return false end
+    local q = { { 0, 0 } }
+    local seen = { [startKey] = true }
+    local head, reached = 1, 0
+    while head <= #q do
+        local cur = q[head]; head = head + 1
+        reached = reached + 1
+        for _, d in ipairs(DIRS) do
+            local nx, ny = cur[1] + d[1], cur[2] + d[2]
+            local nk = Build.Key(nx, ny, 1)
+            if nk ~= removeKey and tiles[nk] and not seen[nk] then
+                seen[nk] = true
+                q[#q + 1] = { nx, ny }
+            end
+        end
+    end
+    return reached == total
+end
+
 function Build.Demolish(gx, gy, deck)
     local dk = deck or State.ActiveDeck()
     local key = Build.Key(gx, gy, dk)
@@ -187,6 +215,12 @@ function Build.Demolish(gx, gy, deck)
         return true, "facility"
     end
     if dk <= 1 and Build.HasTile(gx, gy) and not Build.IsCoreTile(gx, gy) then
+        if State.data.raft.facilities[Build.Key(gx, gy, 1)] then
+            return false, "has_facility"
+        end
+        if not IsFoundationConnectedAfterRemoval(gx, gy) then
+            return false, "disconnected"
+        end
         State.data.raft.tiles[Build.Key(gx, gy, 1)] = nil
         State.AddItem("wood", 2)
         State.Emit("raft")
@@ -231,10 +265,27 @@ function Build.Rotate()
 end
 
 function Build.Confirm()
-    if not Build.mode.active then return false, "inactive" end
-    local ok, reason = Build.Place(Build.mode.buildId, Build.mode.gx, Build.mode.gy, Build.mode.rot)
-    if ok then Build.ExitMode() end
-    return ok, reason
+    if not Build.mode.active then return false, "inactive", false end
+    local bid = Build.mode.buildId
+    local ok, reason = Build.Place(bid, Build.mode.gx, Build.mode.gy, Build.mode.rot)
+    if not ok then
+        return false, reason, false
+    end
+    local def = Build.FindDef(bid)
+    local dk = State.ActiveDeck()
+    if def and State.HasCost(def.cost) then
+        local rx, ry = Build.DeckBounds(dk)
+        for gy = -ry, ry do
+            for gx = -rx, rx do
+                if Build.CanPlace(bid, gx, gy, dk) then
+                    Build.mode.gx, Build.mode.gy = gx, gy
+                    return true, reason, true
+                end
+            end
+        end
+    end
+    Build.ExitMode()
+    return true, reason, false
 end
 
 function Build.ExitMode()
@@ -256,6 +307,10 @@ function Build.GetSpeedBonus()
     if (State.data.raft.vehicle or 1) >= 4 and (State.data.raft.fuel or 0) > 0 then
         base = base + 1.6
     end
+    local eq = State.GetEquipBonuses and State.GetEquipBonuses()
+    if eq and (eq.speedBonus or 0) > 0 then
+        base = base * (1 + eq.speedBonus)
+    end
     return base
 end
 
@@ -264,12 +319,7 @@ function Build.HasAnchor()
 end
 
 function Build.GetComfort()
-    local total = 0
-    for _, f in pairs(State.data.raft.facilities) do
-        local def = Build.FindDef(f.id)
-        if def and def.comfort then total = total + def.comfort end
-    end
-    return total
+    return State.GetComfort()
 end
 
 --- 鲨鱼 AI 专用：优先找外圈空地基；若无则挑外圈未受损功能块（跳过有防鲨栅栏相邻的格）
@@ -356,8 +406,9 @@ function Build.DamageTile(gx, gy, dmg, fromStorm)
 end
 
 function Build.RepairFacility(fac)
-    if not fac then return false end
-    if State.Count("wood") >= 1 then State.AddItem("wood", -1) end
+    if not fac then return false, "invalid" end
+    if State.Count("wood") < 1 then return false, "lack" end
+    State.AddItem("wood", -1)
     fac.damaged = false
     local tile = State.data.raft.tiles[Build.Key(fac.gx, fac.gy, 1)]
     if tile then tile.hp = tile.maxHp or Config.Raft.tileMaxHp end

@@ -54,17 +54,20 @@ function Facilities.StartPurifier(f)
     return true
 end
 
+local GRILL_PRIORITY = {
+    "fish_sardine", "fish_mackerel", "fish_seabream", "fish_grouper",
+    "fish_salmon", "fish_lobster", "fish_lantern", "fish_tuna", "shark_meat", "potato",
+}
+
 function Facilities.StartGrill(f, itemId)
     if not f or f.id ~= "grill" or f.damaged or f.state ~= "idle" then return false, (f and f.damaged) and "damaged" or "busy" end
-    local outId = (itemId == "potato") and "potato_baked" or "fish_cooked"
     local srcId = itemId
     if not srcId then
-        if State.Count("fish_sardine") > 0 then srcId = "fish_sardine"
-        elseif State.Count("fish_mackerel") > 0 then srcId = "fish_mackerel"
-        elseif State.Count("fish_seabream") > 0 then srcId = "fish_seabream"
-        elseif State.Count("potato") > 0 then srcId = "potato"; outId = "potato_baked"
+        for _, cand in ipairs(GRILL_PRIORITY) do
+            if State.Count(cand) > 0 then srcId = cand; break end
         end
     end
+    local outId = (srcId == "potato") and "potato_baked" or "fish_cooked"
     if not srcId or State.Count(srcId) <= 0 or State.Count("wood") <= 0 then return false, "lack" end
     State.AddItem(srcId, -1)
     State.AddItem("wood", -1)
@@ -72,6 +75,29 @@ function Facilities.StartGrill(f, itemId)
     f.timer = 0
     f.duration = 12
     f.output = outId
+    return true
+end
+
+function Facilities.StartStewPot(f, recipeId)
+    if not f or f.id ~= "stew_pot" or f.damaged or f.state ~= "idle" then
+        return false, (f and f.damaged) and "damaged" or "busy"
+    end
+    local rec = nil
+    for _, r in ipairs(Config.StewRecipes or {}) do
+        if r.id == recipeId then rec = r; break end
+    end
+    if not rec then
+        for _, r in ipairs(Config.StewRecipes or {}) do
+            if State.HasCost(r.cost) then rec = r; break end
+        end
+    end
+    if not rec or not State.HasCost(rec.cost) then return false, "lack" end
+    State.SpendCost(rec.cost)
+    f.state = "working"
+    f.timer = 0
+    f.duration = rec.dur or 12
+    f.output = rec.out
+    f.recipeLabel = rec.label
     return true
 end
 
@@ -108,7 +134,9 @@ function Facilities.Plant(f, seedId)
     if f.damaged then return false, "damaged" end
     if f.crop then return false, "occupied" end
     local crop = FindCropBySeed(seedId)
-    if not crop or State.Count(seedId) <= 0 then return false, "lack" end
+    if not crop then return false, "invalid" end
+    if (crop.level or 1) > (State.data.level or 1) then return false, "level" end
+    if State.Count(seedId) <= 0 then return false, "lack" end
     State.AddItem(seedId, -1)
     f.crop = seedId
     f.watered = Facilities.HasSprinklerOrRain() or (State.Count("watering_can") > 0)
@@ -213,7 +241,9 @@ function Facilities.Update(dt, now)
                 if p >= 1 then f.state = "ready" end
             end
         elseif f.id == "rain_catcher" then
-            if autoWater and f.state == "idle" then
+            local wx = State.data.dayNight and State.data.dayNight.weather
+            local isRaining = (wx == "rain" or wx == "storm")
+            if isRaining and f.state == "idle" then
                 f.timer = (f.timer or 0) + dt
                 if f.timer >= 25 then
                     f.timer = 0

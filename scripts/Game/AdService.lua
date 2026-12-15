@@ -33,6 +33,7 @@ local function FinishActive(reqId, result)
 end
 
 function AdService.GetDailyUsed(placement)
+    State.EnsureAdLimitsDay()
     local limits = State.data and State.data.adLimits
     return (limits and limits[placement]) or 0
 end
@@ -43,6 +44,7 @@ function AdService.GetDailyMax(placement)
 end
 
 function AdService.CanWatch(placement)
+    State.EnsureAdLimitsDay()
     return AdService.GetDailyUsed(placement) < AdService.GetDailyMax(placement)
 end
 

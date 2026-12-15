@@ -1037,6 +1037,78 @@ def main():
         all_clips.extend(clips)
     rt.execute("require('Game/Hud').ClosePopup(); HandleUpdate('Update', require('stubs/engine_stub').EventData(0.016))")
 
+    # Rain & Storm Weather Visual Overhaul Showcases (6 shots: ocean rain/storm, Tier 8 rain, island rain)
+    rt.execute("""
+    local State = require('Game/State')
+    local World = require('Game/World')
+    local DayNight = require('Game/DayNight')
+    World.mode = "ocean"
+    State.data.raft.vehicle = 1
+    State.SetActiveDeck(1)
+    World.cam.x = World.raft.x
+    World.cam.y = World.raft.y
+    State.data.dayNight.time = 0.25
+    State.data.dayNight.weather = "rain"
+    DayNight.SnapWeather()
+    local fn = _G["HandleUpdate"]
+    for i = 1, 22 do fn("Update", require("stubs/engine_stub").EventData(0.025)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_weather_rain_390x844.png"), (360, 667, "qa_weather_rain_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+
+    rt.execute("""
+    local State = require('Game/State')
+    local DayNight = require('Game/DayNight')
+    State.data.dayNight.weather = "storm"
+    DayNight.SnapWeather()
+    local fn = _G["HandleUpdate"]
+    for i = 1, 14 do fn("Update", require("stubs/engine_stub").EventData(0.025)) end
+    DayNight.TriggerLightning()
+    for i = 1, 3 do fn("Update", require("stubs/engine_stub").EventData(0.022)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_weather_storm_390x844.png"), (360, 667, "qa_weather_storm_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+
+    rt.execute("""
+    local State = require('Game/State')
+    local World = require('Game/World')
+    local DayNight = require('Game/DayNight')
+    State.data.dayNight.weather = "rain"
+    DayNight.SnapWeather()
+    State.data.raft.vehicle = 8
+    State.EnsureVesselHullTiles(8)
+    State.SetActiveDeck(4)
+    World.cam.x = World.raft.x
+    World.cam.y = World.raft.y
+    local fn = _G["HandleUpdate"]
+    for i = 1, 12 do fn("Update", require("stubs/engine_stub").EventData(0.025)) end
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_weather_rain_t8_390x844.png")
+    all_clips.extend(clips)
+
+    rt.execute("""
+    local Island = require('Game/Island')
+    local World = require('Game/World')
+    local DayNight = require('Game/DayNight')
+    World.EnterIsland("near_1")
+    Island.player.x = 0
+    Island.player.y = -4.5
+    World.cam.x = 0
+    World.cam.y = -0.8
+    DayNight.SnapWeather()
+    local fn = _G["HandleUpdate"]
+    for i = 1, 12 do fn("Update", require("stubs/engine_stub").EventData(0.025)) end
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_weather_island_rain_390x844.png")
+    all_clips.extend(clips)
+    rt.execute("""
+    require('Game/World').LeaveIsland()
+    require('Game/State').data.dayNight.weather = "sunny"
+    require('Game/DayNight').SnapWeather()
+    """)
+
     # Admin user runtime (authorized developer UID 366429660): persistent HUD entry + opened DevConsole
     art = lua54.LuaRuntime(unpack_returned_tuples=True)
     art.execute("""
@@ -1065,6 +1137,348 @@ def main():
     art.execute('HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))')
     for w, h, fname in [(390, 844, "qa_admin_console_390x844.png"), (360, 667, "qa_admin_console_360x667.png")]:
         _, clips, _ = capture_shot(art, AStub, aroot, w, h, fname)
+        all_clips.extend(clips)
+
+    # P1 Cozy Ocean Don't Starve dual-screen showcase (8 scenarios x 2 resolutions = 16 shots)
+    p1rt = lua54.LuaRuntime(unpack_returned_tuples=True)
+    p1rt.execute("""
+    package.path = "scripts/?.lua;tests/?.lua;" .. package.path
+    local Stub = require("stubs/engine_stub")
+    local UIStub = require("stubs/ui_stub")
+    package.preload["urhox-libs/UI"] = function() return UIStub end
+    _G.GetUserId = function() return 366429660 end
+    dofile("scripts/main.lua")
+    Start()
+    local Config = require('Game/Config')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    local Build = require('Game/Build')
+    local Facilities = require('Game/Facilities')
+    local WorldRender = require('Game/WorldRender')
+    local startBtn = UIStub.Find(function(w) return w.props.text == Config.Text.start and w.props.onClick ~= nil end)
+    UIStub.Click(startBtn)
+    State.data.level = 10
+    State.data.dayNight.day = 2
+    State.data.dayNight.time = 0.42
+    State.data.dayNight.weather = "sunny"
+    State.AddItem("wood", 50); State.AddItem("plank", 20); State.AddItem("metal", 10); State.AddItem("coin", 180)
+    State.AddItem("leaf", 20); State.AddItem("scrap", 10)
+    State.AddItem("fish_lobster", 2); State.AddItem("herb", 4); State.AddItem("cup_freshwater", 3); State.AddItem("potato", 3)
+    State.AddItem("seed_potato", 4); State.AddItem("seed_carrot", 3); State.AddItem("seed_pumpkin", 2)
+    State.AddItem("equip_straw_hat", 1, true); State.AddItem("equip_raincoat", 1, true); State.AddItem("equip_coral_charm", 1, true)
+    State.EquipItem("equip_straw_hat"); State.EquipItem("equip_raincoat"); State.EquipItem("equip_coral_charm")
+    World.raft.x, World.raft.y = 8, 60
+    World.cam.x, World.cam.y = 8, 63
+    State.data.world.trail = { {0, 0}, {4, 18}, {8, 38}, {10, 52}, {8, 60} }
+    State.data.island.discovered = { near_1 = true, near_2 = true, mid_1 = true }
+    World.UseTelescope()
+    World.SpawnBottleTreasure()
+    State.data.world.treasures[1] = { x = 14, y = 65, found = false, day = 2 }
+    World.ToggleCustomPin(-40, 20)
+    Build.Place("grill", 0, 1, 0, 1)
+    local gr = Build.GetFacility(0, 1, 1)
+    if gr then gr.state = "working"; gr.timer = 4; gr.duration = 12 end
+    Build.Place("planter", -1, 1, 0, 1)
+    Build.Place("stew_pot", 1, -1, 0, 1)
+    State.data.temp = 37.5
+    State.data.wet = 45
+    WorldRender.TriggerCatBubble("fish_cooked")
+    require('Game/Hud').RefreshAll()
+    local fn = _G["HandleUpdate"]
+    for i = 1, 10 do fn("Update", Stub.EventData(0.02)) end
+    """)
+    P1Stub = p1rt.eval("require('stubs/engine_stub')")
+    P1Hud = p1rt.eval("require('Game/Hud')")
+    p1root = P1Hud._GetRoot()
+
+    # 1. HUD + VFX + Island sprite + Treasure X + Status Strip
+    for w, h, fname in [(390, 844, "qa_hud_vfx_islands_390x844.png"), (360, 667, "qa_hud_vfx_islands_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 2. Sea Map Tab
+    p1rt.execute("""
+    require('Game/Hud').OpenJournalTab(2)
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_seamap_390x844.png"), (360, 667, "qa_seamap_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 3. Status + 3-Slot Equipment + TempMeter
+    p1rt.execute("""
+    local Hud = require('Game/Hud')
+    Hud.OpenPopup("status")
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_status_equip_390x844.png"), (360, 667, "qa_status_equip_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 4. Status Solution Card
+    p1rt.execute("""
+    require('Game/Hud').OpenStatusGuide("hot")
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_status_guide_390x844.png"), (360, 667, "qa_status_guide_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 5. Planter 7-Seed Grid
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local World = require('Game/World')
+    local Build = require('Game/Build')
+    local Hud = require('Game/Hud')
+    local Config = require('Game/Config')
+    Stub.keysPress[KEY_ESCAPE] = true
+    HandleUpdate("Update", Stub.EventData(0.016))
+    local pl = Build.GetFacility(-1, 1, 1)
+    local ux, uy = World.ToUI(World.raft.x + pl.gx * Config.Raft.gridSize, World.raft.y + pl.gy * Config.Raft.gridSize)
+    Hud.HandleWorldTap(ux, uy)
+    HandleUpdate("Update", Stub.EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_planter_seeds_390x844.png"), (360, 667, "qa_planter_seeds_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 6. Stew Pot Recipe Picker
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local World = require('Game/World')
+    local Build = require('Game/Build')
+    local Hud = require('Game/Hud')
+    local Config = require('Game/Config')
+    Stub.keysPress[KEY_ESCAPE] = true
+    HandleUpdate("Update", Stub.EventData(0.016))
+    local pot = Build.GetFacility(1, -1, 1)
+    local ux, uy = World.ToUI(World.raft.x + pot.gx * Config.Raft.gridSize, World.raft.y + pot.gy * Config.Raft.gridSize)
+    Hud.HandleWorldTap(ux, uy)
+    HandleUpdate("Update", Stub.EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_stew_pot_390x844.png"), (360, 667, "qa_stew_pot_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 7. Merchant Sell Pagination (>8 sellable items)
+    p1rt.execute("""
+    local UIStub = require('stubs/ui_stub')
+    local State = require('Game/State')
+    local Island = require('Game/Island')
+    local Hud = require('Game/Hud')
+    for _, id in ipairs({"scrap","leaf","plastic","plank","nail","rope","cloth","metal","glass","coconut"}) do
+        State.AddItem(id, 5, true)
+    end
+    Island.SpawnMerchant()
+    Hud.OpenPopup("merchant")
+    local tab = UIStub.Find(function(w)
+        if not w.props.onClick then return false end
+        for _, ch in ipairs(w:GetChildren()) do
+            if ch.props.text == "出售物资" then return true end
+        end
+        return false
+    end)
+    if tab then UIStub.Click(tab) end
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_merchant_sell_390x844.png"), (360, 667, "qa_merchant_sell_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 8. Vessel Upgrade Showcase Card
+    p1rt.execute("""
+    local Config = require('Game/Config')
+    require('Game/Hud').ShowVesselShowcase(Config.Vehicles[2])
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_vessel_showcase_390x844.png"), (360, 667, "qa_vessel_showcase_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 9. Grand World Full SeaMap (all 9 islands, 4 lighthouses, zoom 0.22)
+    p1rt.execute("""
+    local State = require('Game/State')
+    local Config = require('Game/Config')
+    local World = require('Game/World')
+    local Hud = require('Game/Hud')
+    local Stub = require('stubs/engine_stub')
+    World.TowHome()
+    local d = State.data
+    d.island = d.island or {}
+    d.island.discovered = d.island.discovered or {}
+    d.world = d.world or {}
+    d.world.lighthouses = d.world.lighthouses or {}
+    d.visitedChunks = d.visitedChunks or {}
+    local function reveal(wx, wy, span)
+        local cx, cy = math.floor(wx / 32 + 0.5), math.floor(wy / 32 + 0.5)
+        for ox = -span, span do
+            for oy = -span, span do
+                d.visitedChunks[(cx + ox) .. "," .. (cy + oy)] = true
+            end
+        end
+    end
+    for _, isl in ipairs(Config.World.islands or {}) do
+        d.island.discovered[isl.id] = true
+        reveal(isl.x, isl.y, 4)
+    end
+    for i = 1, 4 do
+        local lh = Config.World.lighthouses[i]
+        if lh then
+            d.world.lighthouses[lh.id] = true
+            reveal(lh.x, lh.y, 5)
+        end
+    end
+    Hud.OpenJournalTab(2)
+    local sm = Hud.GetSeaMap()
+    if sm then
+        sm:SetZoom(0.22)
+        sm:ResetPan()
+    end
+    for i = 1, 3 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_world_seamap_full_390x844.png"), (360, 667, "qa_world_seamap_full_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 10. Volcano Ocean Biome
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    Stub.keysPress[KEY_ESCAPE] = true
+    HandleUpdate("Update", Stub.EventData(0.016))
+    State.data.dayNight.day = 1
+    State.data.dayNight.time = 0.35
+    State.data.dayNight.weather = "sunny"
+    World.raft.x, World.raft.y = 740, -554
+    World.cam.x, World.cam.y = 740, -554
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_ocean_volcano_390x844.png"), (360, 667, "qa_ocean_volcano_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 11. Glacier Ocean Biome (Winter Aurora Night)
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    State.data.dayNight.day = 16
+    State.data.dayNight.time = 0.86
+    State.data.dayNight.weather = "sunny"
+    World.raft.x, World.raft.y = -640, 566
+    World.cam.x, World.cam.y = -640, 566
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_ocean_glacier_390x844.png"), (360, 667, "qa_ocean_glacier_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 12. Volcano Island Scene
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    State.data.dayNight.day = 1
+    State.data.dayNight.time = 0.35
+    State.data.dayNight.weather = "sunny"
+    World.EnterIsland("volcano_1")
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_island_volcano_390x844.png"), (360, 667, "qa_island_volcano_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 13. Glacier Island Scene
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    State.data.dayNight.day = 16
+    State.data.dayNight.time = 0.86
+    State.data.dayNight.weather = "sunny"
+    World.EnterIsland("glacier_1")
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_island_glacier_390x844.png"), (360, 667, "qa_island_glacier_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 14. Floating Bazaar Island Scene
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    State.data.dayNight.day = 6
+    State.data.dayNight.time = 0.35
+    State.data.dayNight.weather = "sunny"
+    World.EnterIsland("deep_bazaar")
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_island_bazaar_390x844.png"), (360, 667, "qa_island_bazaar_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 15. Coral Reef Island Scene
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    State.data.dayNight.day = 1
+    State.data.dayNight.time = 0.35
+    State.data.dayNight.weather = "sunny"
+    World.EnterIsland("near_2")
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_island_coral_390x844.png"), (360, 667, "qa_island_coral_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 16. Storm Ruins Island Scene
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    State.data.dayNight.day = 11
+    State.data.dayNight.time = 0.72
+    State.data.dayNight.weather = "storm"
+    World.EnterIsland("storm_1")
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_island_ruins_390x844.png"), (360, 667, "qa_island_ruins_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 17. Volcano Dive Biome
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    local Dive = require('Game/Dive')
+    World.LeaveIsland()
+    State.data.dayNight.day = 1
+    State.data.dayNight.time = 0.35
+    State.data.dayNight.weather = "sunny"
+    World.EnterDive(7, true)
+    Dive.diver.y = -8.5
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_dive_volcano_390x844.png"), (360, 667, "qa_dive_volcano_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 18. Abyss Dive Biome
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local World = require('Game/World')
+    local Dive = require('Game/Dive')
+    World.LeaveDive("qa")
+    World.EnterDive(10, true)
+    Dive.diver.y = -9.5
+    for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_dive_abyss_390x844.png"), (360, 667, "qa_dive_abyss_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
         all_clips.extend(clips)
 
     print(f"QA_DONE total_clips={len(all_clips)}")

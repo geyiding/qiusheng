@@ -23,7 +23,7 @@ local DevConsole = {
     timeScale = 1,
 }
 
-local TABS = { "资源", "时间", "事件", "任务", "系统" }
+local TABS = { "资源", "时间", "事件", "任务", "系统", "新测" }
 local TAB_SLOTS = 10
 
 local ui_ = {
@@ -240,7 +240,7 @@ local ACTIONS = {
             variant = "wood",
             fn = function()
                 State.data.dayNight.weather = "sunny"
-                DayNight.lightningAlpha = 0
+                DayNight.SnapWeather()
                 return "天气切换为晴天"
             end,
         },
@@ -249,7 +249,7 @@ local ACTIONS = {
             variant = "wood",
             fn = function()
                 State.data.dayNight.weather = "rain"
-                DayNight.lightningAlpha = 0
+                DayNight.SnapWeather()
                 return "天气切换为下雨"
             end,
         },
@@ -258,6 +258,8 @@ local ACTIONS = {
             variant = "wood",
             fn = function()
                 State.data.dayNight.weather = "storm"
+                DayNight.SnapWeather()
+                DayNight.TriggerLightning()
                 return "天气切换为雷暴"
             end,
         },
@@ -665,6 +667,122 @@ local ACTIONS = {
             fn = function(ctx)
                 if ctx.closePopup then ctx.closePopup() end
                 return nil
+            end,
+        },
+    },
+    -- 6. P1 新机制快测（冷热/潮湿/反胃/海图/藏宝/装备/种子/炖锅/升船）
+    {
+        {
+            label = "模拟中暑",
+            variant = "red",
+            fn = function()
+                State.data.dayNight.day = math.max(2, State.data.dayNight.day or 1)
+                State.data.temp = 39.5
+                State.Emit("stats")
+                return "体温设为 39.5°C（中暑态）"
+            end,
+        },
+        {
+            label = "模拟失温",
+            variant = "wood",
+            fn = function()
+                State.data.dayNight.day = math.max(2, State.data.dayNight.day or 1)
+                State.data.temp = 10.5
+                State.Emit("stats")
+                return "体温设为 10.5°C（寒冷态）"
+            end,
+        },
+        {
+            label = "模拟潮湿",
+            variant = "wood",
+            fn = function()
+                State.data.dayNight.day = math.max(2, State.data.dayNight.day or 1)
+                State.data.wet = 85
+                State.Emit("stats")
+                return "潮湿度设为 85%（湿冷态）"
+            end,
+        },
+        {
+            label = "模拟反胃",
+            variant = "red",
+            fn = function()
+                State.data.sickTimer = 45
+                State.Emit("stats")
+                return "反胃状态持续 45 秒"
+            end,
+        },
+        {
+            label = "全开海图",
+            variant = "gold",
+            fn = function()
+                State.data.island.discovered = State.data.island.discovered or {}
+                for _, I in ipairs(Config.World.islands or {}) do
+                    State.data.island.discovered[I.id] = true
+                end
+                State.data.world.lighthouses = State.data.world.lighthouses or {}
+                for _, lh in ipairs(Config.World.lighthouses or {}) do
+                    State.data.world.lighthouses[lh.id] = true
+                end
+                World.UseRadioBeacon()
+                return "已全开9岛海图并点亮6灯塔"
+            end,
+        },
+        {
+            label = "传火山岛",
+            variant = "red",
+            fn = function(ctx)
+                if ctx.closePopup then ctx.closePopup() end
+                World.mode = "ocean"
+                World.raft.x, World.raft.y = 780, -640
+                World.cam.x, World.cam.y = 780, -640
+                World.TrackExploration()
+                return "已传送至黑曜火山海域"
+            end,
+        },
+        {
+            label = "传冰川极光",
+            variant = "wood",
+            fn = function(ctx)
+                if ctx.closePopup then ctx.closePopup() end
+                World.mode = "ocean"
+                State.data.dayNight.time = 0.82
+                World.raft.x, World.raft.y = -720, 640
+                World.cam.x, World.cam.y = -720, 640
+                World.TrackExploration()
+                return "已传送至夜幕极光冰川海"
+            end,
+        },
+        {
+            label = "赐全装备",
+            variant = "wood",
+            fn = function()
+                for _, id in ipairs({ "equip_straw_hat", "equip_raincoat", "equip_wool_coat", "equip_diving_cap", "equip_coral_charm", "equip_thermal_suit", "ghost_lantern", "icebreaker_kit", "telescope", "radio_beacon", "harpoon_steel", "shovel" }) do
+                    EnsureMinimumInv(id, 1)
+                end
+                EnsureMinimumInv("herbal_tea", 3)
+                EnsureMinimumInv("obsidian", 5)
+                EnsureMinimumInv("ice_crystal", 5)
+                return "已发齐极地热衣/幽灵灯与电台"
+            end,
+        },
+        {
+            label = "轮换四季",
+            variant = "wood",
+            fn = function()
+                local cur = (State.data.dayNight.seasonOverride or 1)
+                local nxt = (cur % 4) + 1
+                State.data.dayNight.seasonOverride = nxt
+                return "切换季节为：" .. (Config.Seasons[nxt] and Config.Seasons[nxt].full or nxt)
+            end,
+        },
+        {
+            label = "深渊潜沉船",
+            variant = "gold",
+            fn = function(ctx)
+                if ctx.closePopup then ctx.closePopup() end
+                State.data.wrecks.cooldowns["12"] = 0
+                World.EnterDive(12, true)
+                return "已潜入极渊幽灵旗舰沉船"
             end,
         },
     },
