@@ -191,7 +191,7 @@ end
 
 function State.ActiveDeck()
     local md = State.MaxDecks()
-    local cur = (State.data and State.data.raft and State.data.raft.activeDeck) or 1
+    local cur = (State.data and State.data.raft and State.data.raft.activeDeck) or md
     if cur < 1 then cur = 1 elseif cur > md then cur = md end
     return cur
 end
@@ -1139,7 +1139,8 @@ function State.Deserialize(tbl)
     fresh.raft.vehicle = math.max(1, math.min(maxV, math.floor(fresh.raft.vehicle or 1)))
     local vDef = Config.Vehicles[fresh.raft.vehicle]
     local maxD = (vDef and vDef.decks) or 1
-    fresh.raft.activeDeck = math.max(1, math.min(maxD, math.floor(fresh.raft.activeDeck or 1)))
+    local rawDeck = type(tbl.raft) == "table" and tbl.raft.activeDeck or nil
+    fresh.raft.activeDeck = math.max(1, math.min(maxD, math.floor((rawDeck ~= nil and rawDeck) or maxD)))
     State.data = fresh
     State.EnsureAdLimitsDay()
     State.Emit("reset")

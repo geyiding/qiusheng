@@ -1385,7 +1385,7 @@ local VEHICLE_SPECS = {
     [5] = { w = 6.6,  aspect = 184 / 124, yBias = 0.45, wakeR = 1.55 },
     [6] = { w = 8.4,  aspect = 333 / 152, yBias = 0.25, wakeR = 1.75, catX = -0.80, catY = -4.25 },
     [7] = { w = 10.8, aspect = 399 / 188, yBias = 0.20, wakeR = 2.00, catX = -0.95, catY = -6.45 },
-    [8] = { w = 13.6, aspect = 552 / 224, yBias = -1.35, wakeR = 2.30, catX = -1.10, catY = -9.75 },
+    [8] = { w = 13.6, aspect = 552 / 224, yBias = 0.10, wakeR = 2.30, catX = -1.10, catY = -9.75 },
 }
 
 local CUTAWAY_DECK_SPRITES = {
@@ -1492,6 +1492,7 @@ local function DrawUpgradedVessel(vg, vTier, sx, sy, bob)
     local curD = State.ActiveDeck()
     local isCutaway = (maxD >= 2 and curD < maxD and CUTAWAY_DECK_SPRITES[curD] ~= nil)
 
+    nvgGlobalAlpha(vg, 1)
     if isCutaway then
         -- 剖面堆叠渲染：自 1F 逐层向上实景绘制至当前层 curD（下层略向下错位显现船体叠层）
         for d = 1, curD do
@@ -1526,6 +1527,7 @@ local function DrawUpgradedVessel(vg, vTier, sx, sy, bob)
             DrawBuiltFacilitiesForDeck(vg, d, 1, (maxD - d) * 2, false)
         end
     end
+    nvgGlobalAlpha(vg, 1)
     local ok = UIKit.Draw(vg, "vehicle_" .. vTier, xLeft, yTop, hw, hl, 1)
     if not ok then
         Rect(vg, xLeft + 2, yTop + 4, hw - 4, hl - 8, P.outline)
@@ -1909,7 +1911,7 @@ DrawBuiltFacilitiesForDeck = function(vg, targetDeck, alpha, yOff, showStatus)
         if id == "sail" then
             if a < 0.99 then nvgSave(vg); nvgGlobalAlpha(vg, a) end
             DrawSail(vg, sx, sy)
-            if a < 0.99 then nvgRestore(vg) end
+            if a < 0.99 then nvgRestore(vg); nvgGlobalAlpha(vg, 1) end
         else
             Ell(vg, sx + 1, sy + 5, floor(cell * 0.34), floor(cell * 0.16), P.outline, floor(70 * a))
             local okTex = UIKit.Draw(vg, "icon_" .. id, sx - spr * 0.5, sy - spr * 0.64, spr, spr, a)
@@ -1949,7 +1951,7 @@ DrawBuiltFacilitiesForDeck = function(vg, targetDeck, alpha, yOff, showStatus)
             end
         end
     end
-    if a < 0.99 then nvgRestore(vg) end
+    if a < 0.99 then nvgRestore(vg); nvgGlobalAlpha(vg, 1) end
 end
 
 local function DrawBuiltFacilities(vg)

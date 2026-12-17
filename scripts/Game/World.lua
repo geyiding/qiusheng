@@ -1305,19 +1305,48 @@ function World.Update(dt, mx, my, playing)
     end
 end
 
+-- 与 WorldRender.VEHICLE_SPECS 船长（w * aspect）保持同步，用于竖向完整取景钳制
+local SHIP_LEN = { [2] = 7.7, [3] = 9.0, [4] = 8.4, [5] = 9.9, [6] = 18.5, [7] = 23.0, [8] = 33.6 }
+
 function World.SetView(x, y, w, h)
     local v = World.view
     v.x, v.y, v.w, v.h = x, y, w, h
-    local meters = World.mode == "ocean" and (World.camMeters or World.TargetCamMeters()) or Config.View.metersAcross
-    v.ppm = math.max(1, math.floor(math.max(1, math.min(w, h)) / meters + 0.5))
+    local isOcean = (World.mode == "ocean")
+    local meters = isOcean and (World.camMeters or World.TargetCamMeters()) or Config.View.metersAcross
+    local ppm = math.max(1, math.floor(math.max(1, math.min(w, h)) / meters + 0.5))
+    local focusY = Config.View.focusY
+    if isOcean and w > 0 and h > 0 then
+        local vTier = (State.data and State.data.raft and State.data.raft.vehicle) or 1
+        local shipLen = SHIP_LEN[vTier]
+        if shipLen then
+            local topFrac, botFrac
+            if w > h then
+                topFrac, botFrac = 0.14, 0.94
+            elseif (h / w) >= 1.95 then
+                topFrac, botFrac = 0.28, 0.90
+            else
+                topFrac, botFrac = 0.35, 0.93
+            end
+            local safeFrac = botFrac - topFrac
+            local maxPpm = math.max(1, math.floor((h * safeFrac) / shipLen))
+            local clamped = ppm > maxPpm
+            if clamped then ppm = maxPpm end
+            if vTier >= 6 or clamped then
+                focusY = (topFrac + botFrac) * 0.5
+            end
+        end
+    end
+    v.ppm = ppm
+    v.focusY = focusY
 end
 
 function World.ToScreen(wx, wy, h)
     local v = World.view
     local ppm = v.ppm
+    local fy = v.focusY or Config.View.focusY
     local floor = math.floor
     local sx = v.x + floor(v.w * 0.5) + floor(wx * ppm + 0.5) - floor(World.cam.x * ppm + 0.5)
-    local sy = v.y + floor(v.h * Config.View.focusY) - floor(wy * ppm + 0.5) + floor(World.cam.y * ppm + 0.5)
+    local sy = v.y + floor(v.h * fy) - floor(wy * ppm + 0.5) + floor(World.cam.y * ppm + 0.5)
         - floor((h or 0) * ppm * Config.View.heightK + 0.5)
     return sx, sy
 end
@@ -1337,8 +1366,9 @@ function World.UIToWorld(ux, uy)
     local sx = (ux - (u.ox or 0)) / s
     local sy = (uy - (u.oy or 0)) / s
     local ppm = (v.ppm and v.ppm > 0) and v.ppm or 29
+    local fy = v.focusY or Config.View.focusY
     local wx = World.cam.x + (sx - v.x - v.w * 0.5) / ppm
-    local wy = World.cam.y - (sy - v.y - v.h * Config.View.focusY) / ppm
+    local wy = World.cam.y - (sy - v.y - v.h * fy) / ppm
     return wx, wy
 end
 
@@ -1383,11 +1413,12 @@ end
 
 function World.VisibleBounds(margin)
     local v = World.view
+    local fy = v.focusY or Config.View.focusY
     margin = margin or 0
     local left = World.cam.x - (v.w * 0.5) / v.ppm - margin
     local right = World.cam.x + (v.w * 0.5) / v.ppm + margin
-    local top = World.cam.y + (v.h * Config.View.focusY) / v.ppm + margin
-    local bottom = World.cam.y - (v.h * (1 - Config.View.focusY)) / v.ppm - margin
+    local top = World.cam.y + (v.h * fy) / v.ppm + margin
+    local bottom = World.cam.y - (v.h * (1 - fy)) / v.ppm - margin
     return left, right, bottom, top
 end
 

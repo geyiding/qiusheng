@@ -3702,6 +3702,7 @@ function Hud.Update(dt)
                 if questWrap_ then questWrap_:SetStyle({ top = U.edge + U.avatar + 38 + shift }) end
                 if diveBar_ then diveBar_:SetStyle({ top = U.edge + U.avatar + 66 + shift }) end
                 if guideBar_ then guideBar_:SetStyle({ top = 184 + shift }) end
+                if deckCol_ then deckCol_:SetStyle({ top = 236 + shift }) end
             end
             for i = 1, #statusBadgeSlots_ do
                 local slot = statusBadgeSlots_[i]

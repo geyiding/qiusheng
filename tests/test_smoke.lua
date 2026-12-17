@@ -1248,6 +1248,71 @@ do
         State.data.temp, State.data.wet, State.data.sickTimer = 24, 0, 0
         Check(#State.GetActiveStatuses() == 0, "Restoring stats clears status alerts")
 
+        -- 5. 全船竖向完整取景、UIToWorld 对称映射与老存档默认顶层甲板
+        local origUi = { ox = World.ui.ox, oy = World.ui.oy, s = World.ui.s }
+        World.mode = "ocean"
+        local shipCases = {
+            { 6, 8.4, 333 / 152, 0.25 },
+            { 7, 10.8, 399 / 188, 0.20 },
+            { 8, 13.6, 552 / 224, 0.10 },
+        }
+        local viewCases = {
+            { 360, 667, 0.34 },
+            { 180, 334, 0.34 },
+            { 390, 844, 0.27 },
+            { 270, 480, 0.34 },
+            { 640, 360, 0.13 },
+        }
+        for _, sc in ipairs(shipCases) do
+            State.data.raft.vehicle = sc[1]
+            World.camMeters = World.TargetCamMeters()
+            World.cam.x, World.cam.y = World.raft.x, World.raft.y
+            for _, vc in ipairs(viewCases) do
+                World.SetView(0, 0, vc[1], vc[2])
+                local ppm = World.view.ppm
+                local _, sy = World.ToScreen(World.raft.x, World.raft.y)
+                local hw = math.floor(sc[2] * ppm + 0.5)
+                local hl = math.floor(hw * sc[3] + 0.5)
+                local yTop = sy - math.floor(hl * 0.5) - math.floor(sc[4] * ppm)
+                local yBot = yTop + hl
+                Check(yTop >= 0 and yBot <= vc[2] and (yTop / vc[2]) >= vc[3],
+                    string.format("T%d fits cleanly in %dx%d (top=%.1f%% bot=%.1f%%)",
+                        sc[1], vc[1], vc[2], yTop / vc[2] * 100, yBot / vc[2] * 100))
+            end
+        end
+
+        State.data.raft.vehicle = 8
+        World.camMeters = World.TargetCamMeters()
+        World.SetView(0, 0, 360, 667)
+        World.ui.ox, World.ui.oy, World.ui.s = 0, 0, 2
+        local tx, ty = World.raft.x + 2.5, World.raft.y - 6.0
+        local ux, uy = World.ToUI(tx, ty)
+        local rwx, rwy = World.UIToWorld(ux, uy)
+        Check(math.abs(rwx - tx) < 0.15 and math.abs(rwy - ty) < 0.15,
+            "UIToWorld round-trips with dynamic focusY on Tier 8")
+        local _, _, vbBot, vbTop = World.VisibleBounds(0)
+        Check(math.abs((vbTop - World.cam.y) / (vbTop - vbBot) - World.view.focusY) < 1e-4,
+            "VisibleBounds uses dynamic focusY")
+        World.ui.ox, World.ui.oy, World.ui.s = origUi.ox, origUi.oy, origUi.s
+
+        local live = State.Serialize()
+        local snap = {}
+        for k, v in pairs(live) do snap[k] = v end
+        local raftCopy = {}
+        for k, v in pairs(live.raft) do raftCopy[k] = v end
+        raftCopy.vehicle = 8
+        raftCopy.activeDeck = nil
+        snap.raft = raftCopy
+        State.Deserialize(snap)
+        Check(State.ActiveDeck() == 4, "Deserialize without activeDeck defaults to top deck 4F")
+        raftCopy.activeDeck = 1
+        State.Deserialize(snap)
+        Check(State.ActiveDeck() == 1, "Deserialize preserves explicit activeDeck=1")
+        raftCopy.activeDeck = 3
+        State.Deserialize(snap)
+        Check(State.ActiveDeck() == 3, "Deserialize preserves explicit activeDeck=3")
+        State.SetActiveDeck(4)
+
         World.TowHome()
     end
 end

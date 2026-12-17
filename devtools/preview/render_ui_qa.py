@@ -986,7 +986,29 @@ def main():
     World.cam.y = World.raft.y
     HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
     """)
-    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_vehicle_t6_390x844.png")
+    for w, h, fname in [(390, 844, "qa_vehicle_t6_390x844.png"), (360, 667, "qa_vehicle_t6_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+
+    rt.execute("""
+    local State = require('Game/State')
+    local World = require('Game/World')
+    State.data.raft.vehicle = 7
+    State.EnsureVesselHullTiles(7)
+    State.SetActiveDeck(3)
+    World.cam.x = World.raft.x
+    World.cam.y = World.raft.y
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    for w, h, fname in [(390, 844, "qa_vehicle_t7_3f_390x844.png"), (360, 667, "qa_vehicle_t7_3f_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+
+    rt.execute("""
+    require('Game/State').SetActiveDeck(2)
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_vehicle_t7_2f_390x844.png")
     all_clips.extend(clips)
 
     rt.execute("""
