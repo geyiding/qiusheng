@@ -1385,7 +1385,7 @@ local VEHICLE_SPECS = {
     [5] = { w = 6.6,  aspect = 184 / 124, yBias = 0.45, wakeR = 1.55 },
     [6] = { w = 8.4,  aspect = 333 / 152, yBias = 0.25, wakeR = 1.75, catX = -0.80, catY = -4.25 },
     [7] = { w = 10.8, aspect = 399 / 188, yBias = 0.20, wakeR = 2.00, catX = -0.95, catY = -6.45 },
-    [8] = { w = 13.6, aspect = 552 / 224, yBias = 0.10, wakeR = 2.30, catX = -1.10, catY = -9.75 },
+    [8] = { w = 13.6, aspect = 552 / 224, yBias = -1.35, wakeR = 2.30, catX = -1.10, catY = -9.75 },
 }
 
 local CUTAWAY_DECK_SPRITES = {
@@ -1393,6 +1393,36 @@ local CUTAWAY_DECK_SPRITES = {
     [2] = "deck_2f_cabin",
     [3] = "deck_3f_pool",
 }
+
+local DrawBuiltFacilitiesForDeck
+
+local function GetVesselRect(vTier, sx, sy, bob)
+    local sp = VEHICLE_SPECS[vTier]
+    local hw = floor(sp.w * ppm_ + 0.5)
+    local hl = floor(hw * sp.aspect + 0.5)
+    local yTop = sy + bob - floor(hl * 0.5) - floor(sp.yBias * ppm_)
+    local xLeft = sx - floor(hw * 0.5)
+    return xLeft, yTop, hw, hl
+end
+
+local function DrawDeckEffects(vg, d, sx, yTop, hw, hl)
+    if d == 3 then
+        for sIdx = 0, 4 do
+            local gx = sx + floor(sin(t_ * 2.4 + sIdx * 1.9) * hw * 0.10)
+            local gy = yTop + floor(hl * (0.28 + (sIdx % 3) * 0.05))
+            if floor(t_ * 4 + sIdx) % 2 == 0 then
+                Rect(vg, gx, gy, 2, 1, P.foam, 210)
+            end
+        end
+    elseif d == 2 then
+        local nightK = DayNight.NightFactor and DayNight.NightFactor() or 0
+        local ga = floor(70 + nightK * 95)
+        for _, fy in ipairs({ 0.28, 0.48, 0.68 }) do
+            Glow(vg, sx - floor(hw * 0.30), yTop + floor(hl * fy), 2, 14, P.gold, ga)
+            Glow(vg, sx + floor(hw * 0.30), yTop + floor(hl * fy), 2, 14, P.gold, ga)
+        end
+    end
+end
 
 local function OnRaftOrDeck(wx, wy)
     if World.mode ~= "ocean" then return false end
@@ -1427,11 +1457,7 @@ local function DrawSteamPlume(vg, sx, topY, seedOff, boosted)
 end
 
 local function DrawUpgradedVessel(vg, vTier, sx, sy, bob)
-    local sp = VEHICLE_SPECS[vTier]
-    local hw = floor(sp.w * ppm_ + 0.5)
-    local hl = floor(hw * sp.aspect + 0.5)
-    local yTop = sy + bob - floor(hl * 0.5) - floor(sp.yBias * ppm_)
-    local xLeft = sx - floor(hw * 0.5)
+    local xLeft, yTop, hw, hl = GetVesselRect(vTier, sx, sy, bob)
 
     -- 随船体比例放大的海面投影、扩散水纹与高阶游轮船尾白浪尾迹
     Ell(vg, sx + 3, sy + 5, floor(hw * 0.46), floor(hl * 0.44), P.shadow, 95)
@@ -1467,27 +1493,19 @@ local function DrawUpgradedVessel(vg, vTier, sx, sy, bob)
     local isCutaway = (maxD >= 2 and curD < maxD and CUTAWAY_DECK_SPRITES[curD] ~= nil)
 
     if isCutaway then
-        -- 剖面甲板层：底层微弱保留巨轮外轮廓，叠加当前可建层高精甲板平面
-        UIKit.Draw(vg, "vehicle_" .. vTier, xLeft, yTop, hw, hl, 0.24)
-        local okDeck = UIKit.Draw(vg, CUTAWAY_DECK_SPRITES[curD], xLeft, yTop, hw, hl, 1)
-        if not okDeck then
-            Rect(vg, xLeft + 4, yTop + 6, hw - 8, hl - 12, P.outline)
-            Rect(vg, xLeft + 5, yTop + 7, hw - 10, hl - 14, P.wood)
-        end
-        if curD == 3 then
-            for sIdx = 0, 4 do
-                local gx = sx + floor(sin(t_ * 2.4 + sIdx * 1.9) * hw * 0.10)
-                local gy = yTop + floor(hl * (0.28 + (sIdx % 3) * 0.05))
-                if floor(t_ * 4 + sIdx) % 2 == 0 then
-                    Rect(vg, gx, gy, 2, 1, P.foam, 210)
-                end
+        -- 剖面堆叠渲染：自 1F 逐层向上实景绘制至当前层 curD（下层略向下错位显现船体叠层）
+        for d = 1, curD do
+            local yOff = (curD - d) * 3
+            local sprKey = CUTAWAY_DECK_SPRITES[d] or ("vehicle_" .. vTier)
+            local okDeck = UIKit.Draw(vg, sprKey, xLeft, yTop + yOff, hw, hl, 1)
+            if not okDeck then
+                Rect(vg, xLeft + 4, yTop + yOff + 6, hw - 8, hl - 12, P.outline)
+                Rect(vg, xLeft + 5, yTop + yOff + 7, hw - 10, hl - 14, P.wood)
             end
-        elseif curD == 2 then
-            local nightK = DayNight.NightFactor and DayNight.NightFactor() or 0
-            local ga = floor(70 + nightK * 95)
-            for _, fy in ipairs({ 0.28, 0.48, 0.68 }) do
-                Glow(vg, sx - floor(hw * 0.30), yTop + floor(hl * fy), 2, 14, P.gold, ga)
-                Glow(vg, sx + floor(hw * 0.30), yTop + floor(hl * fy), 2, 14, P.gold, ga)
+            if d < curD then
+                DrawBuiltFacilitiesForDeck(vg, d, 1, yOff, false)
+            else
+                DrawDeckEffects(vg, curD, sx, yTop, hw, hl)
             end
         end
         if Build.mode.active then
@@ -1503,6 +1521,11 @@ local function DrawUpgradedVessel(vg, vTier, sx, sy, bob)
         return
     end
 
+    if maxD >= 2 then
+        for d = 1, maxD - 1 do
+            DrawBuiltFacilitiesForDeck(vg, d, 1, (maxD - d) * 2, false)
+        end
+    end
     local ok = UIKit.Draw(vg, "vehicle_" .. vTier, xLeft, yTop, hw, hl, 1)
     if not ok then
         Rect(vg, xLeft + 2, yTop + 4, hw - 4, hl - 8, P.outline)
@@ -1704,7 +1727,6 @@ local TILE_PALETTES = {
 }
 
 local function DrawExtraTiles(vg)
-    if State.ActiveDeck() > 1 then return end
     local r = World.raft
     local vTier = math.max(1, math.min(#Config.Vehicles, State.data.raft.vehicle or 1))
     local bob = RaftBob()
@@ -1853,27 +1875,29 @@ local function DrawFacilityEffectOverlay(vg, f, sx, sy, s, hs)
     end
 end
 
-local function DrawBuiltFacilities(vg)
+DrawBuiltFacilitiesForDeck = function(vg, targetDeck, alpha, yOff, showStatus)
+    local a = alpha or 1
+    if a <= 0.01 then return end
+    local dyOff = yOff or 0
     local r = World.raft
     local bob = RaftBob()
-    local curD = State.ActiveDeck()
     local n = 0
     for _, f in pairs(State.data.raft.facilities) do
-        if (f.deck or 1) == curD then
+        if (f.deck or 1) == targetDeck then
             n = n + 1
             facDrawBuf_[n] = f
         end
     end
+    if n == 0 then return end
     for i = n + 1, #facDrawBuf_ do facDrawBuf_[i] = nil end
     if n > 1 then
-        table.sort(facDrawBuf_, function(a, b) return a.gy > b.gy end)
+        table.sort(facDrawBuf_, function(fa, fb) return fa.gy > fb.gy end)
     end
     local s = max(10, floor(0.68 * ppm_))
     local hs = floor(s * 0.5)
     local cell = floor(Config.Raft.gridSize * ppm_ + 0.5)
     local spr = max(24, floor(cell * 1.12))
 
-    -- 先尝试使用精美高清像素贴图逐设施绘制；无贴图上下文才进合批几何兜底
     local drewAnyFallback = false
     rbReset(#FAC_COLS)
     for i = 1, n do
@@ -1881,12 +1905,14 @@ local function DrawBuiltFacilities(vg)
         local id = f.id
         local lx, ly = Build.GridToLocal(f.gx, f.gy)
         local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
-        sy = sy + bob
+        sy = sy + bob + dyOff
         if id == "sail" then
+            if a < 0.99 then nvgSave(vg); nvgGlobalAlpha(vg, a) end
             DrawSail(vg, sx, sy)
+            if a < 0.99 then nvgRestore(vg) end
         else
-            Ell(vg, sx + 1, sy + 5, floor(cell * 0.34), floor(cell * 0.16), P.outline, 70)
-            local okTex = UIKit.Draw(vg, "icon_" .. id, sx - spr * 0.5, sy - spr * 0.64, spr, spr, 1)
+            Ell(vg, sx + 1, sy + 5, floor(cell * 0.34), floor(cell * 0.16), P.outline, floor(70 * a))
+            local okTex = UIKit.Draw(vg, "icon_" .. id, sx - spr * 0.5, sy - spr * 0.64, spr, spr, a)
             if not okTex then
                 drewAnyFallback = true
                 if id ~= "chest" and id ~= "purifier" and id ~= "rain_catcher" then
@@ -1894,21 +1920,24 @@ local function DrawBuiltFacilities(vg)
                 end
             end
         end
-        DrawFacilityEffectOverlay(vg, f, sx, sy, s, hs)
-        if f.damaged then
-            local pb = floor(sin(t_ * 7) * 1.5 + 0.5)
-            rbAdd(1, sx - 5, sy - floor(spr * 0.68) - 8 + pb, 10, 10)
-            rbAdd((floor(t_ * 4) % 2 == 0) and 15 or 12, sx - 4, sy - floor(spr * 0.68) - 7 + pb, 8, 8)
-        elseif f.state == "working" then
-            local k = min(1, (f.timer or 0) / max(1, f.duration or 1))
-            rbAdd(1, sx - 9, sy - floor(spr * 0.68) - 4, 18, 4)
-            rbAdd(12, sx - 8, sy - floor(spr * 0.68) - 3, floor(16 * k), 2)
-        elseif f.state == "ready" then
-            local pb = floor(sin(t_ * 5) * 1.5 + 0.5)
-            rbAdd(1, sx - 4, sy - floor(spr * 0.68) - 7 + pb, 8, 8)
-            rbAdd(12, sx - 3, sy - floor(spr * 0.68) - 6 + pb, 6, 6)
+        if showStatus then
+            DrawFacilityEffectOverlay(vg, f, sx, sy, s, hs)
+            if f.damaged then
+                local pb = floor(sin(t_ * 7) * 1.5 + 0.5)
+                rbAdd(1, sx - 5, sy - floor(spr * 0.68) - 8 + pb, 10, 10)
+                rbAdd((floor(t_ * 4) % 2 == 0) and 15 or 12, sx - 4, sy - floor(spr * 0.68) - 7 + pb, 8, 8)
+            elseif f.state == "working" then
+                local k = min(1, (f.timer or 0) / max(1, f.duration or 1))
+                rbAdd(1, sx - 9, sy - floor(spr * 0.68) - 4, 18, 4)
+                rbAdd(12, sx - 8, sy - floor(spr * 0.68) - 3, floor(16 * k), 2)
+            elseif f.state == "ready" then
+                local pb = floor(sin(t_ * 5) * 1.5 + 0.5)
+                rbAdd(1, sx - 4, sy - floor(spr * 0.68) - 7 + pb, 8, 8)
+                rbAdd(12, sx - 3, sy - floor(spr * 0.68) - 6 + pb, 6, 6)
+            end
         end
     end
+    if a < 0.99 then nvgSave(vg); nvgGlobalAlpha(vg, a) end
     rbFlush(vg, #FAC_COLS, FAC_COLS)
     if drewAnyFallback then
         for i = 1, n do
@@ -1916,9 +1945,37 @@ local function DrawBuiltFacilities(vg)
             if f.id ~= "sail" then
                 local lx, ly = Build.GridToLocal(f.gx, f.gy)
                 local sx, sy = World.ToScreen(r.x + lx, r.y + ly)
-                DrawFacilitySprite(vg, f, sx, sy + bob)
+                DrawFacilitySprite(vg, f, sx, sy + bob + dyOff)
             end
         end
+    end
+    if a < 0.99 then nvgRestore(vg) end
+end
+
+local function DrawBuiltFacilities(vg)
+    DrawBuiltFacilitiesForDeck(vg, State.ActiveDeck(), 1, 0, true)
+end
+
+local function DrawVesselUpperOverlay(vg)
+    if World.mode ~= "ocean" then return end
+    local vTier = math.max(1, math.min(#Config.Vehicles, State.data.raft.vehicle or 1))
+    if vTier < 2 then return end
+    local maxD = State.MaxDecks()
+    local curD = State.ActiveDeck()
+    if maxD < 2 or curD >= maxD then return end
+    local r = World.raft
+    local bob = RaftBob()
+    local sx, sy = World.ToScreen(r.x, r.y)
+    local xLeft, yTop, hw, hl = GetVesselRect(vTier, sx, sy, bob)
+    local above = curD + 1
+    local aboveKey = (above == maxD) and ("vehicle_" .. vTier) or (CUTAWAY_DECK_SPRITES[above] or ("vehicle_" .. vTier))
+    -- 紧邻上层以 80% 透明（20% 不透明）覆盖当前层之上，既保留整船庞大体量又无遮挡操作
+    UIKit.Draw(vg, aboveKey, xLeft, yTop - 3, hw, hl, 0.20)
+    DrawBuiltFacilitiesForDeck(vg, above, 0.20, -3, false)
+    if above < maxD then
+        local yTopOff = -min(8, (maxD - curD) * 3)
+        UIKit.Draw(vg, "vehicle_" .. vTier, xLeft, yTop + yTopOff, hw, hl, 0.10)
+        DrawBuiltFacilitiesForDeck(vg, maxD, 0.14, yTopOff, false)
     end
 end
 
@@ -2616,7 +2673,7 @@ local function ProjectEdgeBeacon(tx, ty, offscreenR, colBody, iconKind, prefix)
     local R = 9
     local m = 14 + R
     local left, right = m, cw_ - m
-    local top, bottom = ch_ * 0.24, ch_ * 0.72
+    local top, bottom = ch_ * 0.30, ch_ * 0.72
     local tMax = 1e9
     if dx > 0 then tMax = min(tMax, (right - rx) / dx) elseif dx < 0 then tMax = min(tMax, (left - rx) / dx) end
     if dy > 0 then tMax = min(tMax, (bottom - ry) / dy) elseif dy < 0 then tMax = min(tMax, (top - ry) / dy) end
@@ -3344,6 +3401,7 @@ function WR.DrawWorld(vg, w, h)
     DrawExtraTiles(vg)
     DrawRaft(vg)
     DrawBuiltFacilities(vg)
+    DrawVesselUpperOverlay(vg)
     DrawBuildGhost(vg)
     DrawShark(vg)
     DrawMerchantBoat(vg)

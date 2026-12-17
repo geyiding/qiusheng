@@ -46,6 +46,7 @@ local bagCol_, buildCol_, fishCol_, leftActionCol_
 local guideBar_, guideLbl_
 local deckCol_, deckBtns_ = nil, {}
 local diveBar_, diveOxBar_, diveOxLbl_, diveInfoLbl_
+local statusBadgeBox_, statusRow1_, statusRow2_, statusBadgeSlots_, questWrap_, lastStatusSig_ = nil, nil, nil, {}, nil, ""
 local buildBar_, buildBarLbl_, fishBar_, fishBarTitle_, tensionBar_, fishHoldBtn_
 local popups_ = {}
 local openPopup_ = nil
@@ -1929,7 +1930,7 @@ local function BuildDiveBar()
     diveOxLbl_ = Text("100%", 12, UC.text, true, true, { width = 54, height = 18 })
     diveInfoLbl_ = Text("深潜 0m · 鱼0 · 宝0/7", 12, UC.gold, true, true, { height = 18 })
     diveBar_ = UI.Panel({
-        position = "absolute", top = U.edge + U.avatar + 54, left = U.edge,
+        position = "absolute", top = U.edge + U.avatar + 66, left = U.edge,
         paddingHorizontal = 14, paddingVertical = 8,
         flexDirection = "column", gap = 4,
         children = {
@@ -2499,7 +2500,7 @@ local function ApplyStatusGuide(kind)
     sg_.kind = kind or "calm"
     local g = (Config.StatusGuides and Config.StatusGuides[sg_.kind]) or (Config.StatusGuides and Config.StatusGuides.calm)
     if not g or not sg_.title then return end
-    local iconMap = { hot = "status_hot", cold = "status_cold", wet = "status_wet", sick = "status_sick", thirsty = "cup_freshwater", hungry = "fish_cooked", calm = "compass" }
+    local iconMap = { lowHp = "heart", hot = "status_hot", cold = "status_cold", wet = "status_wet", sick = "status_sick", thirsty = "cup_freshwater", hungry = "fish_cooked", calm = "compass" }
     sg_.icon:SetKind(iconMap[sg_.kind] or "compass")
     sg_.title:SetText(g.title)
     sg_.desc:SetText(g.desc)
@@ -2511,7 +2512,8 @@ end
 function Hud.OpenStatusGuide(kind)
     local eff = State.GetEffects()
     if not kind then
-        if eff.sick then kind = "sick"
+        if eff.lowHp then kind = "lowHp"
+        elseif eff.sick then kind = "sick"
         elseif eff.hot then kind = "hot"
         elseif eff.cold then kind = "cold"
         elseif eff.soaked then kind = "wet"
@@ -2764,11 +2766,52 @@ local function BuildQuest()
             }),
         },
     })
-    return UI.Panel({
+    questWrap_ = UI.Panel({
         position = "absolute", top = U.edge + U.avatar + 38, left = U.edge,
         flexDirection = "column", gap = 5,
         children = { dayPill, questPanel_ },
     })
+    return questWrap_
+end
+
+local STATUS_BADGE_META = {
+    lowHp   = { icon = "heart",       label = "低血", color = { 216, 54, 58 },  urgent = true },
+    sick    = { icon = "status_sick", label = "生病", color = { 132, 178, 56 }, urgent = true },
+    thirsty = { icon = "drop",        label = "脱水", color = { 46, 150, 224 }, urgent = true },
+    hungry  = { icon = "food",        label = "挨饿", color = { 226, 138, 38 }, urgent = true },
+    hot     = { icon = "status_hot",  label = "过热", color = { 224, 88, 42 },  urgent = false },
+    cold    = { icon = "status_cold", label = "过冷", color = { 78, 176, 222 }, urgent = false },
+    wet     = { icon = "status_wet",  label = "潮湿", color = { 64, 124, 198 }, urgent = false },
+}
+
+local function BuildStatusBadges()
+    statusBadgeSlots_ = {}
+    local r1, r2 = {}, {}
+    for i = 1, 7 do
+        local slot
+        slot = Widgets.StatusBadge({
+            width = 58, height = 22,
+            onClick = function()
+                if slot.statusKey_ then
+                    Audio.Play("click")
+                    Hud.OpenStatusGuide(slot.statusKey_)
+                end
+            end,
+        })
+        slot:Hide()
+        statusBadgeSlots_[i] = slot
+        if i <= 4 then r1[#r1 + 1] = slot else r2[#r2 + 1] = slot end
+    end
+    statusRow1_ = UI.Panel({ flexDirection = "row", alignItems = "center", gap = 3, children = r1 })
+    statusRow2_ = UI.Panel({ flexDirection = "row", alignItems = "center", gap = 3, children = r2 })
+    statusRow2_:Hide()
+    statusBadgeBox_ = UI.Panel({
+        position = "absolute", top = U.edge + U.avatar + 36, left = U.edge,
+        flexDirection = "column", alignItems = "flex-start", gap = 3,
+        children = { statusRow1_, statusRow2_ },
+    })
+    statusBadgeBox_:Hide()
+    return statusBadgeBox_
 end
 
 local function RefreshDeckSwitcher()
@@ -3444,7 +3487,7 @@ function Hud.Init(cb, worldView)
         pointerEvents = "box-none",
         flexDirection = "column",
         children = {
-            joy_, BuildTopLeft(), BuildTopRight(), BuildQuest(), BuildDiveBar(), BuildGuideBar(), BuildDeckSwitcher(), BuildBottomRight(),
+            joy_, BuildTopLeft(), BuildStatusBadges(), BuildTopRight(), BuildQuest(), BuildDiveBar(), BuildGuideBar(), BuildDeckSwitcher(), BuildBottomRight(),
             buildBar_, fishBar_,
         },
     })
@@ -3612,7 +3655,8 @@ function Hud.Update(dt)
         local eff = State.GetEffects()
         local tVal = math.floor((d.temp or 24) + 0.5)
         local cIcon, cDesc = "compass", "状态平稳"
-        if eff.sick then cIcon, cDesc = "status_sick", "反胃不适"
+        if eff.lowHp then cIcon, cDesc = "heart", "体力危急"
+        elseif eff.sick then cIcon, cDesc = "status_sick", "反胃不适"
         elseif eff.hot then cIcon, cDesc = "status_hot", "偏热防暑"
         elseif eff.cold then cIcon, cDesc = "status_cold", "寒冷穿衣"
         elseif eff.soaked then cIcon, cDesc = "status_wet", "潮湿烤火"
@@ -3623,6 +3667,46 @@ function Hud.Update(dt)
             lastStatusChip_ = chipKey
             statusChipIcon_:SetKind(cIcon)
             statusChipLbl_:SetText(chipKey)
+        end
+
+        if statusBadgeBox_ then
+            local active = (not titleOpen_) and State.GetActiveStatuses(eff) or {}
+            local sig = table.concat(active, ",")
+            if sig ~= lastStatusSig_ then
+                lastStatusSig_ = sig
+                for i = 1, #statusBadgeSlots_ do
+                    local key = active[i]
+                    local slot = statusBadgeSlots_[i]
+                    local meta = key and STATUS_BADGE_META[key]
+                    if meta then
+                        slot.statusKey_ = key
+                        slot:SetBadge(meta.icon, meta.label, meta.color, meta.urgent)
+                        if not slot:IsVisible() then slot:Show() end
+                    else
+                        slot.statusKey_ = nil
+                        if slot:IsVisible() then slot:Hide() end
+                    end
+                end
+                if #active > 0 then
+                    if not statusBadgeBox_:IsVisible() then statusBadgeBox_:Show() end
+                else
+                    if statusBadgeBox_:IsVisible() then statusBadgeBox_:Hide() end
+                end
+                if #active > 4 then
+                    if not statusRow2_:IsVisible() then statusRow2_:Show() end
+                else
+                    if statusRow2_:IsVisible() then statusRow2_:Hide() end
+                end
+                local rows = (#active == 0) and 0 or ((#active > 4) and 2 or 1)
+                local shift = (rows == 2) and 52 or ((rows == 1) and 28 or 0)
+                if questWrap_ then questWrap_:SetStyle({ top = U.edge + U.avatar + 38 + shift }) end
+                if diveBar_ then diveBar_:SetStyle({ top = U.edge + U.avatar + 66 + shift }) end
+                if guideBar_ then guideBar_:SetStyle({ top = 184 + shift }) end
+            end
+            for i = 1, #statusBadgeSlots_ do
+                local slot = statusBadgeSlots_[i]
+                if slot:IsVisible() then slot:Step(dt) end
+            end
         end
     end
 

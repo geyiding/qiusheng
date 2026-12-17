@@ -555,11 +555,15 @@ end
 
 function Island.SpawnMerchant()
     local m = State.data.merchant
+    local wasActive = m.active == true
     local curDay = (State.data.dayNight and State.data.dayNight.day) or 1
     m.lastSpawnDay = curDay
     m.active = true
     m.timer = Config.Merchant.staySec
     Island.RefreshMerchantStock()
+    if not wasActive then
+        State.Emit("merchantSpawn")
+    end
     return true
 end
 
@@ -751,6 +755,8 @@ function Island.UpdateCatAndMerchant(dt)
         m.timer = m.timer - dt
         if m.timer <= 0 then
             m.active = false
+            m.anchorX = nil
+            m.anchorY = nil
         end
     end
 end

@@ -317,9 +317,8 @@ local ACTIONS = {
             variant = "gold",
             fn = function()
                 Island.SpawnMerchant()
-                World.merchantPos.x = World.raft.x + 3.2
-                World.merchantPos.y = World.raft.y + 1.8
-                return "海上商人已停靠木筏右前方"
+                World.AnchorMerchantNearRaft(true)
+                return "海上商人已停靠附近海域"
             end,
         },
         {

@@ -379,6 +379,8 @@ C.Survival = {
     overflowCap   = 12,
     thirstThresh  = 25,
     hungerThresh  = 25,
+    hpLowThresh   = 30,
+    wetThresh     = 60,
     satiatedThresh= 80,
     tempNeutralMin= 15,
     tempNeutralMax= 35,
@@ -532,10 +534,10 @@ C.Vehicles = {
     { id = 6, name = "双层游艇", speed = 5.4, sailBonus = 0.50, maxR = 5, decks = 2, camMeters = 19.0, hullR = 4.6, level = 18,
       reqs = { tiles = 36, comfort = 72, facs = { { "coop", 1 }, { "beehive", 1 }, { "hammock", 1 } } },
       cost = { { "coral_alloy", 3 }, { "glass", 16 }, { "steam_core", 2 }, { "coin", 360 } } },
-    { id = 7, name = "三层邮轮", speed = 5.8, sailBonus = 0.55, maxR = 6, decks = 3, camMeters = 20.6, hullR = 5.8, level = 22,
+    { id = 7, name = "三层邮轮", speed = 5.8, sailBonus = 0.55, maxR = 6, decks = 3, camMeters = 22.2, hullR = 5.8, level = 22,
       reqs = { tiles = 44, comfort = 100, facs = { { "greenhouse", 1 }, { "sprinkler", 1 }, { "parasol", 2 } } },
       cost = { { "coral_alloy", 6 }, { "deep_pearl", 4 }, { "royal_compass", 1 }, { "coin", 620 } } },
-    { id = 8, name = "豪华游轮", speed = 6.4, sailBonus = 0.60, maxR = 6, decks = 4, camMeters = 22.5, hullR = 7.2, level = 26,
+    { id = 8, name = "豪华游轮", speed = 6.4, sailBonus = 0.60, maxR = 6, decks = 4, camMeters = 26.5, hullR = 7.2, level = 26,
       reqs = { tiles = 52, comfort = 140, codexFish = 5, facs = { { "greenhouse", 2 }, { "chest", 3 }, { "shark_fence", 4 } } },
       cost = { { "coral_alloy", 10 }, { "steam_core", 4 }, { "royal_compass", 3 }, { "deep_pearl", 6 }, { "coin", 1200 } } },
 }
@@ -576,9 +578,9 @@ C.World = {
         { id = "lh_storm",   name = "遗迹引魂灯塔", x = 80,   y = 860,  zone = "storm_grave", revealR = 220, cost = { { "coral_alloy", 2 }, { "lighthouse_lens", 1 } } },
     },
     currents = {
-        { x1 = 0,    y1 = 0,    x2 = -360, y2 = -220, width = 44, speedMult = 1.65, name = "珊瑚暖流" },
+        { x1 = -95,  y1 = -58,  x2 = -360, y2 = -220, width = 44, speedMult = 1.65, name = "珊瑚暖流" },
         { x1 = -360, y1 = -220, x2 = -620, y2 = -470, width = 44, speedMult = 1.65, name = "红树暗流" },
-        { x1 = 40,   y1 = 30,   x2 = 410,  y2 = 340,  width = 46, speedMult = 1.65, name = "鲸歌高速流" },
+        { x1 = 110,  y1 = 88,   x2 = 410,  y2 = 340,  width = 46, speedMult = 1.65, name = "鲸歌高速流" },
         { x1 = 440,  y1 = -80,  x2 = 790,  y2 = -620, width = 46, speedMult = 1.70, name = "熔岩信风流" },
         { x1 = -160, y1 = 120,  x2 = -720, y2 = 640,  width = 46, speedMult = 1.70, name = "极光寒流" },
         { x1 = 180,  y1 = 420,  x2 = 120,  y2 = 920,  width = 48, speedMult = 1.70, name = "风暴涡流" },
@@ -837,6 +839,7 @@ C.Milestones = {
 -- 文案表（严格遵守 Gate B：简短、无开发调试词、无违禁词）
 -- ---------------------------------------------------------------------------
 C.StatusGuides = {
+    lowHp   = { title = "体力危急（低血量）", desc = "生命值低于30%，注意及时补给", fix = "吃熟食、喝凉茶或泡火山温泉", cta = "打开背包", action = "bag_food" },
     hot     = { title = "体温偏高（防中暑）", desc = "正午暴晒，缺水速度变快", fix = "戴草帽/搭遮阳伞/喝凉茶", cta = "打开制作", action = "craft_tea" },
     cold    = { title = "海风寒冷（防失温）", desc = "夜风与远洋让体温快速降低", fix = "烤架旁取暖/穿羊毛大衣", cta = "查看装备", action = "status" },
     wet     = { title = "衣物潮湿（体感冷）", desc = "雨雪或浪溅浸湿衣服易着凉", fix = "穿雨衣/烤火烘干/搭顶棚", cta = "查看装备", action = "status" },

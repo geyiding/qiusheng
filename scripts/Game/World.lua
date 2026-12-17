@@ -267,6 +267,17 @@ function World.Init()
     InitDebris()
     Shark.Init()
     Fishing.Cancel()
+    local m = State.data and State.data.merchant
+    if m and m.active then
+        if m.anchorX and m.anchorY then
+            World.merchantPos.x, World.merchantPos.y = m.anchorX, m.anchorY
+        else
+            World.AnchorMerchantNearRaft(true)
+        end
+    else
+        World.merchantPos.x = r.x + World.HullRadius() + 3.4
+        World.merchantPos.y = r.y - 2.6
+    end
     World.encounters = {
         whirlpools = {},
         geysers = {},
@@ -457,6 +468,38 @@ function World.UseRadioBeacon()
         return true, best
     end
     return false
+end
+
+function World.AnchorMerchantNearRaft(forceReposition)
+    local r = World.raft
+    local rx, ry = r.x or 0, r.y or 0
+    local m = State.data and State.data.merchant
+    if not forceReposition and m and m.active and m.anchorX and m.anchorY then
+        World.merchantPos.x, World.merchantPos.y = m.anchorX, m.anchorY
+        return m.anchorX, m.anchorY
+    end
+    local baseDist = World.HullRadius() + 3.4
+    local angles = { 0, -0.45, 0.45, -1.0, 1.0, 2.2, -2.2, math.pi }
+    local radii = { baseDist, baseDist + 4.5, baseDist + 9.0 }
+    local pickX, pickY = rx + baseDist, ry
+    local found = false
+    for _, rad in ipairs(radii) do
+        for _, a in ipairs(angles) do
+            local cx = rx + math.cos(a) * rad
+            local cy = ry + math.sin(a) * rad
+            if not InsideObstacle(cx, cy, 2.2) then
+                pickX, pickY = cx, cy
+                found = true
+                break
+            end
+        end
+        if found then break end
+    end
+    World.merchantPos.x, World.merchantPos.y = pickX, pickY
+    if m then
+        m.anchorX, m.anchorY = pickX, pickY
+    end
+    return pickX, pickY
 end
 
 function World.GetCurrentPush(wx, wy)
@@ -982,14 +1025,19 @@ local function UpdateRaft(dt, mx, my)
 
     local curDx, curDy, curMul, curName = World.GetCurrentPush(r.x, r.y)
     World.inCurrentName = curName
-    if curMul then
-        maxSpd = maxSpd * curMul
+    local currentBoost = false
+    if len > 0.01 and curDx and not anchored then
+        local dot = (mx * curDx + my * curDy) / len
+        if dot > 0.25 then
+            maxSpd = maxSpd * (curMul or 1.65)
+            currentBoost = true
+        end
     end
 
     local tvx, tvy = mx * maxSpd, my * maxSpd
-    if curDx and not anchored then
-        tvx = tvx + curDx * 3.8
-        tvy = tvy + curDy * 3.8
+    if currentBoost then
+        tvx = tvx + curDx * 1.4
+        tvy = tvy + curDy * 1.4
     end
     local rate = (len > 0.01) and (R.accel / R.maxSpeed * 2) or (R.drag / R.maxSpeed * 2)
     local k = math.min(1, rate * dt)
@@ -1005,8 +1053,8 @@ local function UpdateRaft(dt, mx, my)
         r.x = r.x * (maxR / d)
         r.y = r.y * (maxR / d)
     end
-    -- 风暴侧风推船（下锚可稳住船身）
-    if eff.storm and not anchored then
+    -- 风暴侧风推船（仅航行中生效，松手与下锚均不自动漂移）
+    if eff.storm and len > 0.01 and not anchored then
         r.x = r.x + 0.85 * dt
         r.y = r.y - 0.35 * dt
     end
@@ -1024,6 +1072,9 @@ local function UpdateRaft(dt, mx, my)
         end
     end
     r.speed = math.sqrt(r.vx * r.vx + r.vy * r.vy)
+    if len <= 0.01 and r.speed < 0.02 then
+        r.vx, r.vy, r.speed = 0, 0, 0
+    end
     if (State.data.raft.vehicle or 1) >= 4 and (State.data.raft.fuel or 0) > 0 and r.speed > 0.3 then
         State.data.raft.fuel = math.max(0, State.data.raft.fuel - dt)
     end
@@ -1043,18 +1094,9 @@ local function UpdateRaft(dt, mx, my)
     end
     local I = Config.World.island
     World.islandDist = math.sqrt(Dist2(r.x, r.y, I.x, I.y))
-    -- 商人小船停靠位置随船体半径自适应偏移，避免穿入巨轮船身
-    local minMerchantDist = World.HullRadius() + 2.6
-    if not State.data.merchant.active then
-        World.merchantPos.x = r.x + minMerchantDist
-        World.merchantPos.y = r.y - 2.6
-    else
-        local mdx = World.merchantPos.x - r.x
-        local mdy = World.merchantPos.y - r.y
-        if (mdx * mdx + mdy * mdy) < (minMerchantDist * minMerchantDist) then
-            World.merchantPos.x = r.x + minMerchantDist
-            World.merchantPos.y = r.y - 2.6
-        end
+    if State.data.merchant and not State.data.merchant.active then
+        State.data.merchant.anchorX = nil
+        State.data.merchant.anchorY = nil
     end
 end
 
@@ -1217,6 +1259,13 @@ function World.Update(dt, mx, my, playing)
     if vNow ~= lastVehicleTier_ then
         lastVehicleTier_ = vNow
         World.camMeters = tgtCam
+        local m = State.data and State.data.merchant
+        if m and m.active then
+            local md = World.HullRadius() + 2.6
+            if Dist2(World.raft.x, World.raft.y, World.merchantPos.x, World.merchantPos.y) < md * md then
+                World.AnchorMerchantNearRaft(true)
+            end
+        end
     else
         World.camMeters = World.camMeters + (tgtCam - World.camMeters) * math.min(1, 6 * dt)
     end

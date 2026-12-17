@@ -1005,7 +1005,10 @@ def main():
     Build.Place("parasol", -2, 1, 0, 3)
     Build.Place("hammock", 2, 1, 0, 3)
     Build.Place("planter", 0, -2, 0, 3)
+    Build.Place("chest", -2, 0, 0, 1)
+    Build.Place("lantern", 0, 1, 0, 4)
     State.SetActiveDeck(4)
+    World.AnchorMerchantNearRaft(true)
     World.cam.x = World.raft.x
     World.cam.y = World.raft.y
     HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
@@ -1018,14 +1021,22 @@ def main():
     require('Game/State').SetActiveDeck(3)
     HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
     """)
-    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_vehicle_t8_3f_390x844.png")
-    all_clips.extend(clips)
+    for w, h, fname in [(390, 844, "qa_vehicle_t8_3f_390x844.png"), (360, 667, "qa_vehicle_t8_3f_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
 
     rt.execute("""
     require('Game/State').SetActiveDeck(2)
     HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
     """)
     _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_vehicle_t8_2f_390x844.png")
+    all_clips.extend(clips)
+
+    rt.execute("""
+    require('Game/State').SetActiveDeck(1)
+    HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_vehicle_t8_1f_390x844.png")
     all_clips.extend(clips)
 
     rt.execute("""
@@ -1080,6 +1091,7 @@ def main():
     State.data.raft.vehicle = 8
     State.EnsureVesselHullTiles(8)
     State.SetActiveDeck(4)
+    World.AnchorMerchantNearRaft(true)
     World.cam.x = World.raft.x
     World.cam.y = World.raft.y
     local fn = _G["HandleUpdate"]
@@ -1478,6 +1490,29 @@ def main():
     for i = 1, 6 do HandleUpdate("Update", Stub.EventData(0.016)) end
     """)
     for w, h, fname in [(390, 844, "qa_dive_abyss_390x844.png"), (360, 667, "qa_dive_abyss_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+
+    # 19. Avatar Multi-Status Alert Badges
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local World = require('Game/World')
+    local State = require('Game/State')
+    World.LeaveDive("qa")
+    World.TowHome()
+    State.data.dayNight.day = 3
+    State.data.dayNight.time = 0.35
+    State.data.dayNight.weather = "sunny"
+    State.data.hp = 24
+    State.data.water = 20
+    State.data.food = 20
+    State.data.temp = 38
+    State.data.wet = 78
+    State.data.sickTimer = 30
+    State.data.guideDismissed = false
+    for i = 1, 45 do HandleUpdate("Update", Stub.EventData(0.016)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_hud_status_alerts_390x844.png"), (360, 667, "qa_hud_status_alerts_360x667.png")]:
         _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
         all_clips.extend(clips)
 

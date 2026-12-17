@@ -584,14 +584,28 @@ function State.GetEffects()
     eff.darkNight = isNight and State.FacilityCount("lantern") == 0 and not eq.nightSafe
     eff.temp = d.temp or 24
     eff.wet = d.wet or 0
+    eff.lowHp = (d.hp or S.max) <= (S.hpLowThresh or 30)
     eff.hot = eff.temp >= (S.tempNeutralMax or 35)
     eff.cold = eff.temp <= (S.tempNeutralMin or 15)
-    eff.soaked = eff.wet >= 60
+    eff.soaked = eff.wet >= (S.wetThresh or 60)
     eff.sick = (d.sickTimer or 0) > 0
     eff.casual = Prefs.data.casualMode == true
     eff.protected = (d.buffs.rescueShieldUntil or 0) > os.time()
     eff.comfortMit = math.min(0.36, math.floor(State.GetComfort() / 25) * 0.06)
     return eff
+end
+
+function State.GetActiveStatuses(eff)
+    eff = eff or State.GetEffects()
+    local list = {}
+    if eff.lowHp then list[#list + 1] = "lowHp" end
+    if eff.sick then list[#list + 1] = "sick" end
+    if eff.thirsty then list[#list + 1] = "thirsty" end
+    if eff.hungry then list[#list + 1] = "hungry" end
+    if eff.hot then list[#list + 1] = "hot" end
+    if eff.cold then list[#list + 1] = "cold" end
+    if eff.soaked then list[#list + 1] = "wet" end
+    return list
 end
 
 function State.AddFuel()

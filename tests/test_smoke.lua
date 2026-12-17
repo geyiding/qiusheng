@@ -1171,6 +1171,85 @@ do
         end
         World.TowHome()
     end
+
+    -- Section 15: 无输入零自动漂移、多层叠加透视渲染、商人固定泊位不跟随、头像异常状态徽章阈值
+    do
+        local World = require("Game/World")
+        local Build = require("Game/Build")
+        local Island = require("Game/Island")
+        local DevConsole = require("Game/DevConsole")
+
+        -- 1. 停止输入时船体不自动漂移；进入珊瑚暖流仅在顺流操舵时加速
+        State.data.dayNight.weather = "sunny"
+        for k, f in pairs(State.data.raft.facilities) do
+            if f.id == "anchor" then State.data.raft.facilities[k] = nil end
+        end
+        World.raft.x, World.raft.y = 0, 0
+        World.raft.vx, World.raft.vy, World.raft.speed = 0, 0, 0
+        Check(World.GetCurrentPush(0, 0) == nil, "Spawn (0,0) has no auto-drift current")
+        for _ = 1, 40 do World.Update(0.05, 0, 0, true) end
+        Check(math.abs(World.raft.x) < 0.01 and math.abs(World.raft.y) < 0.01, "Idle raft has zero drift at spawn")
+
+        World.raft.x, World.raft.y = -180, -110
+        World.raft.vx, World.raft.vy, World.raft.speed = 0, 0, 0
+        for _ = 1, 40 do World.Update(0.05, 0, 0, true) end
+        Check(math.abs(World.raft.x + 180) < 0.01 and math.abs(World.raft.y + 110) < 0.01, "Idle raft does not drift inside coral current")
+
+        for _ = 1, 25 do World.Update(0.05, -0.85, -0.52, true) end
+        Check(World.raft.speed > Build.GetSpeedBonus() * 1.25, "Steering along current triggers speed boost")
+
+        -- 2. 海上商人泊位固定，绕岛航行不会拖着商人移动
+        World.raft.x, World.raft.y = 12, 54
+        World.raft.vx, World.raft.vy, World.raft.speed = 0, 0, 0
+        State.data.merchant.active = false
+        Island.SpawnMerchant()
+        local ax, ay = World.AnchorMerchantNearRaft(true)
+        Check(((ax - 12)^2 + (ay - 74)^2) > (11.5 * 11.5), "Merchant anchors outside near_1 island")
+        for _ = 1, 30 do World.Update(0.05, 1, 0, true) end
+        for _ = 1, 30 do World.Update(0.05, 0, 1, true) end
+        Check(World.merchantPos.x == ax and World.merchantPos.y == ay, "Merchant remains fixed in world space during sailing")
+
+        State.data.raft.vehicle = 8
+        State.EnsureVesselHullTiles(8)
+        _G.GetUserId = function() return 366429660 end
+        Check(DevConsole.Exec(3, 1), "DevConsole spawn merchant succeeds")
+        local mx2, my2 = World.merchantPos.x, World.merchantPos.y
+        local distM = math.sqrt((mx2 - World.raft.x)^2 + (my2 - World.raft.y)^2)
+        Check(distM >= World.HullRadius(), "Merchant spawns cleanly outside Tier 8 hull radius")
+        for _ = 1, 20 do World.Update(0.05, 0, 1, true) end
+        Check(World.merchantPos.x == mx2 and World.merchantPos.y == my2, "DevConsole merchant stays anchored when raft moves")
+
+        -- 3. 8阶豪华游轮 4F/3F/2F/1F 多层叠显透视渲染无节点重建
+        local cc0, ds0 = UIStub.log.clearChildren, UIStub.log.destroy
+        for d = 4, 1, -1 do
+            State.SetActiveDeck(d)
+            RenderAll("t8_cutaway_" .. d .. "f")
+        end
+        Check(UIStub.log.clearChildren == cc0 and UIStub.log.destroy == ds0, "Multi-deck stacked render keeps zero ClearChildren/Destroy")
+
+        -- 4. 身体异常状态后台阈值与徽章清单校验
+        State.data.hp, State.data.water, State.data.food = 100, 100, 100
+        State.data.temp, State.data.wet, State.data.sickTimer = 24, 0, 0
+        Check(#State.GetActiveStatuses() == 0, "Healthy player has 0 status alerts")
+
+        State.data.hp, State.data.water, State.data.food = 20, 15, 10
+        State.data.temp, State.data.wet, State.data.sickTimer = 38, 75, 20
+        local act6 = State.GetActiveStatuses()
+        Check(#act6 == 6, "Critical stats trigger 6 active status alerts (" .. #act6 .. ")")
+
+        State.data.temp = 12
+        local hasCold = false
+        for _, k in ipairs(State.GetActiveStatuses()) do
+            if k == "cold" then hasCold = true end
+        end
+        Check(hasCold, "Low temp triggers cold status alert")
+
+        State.data.hp, State.data.water, State.data.food = 100, 100, 100
+        State.data.temp, State.data.wet, State.data.sickTimer = 24, 0, 0
+        Check(#State.GetActiveStatuses() == 0, "Restoring stats clears status alerts")
+
+        World.TowHome()
+    end
 end
 
 Stop()

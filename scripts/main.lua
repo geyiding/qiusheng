@@ -185,6 +185,9 @@ function Start()
         Audio.Play("merchant_bell", 0.78)
         if Hud.OpenMerchant then Hud.OpenMerchant() end
     end)
+    State.On("merchantSpawn", function()
+        World.AnchorMerchantNearRaft(true)
+    end)
     State.On("dayPhase", function(day)
         if day % Config.Merchant.intervalDay == 0 and not State.data.merchant.active then
             if Island.TryDailyMerchant() then

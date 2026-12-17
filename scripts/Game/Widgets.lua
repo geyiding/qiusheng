@@ -938,4 +938,81 @@ end
 
 W.SeaMap = SeaMap
 
+-- ---------------------------------------------------------------------------
+-- StatusBadge · 头像下方身体异常状态像素小徽章（零圆角、不裁剪、支持呼吸描边）
+-- ---------------------------------------------------------------------------
+local StatusBadge = UI.Widget:Extend("SeaStatusBadge")
+
+function StatusBadge:Init(props)
+    props = props or {}
+    props.width = props.width or 58
+    props.height = props.height or 22
+    props.flexShrink = props.flexShrink or 0
+    UI.Widget.Init(self, props)
+    self.kind_ = props.kind or "compass"
+    self.label_ = props.label or ""
+    self.color_ = props.color or { 196, 86, 56 }
+    self.urgent_ = props.urgent == true
+    self.pulseT_ = 0
+end
+
+function StatusBadge:SetBadge(kind, label, color, urgent)
+    self.kind_ = kind or "compass"
+    self.label_ = label or ""
+    self.color_ = color or { 196, 86, 56 }
+    self.urgent_ = urgent == true
+end
+
+function StatusBadge:Step(dt)
+    self.pulseT_ = self.pulseT_ + (dt or 0)
+end
+
+function StatusBadge:Render(nvg)
+    local l = self:GetAbsoluteLayout()
+    local x, y, w, h = floor(l.x + 0.5), floor(l.y + 0.5), floor(l.w + 0.5), floor(l.h + 0.5)
+    if w <= 10 or h <= 10 then return end
+    local c = self.color_ or { 196, 86, 56 }
+    local pulse = self.urgent_ and (0.55 + 0.45 * math.sin(self.pulseT_ * 6.0)) or 0
+
+    -- 外框（告警时暖红亮边微呼吸）
+    nvgBeginPath(nvg)
+    nvgRect(nvg, x, y, w, h)
+    if self.urgent_ then
+        nvgFillColor(nvg, nvgRGBA(floor(110 + 135 * pulse), floor(42 + 40 * pulse), 36, 245))
+    else
+        nvgFillColor(nvg, nvgRGBA(58, 34, 18, 245))
+    end
+    nvgFill(nvg)
+
+    -- 深暖色底填充
+    local br = floor(c[1] * 0.36 + 34)
+    local bg = floor(c[2] * 0.36 + 24)
+    local bb = floor(c[3] * 0.36 + 20)
+    nvgBeginPath(nvg)
+    nvgRect(nvg, x + 1, y + 1, w - 2, h - 2)
+    nvgFillColor(nvg, nvgRGBA(br, bg, bb, 238))
+    nvgFill(nvg)
+
+    -- 顶部高光色条
+    nvgBeginPath(nvg)
+    nvgRect(nvg, x + 2, y + 1, w - 4, 2)
+    nvgFillColor(nvg, nvgRGBA(min(255, c[1] + 24), min(255, c[2] + 24), min(255, c[3] + 24), 215))
+    nvgFill(nvg)
+
+    Icons.Draw(nvg, self.kind_, x + 4, y + floor((h - 14) * 0.5), 14, 14)
+
+    local face = (UI.Theme and UI.Theme.FontFace) and UI.Theme.FontFace("sans", "bold") or "sans"
+    nvgFontFace(nvg, face)
+    nvgFontSize(nvg, 11)
+    nvgTextAlign(nvg, ALIGN_CENTER + ALIGN_MIDDLE)
+    local tx = x + 20 + floor((w - 22) * 0.5)
+    local ty = y + floor(h * 0.5)
+    nvgFillColor(nvg, nvgRGBA(32, 18, 12, 245))
+    nvgText(nvg, tx + 1, ty + 1, self.label_)
+    nvgFillColor(nvg, nvgRGBA(255, 249, 235, 255))
+    nvgText(nvg, tx, ty, self.label_)
+end
+
+W.StatusBadge = StatusBadge
+
 return W
