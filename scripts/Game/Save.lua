@@ -312,6 +312,11 @@ function Save.StartupSync(onReady)
 end
 
 function Save.ResetAll()
+    reqSeq_ = reqSeq_ + 1
+    pendingReq_ = nil
+    reqTimeout_ = 0
+    localTimer_ = 0
+    cloudTimer_ = 0
     RemoveFile(LOCAL_FILE)
     RemoveFile(TMP_FILE)
     RemoveFile(BAK_FILE)
@@ -320,11 +325,12 @@ function Save.ResetAll()
     Save.status.cloudSavedAt = 0
     Save.status.hasSave = false
     if Save.IsCloudAvailable() then
+        local noop = { ok = function() end, error = function() end, timeout = function() end }
         pcall(function()
             if clientCloud.BatchSet then
-                clientCloud:BatchSet({ [CLOUD_HAS] = 0, [CLOUD_META] = {}, [CLOUD_DATA] = {} })
+                clientCloud:BatchSet({ [CLOUD_HAS] = 0, [CLOUD_META] = {}, [CLOUD_DATA] = {} }, noop)
             elseif clientCloud.Set then
-                clientCloud:Set(CLOUD_DATA, {})
+                clientCloud:Set(CLOUD_DATA, {}, noop)
             end
         end)
     end

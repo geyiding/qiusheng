@@ -17,6 +17,7 @@ local Facilities = require("Game/Facilities")
 local DayNight = require("Game/DayNight")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local Dive = require("Game/Dive")
 local Save = require("Game/Save")
 
 local DevConsole = {
@@ -654,8 +655,10 @@ local ACTIONS = {
             fn = function(ctx)
                 DevConsole.timeScale = 1
                 State.godMode = false
+                Dive.active = false
                 Save.ResetAll()
                 World.Init()
+                DayNight.SnapWeather()
                 if ctx.closePopup then ctx.closePopup() end
                 return "已直接清空存档并重置世界"
             end,

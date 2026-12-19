@@ -98,8 +98,20 @@ function Widget:SetStyle(t)
 end
 function Widget:Animate(opts)
     if type(opts) ~= "table" or type(opts.keyframes) ~= "table" then error("Animate: bad opts") end
+    if opts.fillMode == "forwards" or opts.fillMode == "both" then
+        local maxT, lastFrame = nil, nil
+        for t, props in pairs(opts.keyframes) do
+            if type(t) == "number" and (maxT == nil or t > maxT) then
+                maxT, lastFrame = t, props
+            end
+        end
+        if type(lastFrame) == "table" then
+            for k, v in pairs(lastFrame) do self.props[k] = v end
+        end
+    end
     if opts.onComplete then opts.onComplete() end
 end
+function Widget:SetOpacity(o) self:SetStyle({ opacity = o }) end
 function Widget:StopAnimation() end
 function Widget:SetText(t)
     if type(t) ~= "string" then error("SetText expects string, got " .. type(t)) end

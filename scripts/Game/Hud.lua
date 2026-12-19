@@ -137,6 +137,8 @@ local function OpenPopup(name)
     if joy_ then joy_:SetInputEnabled(false) end
     Audio.Play("click")
     pcall(function()
+        if p.card.StopAnimation then p.card:StopAnimation() end
+        p.card:SetStyle({ scale = 1, opacity = 1 })
         p.card:Animate({
             keyframes = { [0] = { scale = 0.92, opacity = 0 }, [1] = { scale = 1, opacity = 1 } },
             duration = 0.18,
@@ -2154,7 +2156,10 @@ local function BuildResetModals()
                 UIKit.Button({
                     text = "彻底清空", variant = "red", flexGrow = 1, flexBasis = 0, height = 38,
                     onClick = function()
+                        Dive.active = false
                         Save.ResetAll()
+                        World.Init()
+                        DayNight.SnapWeather()
                         ClosePopup()
                         Toast("已重置存档", "success")
                     end,
@@ -2179,8 +2184,10 @@ local function BuildCloudFail()
             cfConfirm = false
             newBtn:SetText("开始新档")
             if not State.playing then
+                Dive.active = false
                 Save.ResetAll()
                 World.Init()
+                DayNight.SnapWeather()
             end
             ClosePopup()
         end,
@@ -3121,8 +3128,9 @@ local function BuildTitle()
                 title_:Animate({
                     keyframes = { [0] = { opacity = 1 }, [1] = { opacity = 0 } },
                     duration = 0.35,
-                    fillMode = "forwards",
-                    onComplete = function() title_:Hide() end,
+                    onComplete = function()
+                        if not titleOpen_ then title_:Hide() end
+                    end,
                 })
             end)
             if not ok then title_:Hide() end
@@ -3319,13 +3327,27 @@ local function Subscribe()
     State.On("reset", function()
         lvLabel_:SetText("Lv." .. State.data.level)
         for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
+        Build.ExitMode()
+        demolishMode_ = false
+        Fishing.Cancel()
+        if buildBar_ then buildBar_:Hide() end
+        if fishBar_ then fishBar_:Hide() end
+        if diveBar_ then diveBar_:Hide() end
+        lastStatusSig_ = ""
         RefreshQuest()
         RefreshDeckSwitcher()
-        ClosePopup()
         if not State.playing and title_ then
             titleOpen_ = true
+            if title_.StopAnimation then pcall(function() title_:StopAnimation() end) end
+            if title_.SetOpacity then
+                pcall(function() title_:SetOpacity(1) end)
+            else
+                pcall(function() title_:SetStyle({ opacity = 1 }) end)
+            end
             title_:Show()
         end
+        ClosePopup()
+        if joy_ then joy_:SetInputEnabled(not titleOpen_ and openPopup_ == nil) end
     end)
     Fishing.onBite = function()
         Audio.Play("bite")

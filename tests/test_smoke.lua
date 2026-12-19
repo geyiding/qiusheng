@@ -1313,6 +1313,52 @@ do
         Check(State.ActiveDeck() == 3, "Deserialize preserves explicit activeDeck=3")
         State.SetActiveDeck(4)
 
+        -- 6. 重置后标题页透明度恢复与交互解锁回归测试（防止不可见全屏遮罩吞点击）
+        local rootW = Hud._GetRoot()
+        local function FindByText(node, targetText)
+            if not node then return nil end
+            if node.props and node.props.text == targetText then return node end
+            local kids = node.GetChildren and node:GetChildren() or nil
+            if kids then
+                for _, c in ipairs(kids) do
+                    local f = FindByText(c, targetText)
+                    if f then return f end
+                end
+            end
+            return nil
+        end
+        local startBtn = FindByText(rootW, Config.Text.start)
+        local confirmResetBtn = FindByText(rootW, "彻底清空")
+        Check(startBtn ~= nil and confirmResetBtn ~= nil, "Found start button and reset2 confirm button")
+        local titleOverlay = rootW:GetChildren()[4]
+        Check(titleOverlay ~= nil, "Located title overlay widget")
+
+        World.mode = "dive"
+        Dive.active = true
+        Build.EnterMode("lantern")
+        Hud.OpenPopup("reset2")
+        local ccReset0, dsReset0 = UIStub.log.clearChildren, UIStub.log.destroy
+        confirmResetBtn.props.onClick(confirmResetBtn)
+        Check(State.playing == false, "Reset sets State.playing=false")
+        Check(World.mode == "ocean" and Dive.active == false, "Reset exits dive and resets World to ocean")
+        Check(not Build.mode.active, "Reset exits active build mode")
+        Check(titleOverlay:IsVisible() == true, "Title overlay is visible after reset")
+        Check(titleOverlay.props.opacity == nil or titleOverlay.props.opacity >= 0.99,
+            "Title overlay opacity restored to 1 after reset (got " .. tostring(titleOverlay.props.opacity) .. ")")
+        Check(Hud.IsBlocking() == true, "Title screen blocks world input while visible")
+
+        startBtn.props.onClick(startBtn)
+        Check(State.playing == true and titleOverlay:IsVisible() == false and not Hud.IsBlocking(),
+            "Start button works immediately after reset and unlocks gameplay")
+        Check(titleOverlay.props.opacity == nil or titleOverlay.props.opacity >= 0.99,
+            "Start button fade-out does not leave opacity=0 on title overlay")
+        Hud.OpenPopup("bag")
+        Check(Hud.IsBlocking() == true, "Bag popup opens cleanly after reset")
+        Hud.ClosePopup()
+        Check(Hud.IsBlocking() == false, "Bag popup closes cleanly after reset")
+        Check(UIStub.log.clearChildren == ccReset0 and UIStub.log.destroy == dsReset0,
+            "Reset flow keeps zero ClearChildren/Destroy")
+
         World.TowHome()
     end
 end
