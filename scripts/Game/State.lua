@@ -51,6 +51,16 @@ local BAG_EXEMPT = {
     abyssal_relic = true,
     sunstone = true,
     lighthouse_lens = true,
+    relic_glass_float = true,
+    relic_sextant = true,
+    relic_spyglass = true,
+    relic_anchor_seal = true,
+    relic_nautilus_cup = true,
+    relic_night_pearl = true,
+    relic_coral_crown = true,
+    relic_dragon_astrolabe = true,
+    relic_sapphire_chalice = true,
+    relic_gold_galleon = true,
 }
 
 local function FreshData()
@@ -130,7 +140,7 @@ local function FreshData()
             smelter = true, loom = true, stew_pot = true, coop = false,
             beehive = false, greenhouse = false, sprinkler = false, hammock = true, parasol = true,
         },
-        codex = { fish = {}, crops = {} },
+        codex = { fish = {}, crops = {}, relics = {} },
         dayNight = { day = 1, time = 0.2, weather = "sunny" },
         cat = { name = Config.Cat.defaultName, mood = 10, affinity = 1, lastPetAt = 0, rescueCdUntil = 0, alert = false },
         island = { nodes = {}, resetAt = 0, byId = {}, discovered = { near_1 = true } },
@@ -751,6 +761,42 @@ function State.CodexFishCount()
     return n
 end
 
+function State.RecordRelic(id)
+    if not id then return false end
+    State.data.codex = State.data.codex or { fish = {}, crops = {}, relics = {} }
+    State.data.codex.relics = State.data.codex.relics or {}
+    local isNew = not State.data.codex.relics[id]
+    State.data.codex.relics[id] = true
+    return isNew
+end
+
+function State.CodexRelicCount()
+    local n = 0
+    for _, got in pairs((State.data.codex and State.data.codex.relics) or {}) do
+        if got then n = n + 1 end
+    end
+    return n
+end
+
+function State.RollRelic(bonusRare)
+    local pool = Config.RelicPool or {}
+    if #pool == 0 then return nil end
+    local total = 0
+    for _, r in ipairs(pool) do
+        local w = r.w or 1
+        if bonusRare and (r.rarity or 2) >= 4 then w = w * 2.2 end
+        total = total + w
+    end
+    local roll = math.random() * total
+    for _, r in ipairs(pool) do
+        local w = r.w or 1
+        if bonusRare and (r.rarity or 2) >= 4 then w = w * 2.2 end
+        roll = roll - w
+        if roll <= 0 then return r.id end
+    end
+    return pool[1].id
+end
+
 local function MilestoneStatValue(stat)
     local d = State.data
     if stat == "raft_size" then return State.TileCount() end
@@ -1127,6 +1173,10 @@ function State.Deserialize(tbl)
     fresh.questStats.islandsVisited = fresh.questStats.islandsVisited or {}
     fresh.tutorial = fresh.tutorial or { step = 1, active = true, seenFirst = {} }
     fresh.tutorial.seenFirst = fresh.tutorial.seenFirst or {}
+    fresh.codex = fresh.codex or { fish = {}, crops = {}, relics = {} }
+    fresh.codex.fish = fresh.codex.fish or {}
+    fresh.codex.crops = fresh.codex.crops or {}
+    fresh.codex.relics = fresh.codex.relics or {}
     fresh.temp = fresh.temp or 24.0
     fresh.wet = fresh.wet or 0
     fresh.sickTimer = fresh.sickTimer or 0

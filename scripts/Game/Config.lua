@@ -269,6 +269,18 @@ C.Items = {
     lighthouse_lens = { name = "灯塔棱镜", icon = "lighthouse_lens",cat = "mat",  stack = 10, sell = 65, desc = "修复古代灯塔所需聚光镜" },
     whale_oil       = { name = "黄金鲸油", icon = "whale_oil",      cat = "mat",  stack = 20, sell = 38, desc = "蒸汽加注燃料或长效照明", use = { fuel = 60, warm = 6 } },
 
+    -- 航海奇物遗珍（来自《潮塘模拟器》 · 赶海挖沙 / 黄金鱼潮 / 巨兽救援 / 沉船秘箱）
+    relic_glass_float      = { name = "玻璃浮球",   icon = "relic_glass_float",      cat = "mat", stack = 10, sell = 60,  relic = true, rarity = 2, desc = "渔网旧浮球 · 可售换金币" },
+    relic_sextant          = { name = "黄铜六分仪", icon = "relic_sextant",          cat = "mat", stack = 10, sell = 85,  relic = true, rarity = 3, desc = "古航海星仪 · 可售换金币" },
+    relic_spyglass         = { name = "船长望远镜", icon = "relic_spyglass",         cat = "mat", stack = 10, sell = 95,  relic = true, rarity = 3, desc = "雕纹铜镜筒 · 可售换金币" },
+    relic_anchor_seal      = { name = "沉船锚印",   icon = "relic_anchor_seal",      cat = "mat", stack = 10, sell = 110, relic = true, rarity = 3, desc = "沉船铜印玺 · 可售换金币" },
+    relic_nautilus_cup     = { name = "鹦鹉螺金杯", icon = "relic_nautilus_cup",     cat = "mat", stack = 10, sell = 145, relic = true, rarity = 4, desc = "镶金海螺杯 · 罕见奇物" },
+    relic_night_pearl      = { name = "海底夜明珠", icon = "relic_night_pearl",      cat = "mat", stack = 10, sell = 165, relic = true, rarity = 4, desc = "幽海夜光珠 · 罕见奇物" },
+    relic_coral_crown      = { name = "珊瑚皇冠",   icon = "relic_coral_crown",      cat = "mat", stack = 10, sell = 180, relic = true, rarity = 4, desc = "王族珊瑚冠 · 罕见奇物" },
+    relic_dragon_astrolabe = { name = "龙纹星盘",   icon = "relic_dragon_astrolabe", cat = "mat", stack = 10, sell = 240, relic = true, rarity = 5, desc = "失落海星盘 · 传说遗珍" },
+    relic_sapphire_chalice = { name = "海蓝圣杯",   icon = "relic_sapphire_chalice", cat = "mat", stack = 10, sell = 260, relic = true, rarity = 5, desc = "蓝宝金圣杯 · 传说遗珍" },
+    relic_gold_galleon     = { name = "黄金帆船像", icon = "relic_gold_galleon",     cat = "mat", stack = 10, sell = 320, relic = true, rarity = 5, desc = "纯金大帆船 · 传说遗珍" },
+
     -- 食物与饮品
     coconut         = { name = "椰子",     icon = "coconut",        cat = "food", stack = 20, sell = 4,  desc = "应急解渴 +12 · 饱腹 +8", use = { water = 12, food = 8 } },
     cup_empty       = { name = "空水杯",   icon = "cup_empty",      cat = "food", stack = 10, sell = 2,  desc = "在筏边舀海水后蒸馏", scoopable = true },
@@ -324,10 +336,10 @@ C.Items = {
     hook            = { name = "木制抓钩", icon = "hook",           cat = "tool", stack = 1,  sell = 0,  desc = "打捞距离 4.6 米" },
     hook_2          = { name = "铁制抓钩", icon = "hook_2",         cat = "tool", stack = 1,  sell = 15, desc = "打捞距离 +0.8 米" },
     hook_3          = { name = "精钢抓钩", icon = "hook_3",         cat = "tool", stack = 1,  sell = 30, desc = "打捞距离 +1.6 米" },
-    rod             = { name = "木制鱼竿", icon = "rod",            cat = "tool", stack = 1,  sell = 8,  desc = "可在木筏边缘垂钓" },
-    rod_2           = { name = "竹节鱼竿", icon = "rod_2",          cat = "tool", stack = 1,  sell = 18, desc = "安全区 +5% · 等待 -15%" },
-    rod_3           = { name = "金属鱼竿", icon = "rod_3",          cat = "tool", stack = 1,  sell = 35, desc = "安全区 +10% · 等待 -30%" },
-    rod_4           = { name = "碳素鱼竿", icon = "rod_4",          cat = "tool", stack = 1,  sell = 60, desc = "安全区 +15% · 等待 -45%" },
+    rod             = { name = "木制鱼竿", icon = "rod",            cat = "tool", stack = 1,  sell = 8,  desc = "甩竿垂钓，咬钩直接拉杆" },
+    rod_2           = { name = "竹节鱼竿", icon = "rod_2",          cat = "tool", stack = 1,  sell = 18, desc = "拉杆成功率 +10% · 咬钩更快" },
+    rod_3           = { name = "金属鱼竿", icon = "rod_3",          cat = "tool", stack = 1,  sell = 35, desc = "拉杆成功率 +20% · 易出海珍" },
+    rod_4           = { name = "碳素鱼竿", icon = "rod_4",          cat = "tool", stack = 1,  sell = 60, desc = "拉杆成功率 +30% · 极速咬钩" },
     spear           = { name = "防身鱼叉", icon = "spear",          cat = "tool", stack = 1,  sell = 20, desc = "击退靠近木筏的鲨鱼" },
     watering_can    = { name = "铜洒水壶", icon = "watering_can",   cat = "tool", stack = 1,  sell = 18, desc = "为种植箱作物浇水" },
     shovel          = { name = "海岛铁铲", icon = "shovel",         cat = "tool", stack = 1,  sell = 16, desc = "在岛上挖掘沙砾与宝藏X点" },
@@ -350,6 +362,9 @@ C.ItemOrder = {
     "metal", "glass", "sand", "stone", "clay", "straw", "herb", "obsidian", "ice_crystal", "glow_kelp", "sulfur",
     "ambergris", "sunstone", "abyssal_relic", "lighthouse_lens", "whale_oil", "chart_piece", "message_note",
     "deep_pearl", "steam_core", "coral_alloy", "royal_compass",
+    "relic_glass_float", "relic_sextant", "relic_spyglass", "relic_anchor_seal",
+    "relic_nautilus_cup", "relic_night_pearl", "relic_coral_crown",
+    "relic_dragon_astrolabe", "relic_sapphire_chalice", "relic_gold_galleon",
     "coconut", "cup_empty", "cup_seawater", "cup_freshwater", "herbal_tea", "dish_frost_drink",
     "fish_sardine", "fish_mackerel", "fish_seabream", "fish_grouper", "fish_salmon", "fish_lobster",
     "fish_lantern", "fish_golden", "fish_tuna", "fish_rainbow", "crab_lava", "fish_ice_cod", "fish_angler",
@@ -401,19 +416,32 @@ C.Level = {
 -- 钓鱼（§4.4）
 -- ---------------------------------------------------------------------------
 C.Fish = {
-    { id = "fish_sardine",  name = "沙丁鱼", rarity = "普通", zone = "near", phase = "all",   safeW = 0.40, speed = 0.55, xp = 15,  sell = 3 },
-    { id = "fish_mackerel", name = "鲭鱼",   rarity = "普通", zone = "near", phase = "day",   safeW = 0.35, speed = 0.72, xp = 20,  sell = 5 },
-    { id = "fish_seabream", name = "海鲷",   rarity = "少见", zone = "mid",  phase = "twi",   safeW = 0.30, speed = 0.80, xp = 30,  sell = 9 },
-    { id = "fish_grouper",  name = "石斑鱼", rarity = "少见", zone = "reef", phase = "all",   safeW = 0.28, speed = 0.68, xp = 35,  sell = 12 },
-    { id = "fish_salmon",   name = "海鲑鱼", rarity = "少见", zone = "mid",  phase = "all",   safeW = 0.27, speed = 0.78, xp = 38,  sell = 14 },
-    { id = "fish_lobster",  name = "海龙虾", rarity = "稀有", zone = "reef", phase = "all",   safeW = 0.23, speed = 0.86, xp = 55,  sell = 28 },
-    { id = "fish_lantern",  name = "灯笼鱼", rarity = "稀有", zone = "all",  phase = "night", safeW = 0.25, speed = 0.96, xp = 45,  sell = 18 },
-    { id = "fish_golden",   name = "金锦鲤", rarity = "稀有", zone = "mid",  phase = "day",   safeW = 0.24, speed = 0.95, xp = 85,  sell = 45 },
-    { id = "fish_tuna",     name = "金枪鱼", rarity = "稀有", zone = "far",  phase = "day",   safeW = 0.22, speed = 1.05, xp = 60,  sell = 25 },
-    { id = "fish_rainbow",  name = "彩虹鱼", rarity = "传说", zone = "far",  phase = "rain",  safeW = 0.18, speed = 1.25, xp = 120, sell = 80 },
-    { id = "crab_lava",     name = "熔岩赤蟹", rarity = "稀有", zone = "volcano", phase = "all", safeW = 0.21, speed = 1.02, xp = 85, sell = 42 },
-    { id = "fish_ice_cod",  name = "极地冰鳕", rarity = "少见", zone = "glacier", phase = "all", safeW = 0.25, speed = 0.92, xp = 75, sell = 36 },
-    { id = "fish_angler",   name = "深渊灯鱼", rarity = "传说", zone = "storm_grave", phase = "night", safeW = 0.18, speed = 1.22, xp = 135, sell = 62 },
+    { id = "fish_sardine",  name = "沙丁鱼",   rarity = "普通", zone = "near",        phase = "all",   safeW = 0.40, speed = 0.55, pullBase = 0.86, xp = 15,  sell = 3 },
+    { id = "fish_mackerel", name = "鲭鱼",     rarity = "普通", zone = "near",        phase = "day",   safeW = 0.35, speed = 0.72, pullBase = 0.84, xp = 20,  sell = 5 },
+    { id = "fish_seabream", name = "海鲷",     rarity = "少见", zone = "mid",         phase = "twi",   safeW = 0.30, speed = 0.80, pullBase = 0.74, xp = 30,  sell = 9 },
+    { id = "fish_grouper",  name = "石斑鱼",   rarity = "少见", zone = "reef",        phase = "all",   safeW = 0.28, speed = 0.68, pullBase = 0.72, xp = 35,  sell = 12 },
+    { id = "fish_salmon",   name = "海鲑鱼",   rarity = "少见", zone = "mid",         phase = "all",   safeW = 0.27, speed = 0.78, pullBase = 0.70, xp = 38,  sell = 14 },
+    { id = "fish_lobster",  name = "海龙虾",   rarity = "稀有", zone = "reef",        phase = "all",   safeW = 0.23, speed = 0.86, pullBase = 0.58, xp = 55,  sell = 28 },
+    { id = "fish_lantern",  name = "灯笼鱼",   rarity = "稀有", zone = "all",         phase = "night", safeW = 0.25, speed = 0.96, pullBase = 0.60, xp = 45,  sell = 18 },
+    { id = "fish_golden",   name = "金锦鲤",   rarity = "稀有", zone = "mid",         phase = "day",   safeW = 0.24, speed = 0.95, pullBase = 0.56, xp = 85,  sell = 45 },
+    { id = "fish_tuna",     name = "金枪鱼",   rarity = "稀有", zone = "far",         phase = "day",   safeW = 0.22, speed = 1.05, pullBase = 0.54, xp = 60,  sell = 25 },
+    { id = "fish_rainbow",  name = "彩虹鱼",   rarity = "传说", zone = "far",         phase = "rain",  safeW = 0.18, speed = 1.25, pullBase = 0.44, xp = 120, sell = 80 },
+    { id = "crab_lava",     name = "熔岩赤蟹", rarity = "稀有", zone = "volcano",     phase = "all",   safeW = 0.21, speed = 1.02, pullBase = 0.56, xp = 85,  sell = 42 },
+    { id = "fish_ice_cod",  name = "极地冰鳕", rarity = "少见", zone = "glacier",     phase = "all",   safeW = 0.25, speed = 0.92, pullBase = 0.70, xp = 75,  sell = 36 },
+    { id = "fish_angler",   name = "深渊灯鱼", rarity = "传说", zone = "storm_grave", phase = "night", safeW = 0.18, speed = 1.22, pullBase = 0.42, xp = 135, sell = 62 },
+}
+
+C.RelicPool = {
+    { id = "relic_glass_float",      w = 24, rarity = 2, tag = "少见" },
+    { id = "relic_sextant",          w = 18, rarity = 3, tag = "稀有" },
+    { id = "relic_spyglass",         w = 16, rarity = 3, tag = "稀有" },
+    { id = "relic_anchor_seal",      w = 14, rarity = 3, tag = "稀有" },
+    { id = "relic_nautilus_cup",     w = 9,  rarity = 4, tag = "史诗" },
+    { id = "relic_night_pearl",      w = 8,  rarity = 4, tag = "史诗" },
+    { id = "relic_coral_crown",      w = 7,  rarity = 4, tag = "史诗" },
+    { id = "relic_dragon_astrolabe", w = 4,  rarity = 5, tag = "传说" },
+    { id = "relic_sapphire_chalice", w = 3,  rarity = 5, tag = "传说" },
+    { id = "relic_gold_galleon",     w = 2,  rarity = 5, tag = "传说" },
 }
 
 -- ---------------------------------------------------------------------------
@@ -761,7 +789,7 @@ C.Quests = {
     { stage = "新手引导", title = "生存下去", desc = "收集木材",     type = "item",        item = "wood", count = 10, guide = "salvage", hint = "多捞木板攒10木材", reward = { xp = 30 } },
     { stage = "新手引导", title = "补充体力", desc = "食用椰子",     type = "use",         item = "coconut", count = 1, guide = "bag_food", hint = "背包食物栏吃椰子", reward = { xp = 20 } },
     { stage = "新手引导", title = "扩建木筏", desc = "建造木筏地基", type = "build",       target = "foundation", count = 1, guide = "build", hint = "点建造放木筏地基", reward = { xp = 30, items = { { "rod", 1 } } } },
-    { stage = "新手引导", title = "海的馈赠", desc = "钓到一条海鱼", type = "fish",        count = 1,  guide = "fish",      hint = "点钓鱼甩竿并收线",     reward = { xp = 40 } },
+    { stage = "新手引导", title = "海的馈赠", desc = "钓到一条海鱼", type = "fish",        count = 1,  guide = "fish",      hint = "点钓鱼甩竿，咬钩立刻拉杆", reward = { xp = 40 } },
     { stage = "新手引导", title = "干净的水", desc = "建造净水器",   type = "build",       target = "purifier", count = 1, guide = "build_fac", hint = "造净水器放到木筏上",   reward = { xp = 35, items = { { "cup_empty", 2 } } } },
     { stage = "新手引导", title = "蒸馏饮水", desc = "饮用淡水杯",   type = "use",         item = "cup_freshwater", count = 1, guide = "interact", hint = "点木筏净水器滤水饮用", reward = { xp = 35 } },
     -- 二、荒海立足（8-14：农田、海岛与护筏，引导渐隐保留目标可选）

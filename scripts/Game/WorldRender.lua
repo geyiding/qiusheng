@@ -477,6 +477,65 @@ local function DrawLighthousesAndEncounters(vg)
             end
         end
     end
+    -- 黄金鱼潮（来自《潮塘模拟器》）：金色光晕 + 旋转鱼影 + 沸腾涟漪
+    local gt = enc.goldTide
+    if gt and gt.active then
+        local sx, sy = World.ToScreen(gt.x, gt.y)
+        local rad = floor((gt.r or 9.5) * ppm_ + 0.5)
+        if OnScreen(sx, sy, rad + 20) then
+            Glow(vg, sx, sy, rad * 0.28, rad * 0.92, { 255, 218, 86 }, 115)
+            local p1 = (t_ * 0.65) % 1
+            StrokeEll(vg, sx, sy, rad * (0.55 + p1 * 0.42), rad * (0.34 + p1 * 0.26), { 255, 232, 128 }, floor(185 * (1 - p1 * 0.65)))
+            StrokeEll(vg, sx, sy, rad * 0.72, rad * 0.46, { 255, 206, 68 }, 165)
+            nvgBeginPath(vg)
+            for i = 0, 5 do
+                local a = t_ * 1.45 + i * (TAU / 6)
+                local fx = sx + cos(a) * rad * 0.46
+                local fy = sy + sin(a) * rad * 0.30
+                local tx, ty = -sin(a), cos(a) * 0.65
+                nvgMoveTo(vg, fx + tx * 6, fy + ty * 6)
+                nvgLineTo(vg, fx - tx * 5 - ty * 3, fy - ty * 5 + tx * 3)
+                nvgLineTo(vg, fx - tx * 5 + ty * 3, fy - ty * 5 - tx * 3)
+                nvgClosePath(vg)
+            end
+            nvgFillColor(vg, nvgRGBA(255, 230, 118, 225))
+            nvgFill(vg)
+        end
+    end
+    -- 受伤巨兽剪网 / 遇险水手救援（来自《潮塘模拟器》）
+    local rs = enc.rescue
+    if rs and rs.active then
+        local sx, sy = World.ToScreen(rs.x, rs.y)
+        if OnScreen(sx, sy, 85) then
+            local pulse = 0.5 + 0.5 * sin(t_ * 5.0)
+            StrokeEll(vg, sx, sy, 26 + pulse * 10, 16 + pulse * 6, { 255, 138, 62 }, floor(215 - pulse * 75))
+            if rs.kind == "giant" then
+                local wob = sin(t_ * 4.2) * 2
+                Ell(vg, sx, sy + wob, 22, 11, { 26, 56, 86 }, 215)
+                Ell(vg, sx - 6, sy + wob - 1, 14, 7, { 52, 98, 136 }, 185)
+                nvgBeginPath(vg)
+                nvgMoveTo(vg, sx + 18, sy + wob); nvgLineTo(vg, sx + 30, sy + wob - 9); nvgLineTo(vg, sx + 30, sy + wob + 9)
+                nvgClosePath(vg)
+                nvgFillColor(vg, nvgRGBA(28, 60, 92, 215)); nvgFill(vg)
+                -- 缠绕的废弃渔网
+                nvgBeginPath(vg)
+                nvgMoveTo(vg, sx - 16, sy + wob - 7); nvgLineTo(vg, sx + 10, sy + wob + 7)
+                nvgMoveTo(vg, sx - 10, sy + wob + 8); nvgLineTo(vg, sx + 14, sy + wob - 7)
+                nvgMoveTo(vg, sx - 4, sy + wob - 9); nvgLineTo(vg, sx + 2, sy + wob + 9)
+                nvgStrokeColor(vg, nvgRGBA(218, 206, 178, 225))
+                nvgStrokeWidth(vg, 1.5)
+                nvgStroke(vg)
+            else
+                -- 遇险小救生筏 + 招手船员 + SOS 橙焰
+                Rect(vg, sx - 10, sy - 6, 20, 12, P.outline)
+                Rect(vg, sx - 9, sy - 5, 18, 10, P.wood)
+                Rect(vg, sx - 2, sy - 10, 4, 6, P.stripe)
+                Rect(vg, sx - 2, sy - 14, 4, 4, { 246, 210, 172 })
+                local fy = sy - 18 - (t_ * 14 % 14)
+                Ell(vg, sx + 6, fy, 3, 3, { 255, 112, 54 }, 235)
+            end
+        end
+    end
 end
 
 -- ===========================================================================
@@ -532,6 +591,35 @@ local function DrawSeaLife(vg)
                     Rect(vg, sx - hd * 5 - 1, sy - 5 + flap, 2, 2, c, 100)
                     Rect(vg, sx - hd * 5 - 1, sy + 3 - flap, 2, 2, c, 100)
                     Rect(vg, sx - 2, sy - 2, 2, 1, P.seaLight, 70)
+                end
+            end
+        end
+    end
+    -- 水下蝠鲼剪影（移植自《潮塘模拟器》 · 严格凸三角零畸变低批次）
+    local MANTA_CELL = 44
+    for gx = floor(l / MANTA_CELL), floor(r / MANTA_CELL) do
+        for gy = floor(b / MANTA_CELL), floor(tp / MANTA_CELL) do
+            if Hash(gx, gy, 47) < 0.36 then
+                local h1 = Hash(gx, gy, 48)
+                local ang = t_ * 0.08 + h1 * TAU
+                local cx = (gx + 0.5) * MANTA_CELL + cos(ang) * 7
+                local cy = (gy + 0.5) * MANTA_CELL + sin(ang) * 6
+                local sx, sy = World.ToScreen(cx, cy)
+                if OnScreen(sx, sy, 28) then
+                    local dx, dy = -sin(ang), -cos(ang)
+                    local px, py = -dy, dx
+                    local flap = 11 + sin(t_ * 2.8 + h1 * 6) * 3.0
+                    nvgBeginPath(vg)
+                    nvgMoveTo(vg, sx + dx * 10, sy + dy * 10)
+                    nvgLineTo(vg, sx + px * flap, sy + py * flap)
+                    nvgLineTo(vg, sx - dx * 9, sy - dy * 9)
+                    nvgClosePath(vg)
+                    nvgMoveTo(vg, sx + dx * 10, sy + dy * 10)
+                    nvgLineTo(vg, sx - px * flap, sy - py * flap)
+                    nvgLineTo(vg, sx - dx * 9, sy - dy * 9)
+                    nvgClosePath(vg)
+                    nvgFillColor(vg, RGBA(P.under, 108))
+                    nvgFill(vg)
                 end
             end
         end
@@ -2013,17 +2101,39 @@ local function DrawFishing(vg)
     if not Fishing.IsActive() then return end
     local hx, hy = WR.handX, WR.handY
     if not hx then return end
+    local st = Fishing.state
     local bx, by = World.ToScreen(Fishing.bobberX, Fishing.bobberY)
-    local bob = (Fishing.state == "bite") and floor(sin(t_ * 18) * 2) or floor(sin(t_ * 3))
+    if st == "pull" then
+        local k = min(1, (Fishing.timer or 0) / max(0.05, Fishing.pullDur or 0.38))
+        bx = bx + (hx - bx) * k
+        by = by + (hy - by) * k - sin(k * math.pi) * 14
+    end
+    local bob = (st == "bite") and floor(sin(t_ * 22) * 3) or floor(sin(t_ * 3.2))
     nvgBeginPath(vg)
     nvgMoveTo(vg, hx, hy - 8)
-    nvgLineTo(vg, bx, by + bob)
-    nvgStrokeColor(vg, RGBA(P.foam, 210))
-    nvgStrokeWidth(vg, 1)
+    if st == "wait" then
+        nvgQuadTo(vg, (hx + bx) * 0.5, (hy + by) * 0.5 + 10, bx, by + bob)
+    else
+        nvgLineTo(vg, bx, by + bob)
+    end
+    nvgStrokeColor(vg, (st == "bite") and nvgRGBA(255, 240, 178, 240) or RGBA(P.foam, 210))
+    nvgStrokeWidth(vg, (st == "bite") and 1.4 or 1)
     nvgStroke(vg)
-    StrokeEll(vg, bx, by, 5 + (t_ * 4 % 5), 3 + (t_ * 2.5 % 3), P.foam, 160)
+    local ring = (t_ * (st == "bite" and 7.5 or 3.5)) % 1
+    StrokeEll(vg, bx, by, 5 + ring * (st == "bite" and 14 or 6), 3 + ring * (st == "bite" and 8 or 3.5),
+        (st == "bite") and { 255, 224, 96 } or P.foam, floor((st == "bite" and 235 or 160) * (1 - ring * 0.5)))
+    if st == "bite" then
+        StrokeEll(vg, bx, by, 7, 4, P.foam, 210)
+    end
     Rect(vg, bx - 2, by - 3 + bob, 4, 4, P.outline)
-    Rect(vg, bx - 1, by - 2 + bob, 2, 2, P.stripe)
+    Rect(vg, bx - 1, by - 2 + bob, 2, 2, (st == "bite") and { 255, 224, 96 } or P.stripe)
+    if st == "bite" then
+        local ey = by - 16 + floor(sin(t_ * 14) * 2)
+        Ell(vg, bx, ey + 1, 7, 7, P.outline, 230)
+        Ell(vg, bx, ey + 1, 5.5, 5.5, { 246, 176, 48 }, 255)
+        Rect(vg, bx - 1, ey - 3, 2, 5, { 58, 28, 12 })
+        Rect(vg, bx - 1, ey + 3, 2, 2, { 58, 28, 12 })
+    end
 end
 
 local function DrawShark(vg)
@@ -2730,6 +2840,21 @@ local function DrawIslandHint(vg)
         pinTgt = { x = pinTgt.x, y = pinTgt.y, prefix = "讯", icon = "radio_beacon" }
     end
     if not pinTgt then
+        local gt = World.encounters and World.encounters.goldTide
+        local rs = World.encounters and World.encounters.rescue
+        if rs and rs.active then
+            local dd = (rs.x - World.raft.x) ^ 2 + (rs.y - World.raft.y) ^ 2
+            if dd > 14 * 14 then
+                pinTgt = { x = rs.x, y = rs.y, prefix = (rs.kind == "giant") and "鲸" or "救", icon = "alert" }
+            end
+        elseif gt and gt.active then
+            local dd = (gt.x - World.raft.x) ^ 2 + (gt.y - World.raft.y) ^ 2
+            if dd > 14 * 14 then
+                pinTgt = { x = gt.x, y = gt.y, prefix = "潮", icon = "fish_golden" }
+            end
+        end
+    end
+    if not pinTgt then
         local trs = State.data and State.data.world and State.data.world.treasures
         if trs then
             for _, tr in ipairs(trs) do
@@ -2858,6 +2983,9 @@ local function DrawIslandNode(vg, n)
             Rect(vg, nx - 7, ny - 6, 14, 10, P.outline)
             Rect(vg, nx - 6, ny - 5, 12, 8, OLD_WOOD_DARK)
             Rect(vg, nx - 4, ny - 3, 8, 4, P.shadow)
+        elseif n.kind == "clue" then
+            Ell(vg, nx, ny, 8, 4.5, P.sandWet, 195)
+            Ell(vg, nx, ny + 0.5, 5, 2.5, { 72, 54, 38 }, 155)
         else
             Ell(vg, nx, ny, 6, 3, P.sandWet, 150)
         end
@@ -2890,6 +3018,27 @@ local function DrawIslandNode(vg, n)
         Ell(vg, nx + 1, ny + 2, floor(s * 0.38), floor(s * 0.2), P.shadow, 75)
         if not UIKit.Draw(vg, "icon_isl_bush", nx - floor(s * 0.5), ny - floor(s * 0.72), s, s, 1) then
             Ell(vg, nx, ny, 8, 7, P.leafDark)
+        end
+    elseif n.kind == "clue" then
+        -- 潮塘式赶海线索点：冒泡气孔 / 隆起沙包 / 蟹洞礁缝
+        local pulse = (t_ * 1.4 + n.id * 0.37) % 1
+        if n.clueType == "bubble_vent" then
+            Ell(vg, nx, ny, 9, 5, P.sandWet, 185)
+            Ell(vg, nx, ny, 3.5, 2, { 42, 74, 96 }, 210)
+            StrokeEll(vg, nx, ny, 4 + pulse * 8, 2 + pulse * 4, { 184, 240, 255 }, floor(220 * (1 - pulse)))
+            local by = ny - 3 - pulse * 10
+            Ell(vg, nx + sin(t_ * 6 + n.id) * 2, by, 2.2, 2.2, { 224, 250, 255 }, floor(230 * (1 - pulse * 0.6)))
+        elseif n.clueType == "crab_hole" then
+            Ell(vg, nx, ny, 10, 5.5, P.sandWet, 190)
+            Ell(vg, nx, ny, 5, 3, { 46, 30, 20 }, 225)
+            local peek = max(0, sin(t_ * 3.0 + n.id)) * 2.5
+            Rect(vg, nx - 4, ny - 2 - peek, 3, 2, { 228, 86, 56 }, 235)
+            Rect(vg, nx + 2, ny - 2 - peek, 3, 2, { 228, 86, 56 }, 235)
+        else
+            Ell(vg, nx, ny + 1, 10, 5.5, P.sandWet, 180)
+            Ell(vg, nx, ny - 1, 8, 4.5, P.sandHi, 245)
+            Rect(vg, nx - 2, ny - 2, 2, 2, P.gold, floor(140 + 100 * sin(t_ * 4 + n.id)))
+            StrokeEll(vg, nx, ny - 1, 9 + pulse * 4, 5 + pulse * 2.5, P.gold, floor(145 * (1 - pulse)))
         end
     else
         local s = max(24, floor(2.2 * ppm_))
@@ -3358,6 +3507,100 @@ local function DrawDiveScene(vg)
     nvgFill(vg)
 end
 
+local fxBursts_, fxPillars_, fxFishes_ = {}, {}, {}
+local fxBurstNext_, fxPillarNext_, fxFishNext_ = 1, 1, 1
+local MAX_BURSTS, MAX_PILLARS, MAX_FISH_ARC = 16, 4, 4
+for i = 1, MAX_BURSTS do fxBursts_[i] = { on = false, kind = "water", x = 0, y = 0, t = 0, life = 0.65, s = 1 } end
+for i = 1, MAX_PILLARS do fxPillars_[i] = { on = false, x = 0, y = 0, t = 0, life = 1.15, rarity = 1 } end
+for i = 1, MAX_FISH_ARC do fxFishes_[i] = { on = false, x0 = 0, y0 = 0, x1 = 0, y1 = 0, t = 0, life = 0.68, icon = "fish_sardine", rarity = 1 } end
+
+function WR.SpawnWaterBurst(wx, wy, s)
+    local b = fxBursts_[fxBurstNext_]
+    fxBurstNext_ = (fxBurstNext_ % MAX_BURSTS) + 1
+    b.on, b.kind, b.x, b.y, b.t, b.life, b.s = true, "water", wx, wy, 0, 0.58, s or 1
+end
+
+function WR.SpawnMudBurst(wx, wy, s)
+    local b = fxBursts_[fxBurstNext_]
+    fxBurstNext_ = (fxBurstNext_ % MAX_BURSTS) + 1
+    b.on, b.kind, b.x, b.y, b.t, b.life, b.s = true, "mud", wx, wy, 0, 0.62, s or 1
+end
+
+function WR.SpawnPillar(wx, wy, rarity)
+    if (rarity or 1) < 2 then return end
+    local p = fxPillars_[fxPillarNext_]
+    fxPillarNext_ = (fxPillarNext_ % MAX_PILLARS) + 1
+    p.on, p.x, p.y, p.t, p.life, p.rarity = true, wx, wy, 0, 1.15, rarity or 2
+end
+
+function WR.SpawnFlyingFish(wx, wy, iconKind, rarity)
+    local f = fxFishes_[fxFishNext_]
+    fxFishNext_ = (fxFishNext_ % MAX_FISH_ARC) + 1
+    local tx, ty = World.raft.x, World.raft.y
+    if World.mode == "island" then tx, ty = Island.player.x, Island.player.y end
+    f.on, f.x0, f.y0, f.x1, f.y1 = true, wx, wy, tx, ty
+    f.t, f.life, f.icon, f.rarity = 0, 0.66, iconKind or "fish_sardine", rarity or 1
+end
+
+local function StepAndDrawWorldFx(vg, dt)
+    for i = 1, MAX_BURSTS do
+        local b = fxBursts_[i]
+        if b.on then
+            b.t = b.t + dt
+            if b.t >= b.life then
+                b.on = false
+            else
+                local k = b.t / b.life
+                local sx, sy = World.ToScreen(b.x, b.y)
+                local col = (b.kind == "mud") and { 196, 152, 92 } or { 216, 246, 255 }
+                StrokeEll(vg, sx, sy, (6 + k * 18) * b.s, (3 + k * 10) * b.s, col, floor(220 * (1 - k)))
+                for j = 1, 6 do
+                    local a = j * (TAU / 6) + 0.3
+                    local d = (4 + k * 18) * b.s
+                    local px = sx + cos(a) * d
+                    local py = sy + sin(a) * d * 0.55 - sin(k * math.pi) * 14 * b.s
+                    Rect(vg, px - 1.5, py - 1.5, 3, 3, col, floor(235 * (1 - k)))
+                end
+            end
+        end
+    end
+    for i = 1, MAX_PILLARS do
+        local p = fxPillars_[i]
+        if p.on then
+            p.t = p.t + dt
+            if p.t >= p.life then
+                p.on = false
+            else
+                local k = p.t / p.life
+                local a = sin(k * math.pi)
+                local sx, sy = World.ToScreen(p.x, p.y)
+                local col = (p.rarity >= 4) and { 255, 212, 72 } or ((p.rarity >= 3) and { 192, 128, 255 } or { 86, 232, 198 })
+                local bw = 12 + a * 10
+                nvgBeginPath(vg)
+                nvgRect(vg, sx - bw * 0.5, sy - 110, bw, 114)
+                nvgFillPaint(vg, nvgLinearGradient(vg, sx, sy - 110, sx, sy, RGBA(col, 0), RGBA(col, floor(155 * a))))
+                nvgFill(vg)
+            end
+        end
+    end
+    for i = 1, MAX_FISH_ARC do
+        local f = fxFishes_[i]
+        if f.on then
+            f.t = f.t + dt
+            if f.t >= f.life then
+                f.on = false
+            else
+                local k = f.t / f.life
+                local wx = f.x0 + (f.x1 - f.x0) * k
+                local wy = f.y0 + (f.y1 - f.y0) * k
+                local sx, sy = World.ToScreen(wx, wy)
+                sy = sy - sin(k * math.pi) * 38
+                Icons.Draw(vg, f.icon, sx - 12, sy - 12, 24, 24, 1)
+            end
+        end
+    end
+end
+
 -- ---------------------------------------------------------------------------
 -- 总入口：在像素画布上画整个世界（w×h 画布像素，原点 0,0）
 -- ---------------------------------------------------------------------------
@@ -3386,6 +3629,7 @@ function WR.DrawWorld(vg, w, h)
     if shx ~= 0 or shy ~= 0 then nvgTranslate(vg, shx, shy) end
     if World.mode == "island" then
         DrawIslandScene(vg)
+        StepAndDrawWorldFx(vg, 0.016)
         nvgRestore(vg)
         return
     end
@@ -3410,6 +3654,7 @@ function WR.DrawWorld(vg, w, h)
     DrawRainDeckSplashes(vg, false)
     DrawFishing(vg)
     DrawHook(vg)
+    StepAndDrawWorldFx(vg, 0.016)
     DrawMarker(vg)
     DrawGulls(vg)
     DrawCloudShadows(vg)

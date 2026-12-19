@@ -185,6 +185,10 @@ function Dive.Start(wreckIdx, force)
             lootList[#lootList + 1] = { "abyssal_relic", 1 }
             lootList[#lootList + 1] = { "ice_crystal", 1 }
         end
+        if (i == 5 or i == 6) and State.RollRelic and math.random() < 0.35 then
+            local rid = State.RollRelic(dBiome == "abyss" or dBiome == "volcano")
+            if rid then lootList[#lootList + 1] = { rid, 1 } end
+        end
         Dive.treasures[i] = {
             id = i,
             x = t.x,

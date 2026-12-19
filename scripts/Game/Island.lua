@@ -42,6 +42,12 @@ local NODE_TEMPLATES = {
     -- 北端高地遗迹宝箱台（2 个探险宝箱）
     { id = 13, kind = "chest", name = "遗迹木箱", x = 0.8,  y = 8.0,  zone = "ruins",  loot = { { "coin", 18 }, { "metal", 2 }, { "deep_pearl", 1 } }, isChest = true },
     { id = 14, kind = "chest", name = "船长秘藏", x = 2.8,  y = 8.4,  zone = "ruins",  loot = { { "coin", 24 }, { "chart_piece", 1 }, { "steam_core", 1 } }, isChest = true },
+    -- 潮塘式赶海挖沙线索点（隆起沙包 / 冒泡气孔 / 蟹洞礁缝）
+    { id = 15, kind = "clue", clueType = "sand_mound",  name = "隆起沙包", x = -3.2, y = -6.8, zone = "beach" },
+    { id = 16, kind = "clue", clueType = "bubble_vent", name = "冒泡气孔", x = 2.9,  y = -6.9, zone = "beach" },
+    { id = 17, kind = "clue", clueType = "crab_hole",   name = "蟹洞礁缝", x = -7.0, y = -5.2, zone = "beach" },
+    { id = 18, kind = "clue", clueType = "bubble_vent", name = "湿沙水眼", x = 7.2,  y = -3.4, zone = "beach" },
+    { id = 19, kind = "clue", clueType = "sand_mound",  name = "退潮沙堆", x = -5.6, y = -6.2, zone = "beach" },
 }
 
 -- 岛内实体碰撞障碍物（淡水池塘、陡岩、遗迹石柱）
@@ -178,6 +184,7 @@ function Island.EnsureNodes(id)
             nodes[i] = {
                 id = t.id or i,
                 kind = t.kind,
+                clueType = t.clueType,
                 name = t.name,
                 x = t.x,
                 y = t.y,
@@ -459,6 +466,46 @@ end
 function Island.GatherNode(n)
     if not n or n.taken then return false, "taken" end
     n.taken = true
+    -- 潮塘式赶海挖沙线索点：有几率挖出航海奇物遗珍、鲜活海产、金币或空沙坑
+    if n.kind == "clue" then
+        local hasShovel = State.Count("shovel") > 0
+        local r = math.random()
+        local emptyCut = hasShovel and 0.08 or 0.15
+        local relicCut = emptyCut + (hasShovel and 0.34 or 0.22)
+        local seafoodCut = relicCut + 0.35
+        local granted = {}
+        local relicId, isNewRelic = nil, false
+        if r < emptyCut then
+            State.AddXP(8)
+            State.RecordStat("gather", "clue", 1)
+            return true, granted, n, nil, false, true
+        elseif r < relicCut then
+            relicId = State.RollRelic and State.RollRelic(hasShovel) or "relic_glass_float"
+            if relicId then
+                State.AddItem(relicId, 1, true)
+                isNewRelic = State.RecordRelic and State.RecordRelic(relicId) or false
+                granted[#granted + 1] = { relicId, 1 }
+            end
+            State.AddItem("coin", 12, true)
+            granted[#granted + 1] = { "coin", 12 }
+            State.AddXP(28)
+        elseif r < seafoodCut then
+            local seaPool = { "fish_lobster", "crab_lava", "fish_seabream", "deep_pearl" }
+            local pick = seaPool[math.random(1, #seaPool)]
+            local qty = (pick == "deep_pearl") and 1 or (hasShovel and 2 or 1)
+            State.AddItem(pick, qty, true)
+            granted[#granted + 1] = { pick, qty }
+            State.AddXP(22)
+        else
+            local miscPool = { { "coin", 14 }, { "sand", 3 }, { "clay", 2 }, { "glass", 1 } }
+            local pick = miscPool[math.random(1, #miscPool)]
+            State.AddItem(pick[1], pick[2], true)
+            granted[#granted + 1] = { pick[1], pick[2] }
+            State.AddXP(18)
+        end
+        State.RecordStat("gather", "clue", 1)
+        return true, granted, n, relicId, isNewRelic, false
+    end
     local tpl = NODE_TEMPLATES[n.id]
     local loot = tpl and tpl.loot or { { "wood", 1 } }
     local bonus = (Island.activeId == "mid_1") and 2 or 1

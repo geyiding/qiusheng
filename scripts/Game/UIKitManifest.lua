@@ -232,6 +232,18 @@ return {
         icon_whale_oil           = { file = "image/icons/whale_oil.png",           w = 64, h = 64, density = 1, filter = "nearest" },
         icon_ghost_lantern       = { file = "image/icons/ghost_lantern.png",       w = 64, h = 64, density = 1, filter = "nearest" },
 
+        -- 潮塘模拟器移植 · 高精透明航海奇物遗珍（256×256 smooth）
+        icon_relic_sextant          = { file = "image/relics/sw_sextant.png",          w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_spyglass         = { file = "image/relics/sw_spyglass.png",         w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_glass_float      = { file = "image/relics/sw_glass_float.png",      w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_anchor_seal      = { file = "image/relics/sw_anchor_seal.png",      w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_nautilus_cup     = { file = "image/relics/sw_nautilus_cup.png",     w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_coral_crown      = { file = "image/relics/sw_coral_crown.png",      w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_night_pearl      = { file = "image/relics/sw_night_pearl.png",      w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_dragon_astrolabe = { file = "image/relics/sw_dragon_astrolabe.png", w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_sapphire_chalice = { file = "image/relics/sw_sapphire_chalice.png", w = 256, h = 256, density = 1, filter = "smooth" },
+        icon_relic_gold_galleon     = { file = "image/relics/sw_gold_galleon.png",     w = 256, h = 256, density = 1, filter = "smooth" },
+
         vfx_lava      = { file = "image/vfx/vfx_lava.png",      w = 1232, h = 1332, fw = 112, fh = 148, cols = 11, frames = 90, fps = 30, loop = true, density = 1, filter = "nearest" },
         vfx_snow      = { file = "image/vfx/vfx_snow.png",      w = 1024, h = 928,  fw = 128, fh = 116, cols = 8,  frames = 60, fps = 30, loop = true, density = 1, filter = "nearest" },
         vfx_lightning = { file = "image/vfx/vfx_lightning.png", w = 992,  h = 960,  fw = 124, fh = 120, cols = 8,  frames = 60, fps = 30, loop = true, density = 1, filter = "nearest" },

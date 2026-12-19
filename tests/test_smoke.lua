@@ -179,19 +179,38 @@ Check(Craft.Execute("rope"), "crafted rope 2")
 Check(Craft.Execute("rod"), "crafted rod")
 Check(State.RodLevel() >= 1, "rod level >= 1")
 
--- 钓鱼状态机
+-- 钓鱼状态机（直觉单击拉杆：wait -> bite -> pull）
 Check(World.StartFishing(), "fishing started")
 Check(Fishing.IsActive(), "fishing active")
+local okEarly, stEarly = Fishing.Pull()
+Check(not okEarly and stEarly == "wait", "early pull during wait does not cancel")
 Fishing.timer = Fishing.waitDur + 0.1
 Fishing.Update(0.05)
 Check(Fishing.state == "bite", "fish biting")
-Fishing.HookOrHold(true)
-Check(Fishing.state == "reel", "reeling started")
-Fishing.fishX = Fishing.zoneX
-Fishing.prog = 0.99
-Fishing.Update(0.1)
+local c1 = Fishing.GetPullChance({ rarity = "稀有", pullBase = 0.58 }, 1, false)
+local c4 = Fishing.GetPullChance({ rarity = "稀有", pullBase = 0.58 }, 4, true)
+Check(c4 > c1 + 0.35, "pull chance scales with rod level and gold tide")
+local okPull = Fishing.Pull()
+Check(okPull and Fishing.state == "pull", "direct pull started")
+Fishing.pullResult = true
+Fishing.timer = Fishing.pullDur + 0.1
+Fishing.Update(0.05)
 Check(not Fishing.IsActive(), "fish caught and finished")
 Check(State.data.questStats.fish >= 1, "fish stat recorded")
+Hud.CloseCardReveal()
+-- 脱钩测试
+local escReason = nil
+local oldEsc = Fishing.onEscape
+Fishing.onEscape = function(r) escReason = r end
+Check(World.StartFishing(), "second cast started")
+Fishing.timer = Fishing.waitDur + 0.1
+Fishing.Update(0.05)
+Fishing.Pull()
+Fishing.pullResult = false
+Fishing.timer = Fishing.pullDur + 0.1
+Fishing.Update(0.05)
+Check(not Fishing.IsActive() and escReason == "escape", "failed pull triggers escape")
+Fishing.onEscape = oldEsc
 
 -- 舀水 + 净水器 + 种植箱离线时间戳生长
 Check(Facilities.ScoopSeawater(), "scooped seawater")
@@ -234,7 +253,7 @@ Check(repelled and State.Count("shark_meat") >= 1, "shark repelled and dropped m
 World.EnterIsland("near_1")
 Check(World.mode == "island", "entered island mode")
 Check(Island.NearDock(), "spawn at south pier near dock")
-Check(#State.data.island.nodes == 14 and #Island.GetObstacles() == 5, "14 spatial nodes & 5 obstacles initialized")
+Check(#State.data.island.nodes == 19 and #Island.GetObstacles() == 5, "19 spatial nodes (14 + 5 beach clues) & 5 obstacles initialized")
 RenderAll("island walk")
 Island.player.x, Island.player.y = 0.8, 8.0 -- 遗迹木箱旁
 local okG, lootG, gNode = Island.GatherNearest()
@@ -1358,6 +1377,66 @@ do
         Check(Hud.IsBlocking() == false, "Bag popup closes cleanly after reset")
         Check(UIStub.log.clearChildren == ccReset0 and UIStub.log.destroy == dsReset0,
             "Reset flow keeps zero ClearChildren/Destroy")
+
+        -- Section 15: 自研暖木横幅 + 直觉拉杆 + 潮塘移植（奇物/CardReveal/黄金鱼潮/巨兽救援/赶海挖沙）
+        local cc15, ds15 = UIStub.log.clearChildren, UIStub.log.destroy
+        local toastW = Hud._GetToastWidget()
+        Check(toastW ~= nil and toastW.props.id == "gameToastBanner", "Custom warm-wood toast banner exists")
+        Hud.Toast("测试横幅提示", "warning")
+        Check(toastW:IsVisible() == true, "Custom toast banner shows immediately")
+        for _ = 1, 46 do HandleUpdate("Update", Stub.EventData(0.05)) end
+        Check(toastW:IsVisible() == false, "Custom toast banner auto-hides after duration")
+
+        -- 航海奇物与清单检查
+        local manifest = require("Game/UIKitManifest")
+        for _, rp in ipairs(Config.RelicPool or {}) do
+            Check(Config.Items[rp.id] ~= nil and Config.Items[rp.id].sell >= 50, "Relic defined & sellable: " .. rp.id)
+            Check(manifest.images["icon_" .. rp.id] ~= nil, "Relic manifest entry exists: icon_" .. rp.id)
+        end
+
+        -- 无框珍宝直出式获宝庆祝（《挖到大宝藏了2》 LootReveal 风格）零节点增删
+        Hud.ShowCardReveal({
+            tier = 4, stars = 5, ribbon = "传说遗珍",
+            name = "黄金帆船像", note = "估值 320 金 · 赶海挖沙",
+            iconKind = "relic_gold_galleon", rgb = { 255, 198, 72 },
+        })
+        Check(Hud.IsBlocking() == true, "LootReveal blocks world input while active")
+        for _ = 1, 20 do HandleUpdate("Update", Stub.EventData(0.05)) end
+        RenderAll("loot reveal")
+        local revOv = UIStub.Find(function(w) return w.props.id == "card-reveal-overlay" end)
+        Check(revOv ~= nil and revOv:IsVisible() == true, "LootReveal overlay visible during animation")
+        revOv.props.onPointerDown(revOv); revOv.props.onPointerUp(revOv) -- fast-forward to ready
+        Check(Hud.IsBlocking() == true, "First tap fast-forwards LootReveal without closing early")
+        revOv.props.onPointerDown(revOv); revOv.props.onPointerUp(revOv) -- trigger closing
+        for _ = 1, 10 do HandleUpdate("Update", Stub.EventData(0.05)) end
+        Check(Hud.IsBlocking() == false and revOv:IsVisible() == false, "Second tap closes LootReveal cleanly")
+        Hud.CloseCardReveal()
+        Check(UIStub.log.clearChildren == cc15 and UIStub.log.destroy == ds15,
+            "LootReveal + Custom Toast keep zero ClearChildren/Destroy")
+
+        -- 黄金鱼潮 + 受伤巨兽剪网救援
+        World.SpawnGoldTide(World.raft.x + 2, World.raft.y + 1, 40)
+        Check(World.IsInGoldTide() == true, "Raft inside spawned golden fish tide")
+        World.SpawnRescue("giant", World.raft.x + 3, World.raft.y, 40)
+        local ik, il = World.GetInteractAction()
+        Check(ik == "rescue" and il == "剪网", "Rescue giant prompt returns 剪网")
+        local okRes, rKind = World.CompleteRescue()
+        Check(okRes and rKind == "giant" and not World.NearRescue(), "CompleteRescue resolves giant rescue")
+
+        -- 岛上赶海挖沙线索点
+        World.EnterIsland("near_1")
+        Island.EnsureNodes("near_1")
+        local clueNode = nil
+        for _, n in ipairs(State.data.island.nodes) do
+            if n.kind == "clue" then clueNode = n; break end
+        end
+        Check(clueNode ~= nil, "Island has beach-combing clue spots")
+        Island.player.x, Island.player.y = clueNode.x, clueNode.y
+        local pk, pl = World.GetPrimaryAction()
+        Check(pk == "gather" and pl == "挖沙", "Primary action on clue spot is 挖沙")
+        local okDig = Island.GatherNode(clueNode)
+        Check(okDig == true and clueNode.taken == true, "Gathering beach clue marks it taken")
+        World.LeaveIsland()
 
         World.TowHome()
     end

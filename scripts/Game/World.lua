@@ -285,6 +285,8 @@ function World.Init()
         krakens = {},
         whale = { x = 480, y = 260, ang = 0, lootSpot = nil, lootCd = 16, spotted = false },
         ghost = { x = -60, y = 840, ang = 0 },
+        goldTide = { active = false, x = 0, y = 0, r = 9.5, timer = 0, cd = 18, spotted = false },
+        rescue = { active = false, kind = "giant", x = 0, y = 0, timer = 0, cd = 32, rescued = false, count = 0 },
     }
     local enc = Config.World.encounters or {}
     for _, wp in ipairs(enc.whirlpools or {}) do
@@ -848,12 +850,108 @@ function World.GetActiveFacility()
     return best
 end
 
+function World.SpawnGoldTide(x, y, dur)
+    local gt = World.encounters and World.encounters.goldTide
+    if not gt then return false end
+    local r = World.raft
+    if not x or not y then
+        local a = (r.face or 0) + (rand() - 0.5) * 1.4
+        local d = 18 + rand() * 14
+        x = r.x + math.cos(a) * d
+        y = r.y + math.sin(a) * d
+    end
+    gt.active = true
+    gt.x, gt.y = x, y
+    gt.r = 9.5
+    gt.timer = dur or 55
+    gt.cd = 65
+    gt.spotted = false
+    State.Emit("goldTideSpawn", gt)
+    return true
+end
+
+function World.IsInGoldTide()
+    local gt = World.encounters and World.encounters.goldTide
+    if not gt or not gt.active then return false end
+    local dist = (gt.r or 9.5) + World.HullRadius()
+    return Dist2(World.raft.x, World.raft.y, gt.x, gt.y) <= (dist * dist)
+end
+
+function World.SpawnRescue(kind, x, y, dur)
+    local rs = World.encounters and World.encounters.rescue
+    if not rs then return false end
+    local r = World.raft
+    if not x or not y then
+        local a = (r.face or 0) + (rand() - 0.5) * 2.0
+        local d = 22 + rand() * 16
+        x = r.x + math.cos(a) * d
+        y = r.y + math.sin(a) * d
+    end
+    if not kind then
+        kind = (((rs.count or 0) % 2) == 0) and "giant" or "sailor"
+    end
+    rs.active = true
+    rs.kind = kind
+    rs.x, rs.y = x, y
+    rs.timer = dur or 75
+    rs.cd = 85
+    rs.rescued = false
+    rs.count = (rs.count or 0) + 1
+    State.Emit("rescueSpawn", rs)
+    return true
+end
+
+function World.NearRescue()
+    local rs = World.encounters and World.encounters.rescue
+    if not rs or not rs.active then return false end
+    local dist = World.HullRadius() + 6.5
+    return Dist2(World.raft.x, World.raft.y, rs.x, rs.y) <= (dist * dist)
+end
+
+function World.CompleteRescue()
+    local rs = World.encounters and World.encounters.rescue
+    if not rs or not rs.active then return false end
+    local kind = rs.kind or "giant"
+    local rx, ry = rs.x, rs.y
+    rs.active = false
+    rs.rescued = true
+    rs.cd = 85
+
+    local rewards = {}
+    local coins = (kind == "giant") and 55 or 38
+    State.AddItem("coin", coins, true)
+    rewards[#rewards + 1] = { "coin", coins }
+    if kind == "giant" then
+        State.AddItem("ambergris", 1, true)
+        State.AddItem("whale_oil", 1, true)
+        rewards[#rewards + 1] = { "ambergris", 1 }
+        rewards[#rewards + 1] = { "whale_oil", 1 }
+    else
+        State.AddItem("metal", 2, true)
+        State.AddItem("rope", 3, true)
+        rewards[#rewards + 1] = { "metal", 2 }
+        rewards[#rewards + 1] = { "rope", 3 }
+    end
+    State.AddXP(kind == "giant" and 60 or 45)
+    local relicChance = (kind == "giant") and 0.65 or 0.40
+    local relicId, isNewRelic = nil, false
+    if State.RollRelic and math.random() < relicChance then
+        relicId = State.RollRelic(kind == "giant")
+        if relicId then
+            State.AddItem(relicId, 1, true)
+            isNewRelic = State.RecordRelic and State.RecordRelic(relicId) or false
+        end
+    end
+    State.Emit("rescueDone", kind, rewards, relicId, isNewRelic)
+    return true, kind, rewards, relicId, isNewRelic, rx, ry
+end
+
 function World.StartFishing()
     if World.mode ~= "ocean" or World.hook.state ~= "idle" then return false, "busy" end
     local r = World.raft
     local fx = r.x + math.cos(r.face) * 2.8
     local fy = r.y + math.sin(r.face) * 2.8
-    local ok, reason = Fishing.Start(fx, fy, World.GetSeaZone(), World.NearReef())
+    local ok, reason = Fishing.Start(fx, fy, World.GetSeaZone(), World.NearReef(), { inGoldTide = World.IsInGoldTide() })
     if ok then
         SpawnSplash(fx, fy, 0.8)
         if World.onThrow then World.onThrow() end
@@ -910,8 +1008,11 @@ function World.GetPrimaryAction()
         if lm then
             return "landmark", lm.cta or "互动", lm.icon or "anchor", true
         end
-        local ready = Island.NearestNode() ~= nil
-        return "gather", "采集", "gather", ready
+        local near = Island.NearestNode()
+        if near and near.kind == "clue" then
+            return "gather", "挖沙", "shovel", true
+        end
+        return "gather", "采集", "gather", (near ~= nil)
     end
     return "salvage", "打捞", "hand", World.HasTargetInRange()
 end
@@ -929,6 +1030,13 @@ function World.GetInteractAction()
     local lh = World.NearLighthouse()
     if lh and not (State.data.world and State.data.world.lighthouses and State.data.world.lighthouses[lh.id]) then
         return "lighthouse", "点亮", "lighthouse_lens", true
+    end
+    if World.NearRescue() then
+        local rs = World.encounters.rescue
+        if rs.kind == "giant" then
+            return "rescue", "剪网", "spear", true
+        end
+        return "rescue", "救援", "rope", true
     end
     if World.NearGhostShip() then return "ghost_ship", "幽灵商", "ghost_lantern", true end
     if World.NearWhaleLoot() then return "whale_loot", "龙涎香", "ambergris", true end
@@ -1247,6 +1355,43 @@ local function UpdateEncounters(dt)
                 wp.lootCd = 28
                 State.AddItem("glow_kelp", 1)
                 State.Emit("toast", "漩涡卷起荧光海藻！")
+            end
+        end
+    end
+
+    -- 黄金鱼潮（来自《潮塘模拟器》）：缩短咬钩时间并大幅提高稀有鱼/奇物概率
+    local gt = World.encounters.goldTide
+    if gt then
+        if gt.active then
+            gt.timer = (gt.timer or 0) - dt
+            if gt.timer <= 0 then
+                gt.active = false
+                gt.cd = 65
+            elseif not gt.spotted and World.IsInGoldTide() then
+                gt.spotted = true
+                State.Emit("toast", "进入黄金鱼潮！成功率+15%")
+            end
+        else
+            gt.cd = (gt.cd or 18) - dt
+            if gt.cd <= 0 and (State.playing) and World.mode == "ocean" then
+                World.SpawnGoldTide()
+            end
+        end
+    end
+
+    -- 受伤巨兽剪网 / 遇险水手救援（来自《潮塘模拟器》）
+    local rs = World.encounters.rescue
+    if rs then
+        if rs.active then
+            rs.timer = (rs.timer or 0) - dt
+            if rs.timer <= 0 then
+                rs.active = false
+                rs.cd = 85
+            end
+        else
+            rs.cd = (rs.cd or 32) - dt
+            if rs.cd <= 0 and (State.playing) and World.mode == "ocean" then
+                World.SpawnRescue()
             end
         end
     end

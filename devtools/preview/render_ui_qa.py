@@ -294,6 +294,20 @@ class PILNvgRenderer:
                         sx1, sy1 = self.xform(cx + rr, cy + rr)
                         self.draw.ellipse([min(sx0, sx1), min(sy0, sy1), max(sx0, sx1), max(sy0, sy1)], fill=col)
                 return
+            if kind == "nvgBoxGradient":
+                a = self.fill_paint["args"]
+                bx, by, bw, bh, br, feather = a[0], a[1], a[2], a[3], a[4], a[5]
+                c_in = parse_color(a[6])
+                if c_in[3] > 2:
+                    p0 = self.xform(bx - feather * 0.35, by - feather * 0.35)
+                    p1 = self.xform(bx + bw + feather * 0.35, by + bh + feather * 0.35)
+                    col = self._effective_color((c_in[0], c_in[1], c_in[2], int(c_in[3] * 0.30)))
+                    self.draw.rounded_rectangle(
+                        [min(p0[0], p1[0]), min(p0[1], p1[1]), max(p0[0], p1[0]), max(p0[1], p1[1])],
+                        radius=max(2, int((br + feather * 0.25) * self.s)),
+                        fill=col,
+                    )
+                return
             if kind == "nvgLinearGradient":
                 a = self.fill_paint["args"]
                 c0 = parse_color(a[4])
@@ -652,6 +666,8 @@ def render_tree(w, r: PILNvgRenderer, lua_vg, clips: list, card_check: list):
             r.stroke_color = parse_color(bc)
             r.stroke_w = bw
             r.stroke()
+        if w.Render and name in ("Panel", "SafeAreaView"):
+            w.Render(w, lua_vg)
     elif name == "Label":
         txt = str(prop(w, "text") or "")
         if txt:
@@ -890,17 +906,72 @@ def main():
     local World = require('Game/World')
     local Fishing = require('Game/Fishing')
     State.data.dayNight.time = 0.78
+    State.AddItem("rod_2", 1, true)
+    World.SpawnGoldTide(World.raft.x + 2.0, World.raft.y + 1.0, 60)
     World.StartFishing()
-    Fishing.state = "reel"
-    Fishing.prog = 0.62
-    Fishing.zoneX = 0.55
-    Fishing.fishX = 0.52
+    Fishing.state = "bite"
+    Fishing.pullChance = Fishing.GetPullChance(Fishing.targetFish, State.RodLevel(), true)
     HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016))
-    local btn = require("stubs/ui_stub").Find(function(w) return w.props.text == "收竿" end)
-    if btn and btn.parent and btn.parent.parent then btn.parent.parent:Show() end
+    local bar = require("stubs/ui_stub").Find(function(w) return w.props.id == "fishingActionBar" end)
+    if bar then bar:Show() end
     """)
-    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_fishing_night_390x844.png")
+    for w, h, fname in [(390, 844, "qa_fishing_night_390x844.png"), (360, 667, "qa_fishing_night_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+
+    # Custom warm-wood toast banner (dual-screen)
+    rt.execute("""
+    require('Game/Fishing').Cancel()
+    require('Game/State').data.dayNight.time = 0.25
+    local Hud = require('Game/Hud')
+    Hud.Toast("附近没有漂流物", "info")
+    for i = 1, 14 do HandleUpdate("Update", require("stubs/engine_stub").EventData(0.02)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_toast_banner_390x844.png"), (360, 667, "qa_toast_banner_360x667.png")]:
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+
+    # Frameless treasure reveal showcase (《挖到大宝藏了2》 LootReveal style, dual-screen)
+    rt.execute("""
+    local Hud = require('Game/Hud')
+    Hud.ShowCardReveal({
+        tier = 4,
+        stars = 5,
+        ribbon = "传说遗珍",
+        name = "黄金帆船像",
+        note = "估值 320 金 · 赶海挖沙",
+        iconKind = "relic_gold_galleon",
+        rgb = { 255, 198, 72 },
+    })
+    for i = 1, 36 do HandleUpdate("Update", require("stubs/engine_stub").EventData(0.05)) end
+    """)
+    for w, h, fname in [(390, 844, "qa_card_reveal_390x844.png"), (360, 667, "qa_card_reveal_360x667.png")]:
+        rt.execute(f'''
+        local es = require("stubs/engine_stub")
+        es.screenW, es.screenH = {w}, {h}
+        require("stubs/ui_stub").Layout(require("Game/Hud")._GetRoot(), 0, 0, {w}, {h})
+        HandleUpdate("Update", es.EventData(0.016))
+        ''')
+        _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
+        all_clips.extend(clips)
+    rt.execute("require('Game/Hud').CloseCardReveal(); HandleUpdate('Update', require('stubs/engine_stub').EventData(0.016))")
+
+    # Ocean Golden Fish Tide + Injured Giant Whale Rescue showcase
+    rt.execute("""
+    local World = require('Game/World')
+    World.SpawnGoldTide(World.raft.x + 3.2, World.raft.y + 4.8, 60)
+    World.SpawnRescue("giant", World.raft.x - 4.0, World.raft.y + 3.4, 60)
+    World.cam.x, World.cam.y = World.raft.x, World.raft.y + 1.5
+    for i = 1, 4 do HandleUpdate("Update", require("stubs/engine_stub").EventData(0.03)) end
+    """)
+    _, clips, _ = capture_shot(rt, Stub, root, 390, 844, "qa_ocean_goldtide_rescue_390x844.png")
     all_clips.extend(clips)
+    rt.execute("""
+    local World = require('Game/World')
+    World.encounters.goldTide.active = false
+    World.encounters.rescue.active = false
+    World.cam.x, World.cam.y = World.raft.x, World.raft.y
+    """)
 
     rt.execute("""
     require('Game/Fishing').Cancel()
@@ -912,18 +983,18 @@ def main():
     all_clips.extend(clips)
     rt.execute("require('Game/Hud').ClosePopup(); HandleUpdate('Update', require('stubs/engine_stub').EventData(0.016))")
 
-    # Large multi-zone explorable island (dual-screen)
+    # Large multi-zone explorable island + beach-combing dig clues (dual-screen)
     rt.execute("""
     local Island = require('Game/Island')
     local World = require('Game/World')
     World.EnterIsland("near_1")
-    Island.player.x = 0
-    Island.player.y = -4.5
-    World.cam.x = 0
-    World.cam.y = -0.8
+    Island.player.x = -2.8
+    Island.player.y = -6.2
+    World.cam.x = -0.6
+    World.cam.y = -1.6
     for i = 1, 3 do HandleUpdate("Update", require("stubs/engine_stub").EventData(0.016)) end
     """)
-    for w, h, fname in [(390, 844, "qa_island_390x844.png"), (360, 667, "qa_island_360x667.png")]:
+    for w, h, fname in [(390, 844, "qa_island_390x844.png"), (360, 667, "qa_island_360x667.png"), (390, 844, "qa_island_beachcombing_390x844.png")]:
         _, clips, _ = capture_shot(rt, Stub, root, w, h, fname)
         all_clips.extend(clips)
     rt.execute("require('Game/World').LeaveIsland()")

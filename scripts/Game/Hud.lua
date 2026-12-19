@@ -29,6 +29,7 @@ local UpdateNotes = require("Game/UpdateNotes")
 local AdService = require("Game/AdService")
 local AdminAccess = require("Game/AdminAccess")
 local DevConsole = require("Game/DevConsole")
+local CardReveal = require("Game/CardReveal")
 
 local Hud = {}
 
@@ -47,7 +48,10 @@ local guideBar_, guideLbl_
 local deckCol_, deckBtns_ = nil, {}
 local diveBar_, diveOxBar_, diveOxLbl_, diveInfoLbl_
 local statusBadgeBox_, statusRow1_, statusRow2_, statusBadgeSlots_, questWrap_, lastStatusSig_ = nil, nil, nil, {}, nil, ""
-local buildBar_, buildBarLbl_, fishBar_, fishBarTitle_, tensionBar_, fishHoldBtn_
+local buildBar_, buildBarLbl_
+local fishUI_ = { bar = nil, title = nil, pullBtn = nil, lastState = "idle" }
+local toast_ = { wrap = nil, pill = nil, bg = nil, icon = nil, lbl = nil, timer = 0, dur = 2.0, baseTop = 236 }
+local cardReveal_ = nil
 local popups_ = {}
 local openPopup_ = nil
 local title_, titleStartBtn_, titleGearBtn_
@@ -83,12 +87,149 @@ local function Text(str, size, color, bold, stroke, extra)
     return UI.Label(p)
 end
 
+function toast_.computeTop()
+    if openPopup_ ~= nil then return 48 end
+    if World.mode == "dive" then return 152 end
+    if statusBadgeBox_ and statusBadgeBox_:IsVisible() then return 316 end
+    if guideBar_ and guideBar_:IsVisible() then return 236 end
+    return 192
+end
+
+function toast_.build()
+    toast_.bg = UIKit.NineSlice({ preset = "hud_pill" })
+    toast_.icon = Widgets.Icon({ kind = "compass", size = 16 })
+    toast_.lbl = Text("", 12, UC.text, true, true, { height = 20, overflow = "hidden", whiteSpace = "nowrap" })
+    toast_.pill = UI.Panel({
+        id = "gameToastPill",
+        height = 40,
+        minWidth = 164,
+        maxWidth = 344,
+        paddingHorizontal = 24,
+        flexDirection = "row",
+        alignItems = "center",
+        justifyContent = "center",
+        gap = 7,
+        pointerEvents = "none",
+        children = { toast_.bg, toast_.icon, toast_.lbl },
+    })
+    toast_.wrap = UI.Panel({
+        id = "gameToastBanner",
+        position = "absolute",
+        left = 0, right = 0, top = 236,
+        zIndex = 165,
+        flexDirection = "row",
+        justifyContent = "center",
+        pointerEvents = "none",
+        children = { toast_.pill },
+    })
+    toast_.wrap:Hide()
+    return toast_.wrap
+end
+
 local function Toast(msg, variant)
-    if msg == lastToast_ and clock_ - lastToastT_ < 1.2 then return end
+    msg = tostring(msg or "")
+    if msg == "" then return end
+    if msg == lastToast_ and clock_ - lastToastT_ < 0.8 then return end
     lastToast_, lastToastT_ = msg, clock_
-    pcall(UI.Toast.Show, msg, { variant = variant or "info", duration = 1.6, position = "bottom" })
+    -- 仅记录无头单测统计（严禁再调引擎自带深灰 UI.Toast.Show 横幅）
+    if UI.log and UI.log.toasts then
+        UI.log.toasts[#UI.log.toasts + 1] = msg
+    end
+    if not toast_.wrap then return end
+    variant = variant or "info"
+    local icon = (variant == "success" and "check")
+        or ((variant == "warning" or variant == "error") and "alert")
+        or "compass"
+    local preset = (variant == "warning" or variant == "error") and "btn_red" or "hud_pill"
+    if toast_.bg and toast_.bg.SetPreset then toast_.bg:SetPreset(preset) end
+    if toast_.icon and toast_.icon.SetKind then toast_.icon:SetKind(icon) end
+    toast_.lbl:SetText(msg)
+    toast_.baseTop = toast_.computeTop()
+    toast_.timer = 0
+    toast_.dur = 2.0
+    toast_.wrap:SetStyle({ top = toast_.baseTop - 8, opacity = 0.01 })
+    toast_.wrap:Show()
 end
 Hud.Toast = Toast
+
+function Hud._GetToastWidget()
+    return toast_.wrap
+end
+
+function Hud.ShowCardReveal(info)
+    if cardReveal_ then cardReveal_:Push(info) end
+end
+
+function Hud.CloseCardReveal()
+    if cardReveal_ then cardReveal_:Clear() end
+end
+
+function toast_.showRelicReveal(relicId, sourceLabel, isNew)
+    local def = Config.Items[relicId]
+    if not def or not cardReveal_ then return end
+    local rar = def.rarity or 3
+    local tier = math.min(4, math.max(1, rar - 1))
+    local rgb = (rar >= 5 and { 255, 198, 72 })
+        or ((rar == 4) and { 186, 124, 255 })
+        or ((rar == 3) and { 82, 206, 255 })
+        or { 88, 224, 158 }
+    local ribbon = (rar >= 5 and "传说遗珍") or ((rar == 4) and "史诗奇物") or "航海珍品"
+    if isNew then ribbon = ribbon .. "·新" end
+    cardReveal_:Push({
+        tier = tier,
+        stars = math.min(5, math.max(2, rar)),
+        ribbon = ribbon,
+        name = def.name,
+        note = string.format("估值 %d 金 · %s", def.sell or 0, sourceLabel or "探索"),
+        iconKind = def.icon or relicId,
+        rgb = rgb,
+    })
+end
+
+function toast_.showFishReveal(caught, isNew)
+    if not caught or not cardReveal_ then return end
+    local fTier = Fishing.GetRarityTier(caught)
+    local tier = math.min(4, math.max(2, fTier))
+    local rgb = (fTier >= 4 and { 255, 202, 76 })
+        or ((fTier == 3) and { 182, 128, 255 })
+        or { 78, 214, 178 }
+    cardReveal_:Push({
+        tier = tier,
+        stars = math.min(5, fTier + 1),
+        ribbon = isNew and "图鉴新获" or "稀有海获",
+        name = caught.name,
+        note = string.format("售价 %d 金 · +%d 经验", caught.sell or 0, caught.xp or 18),
+        iconKind = caught.id,
+        rgb = rgb,
+    })
+end
+
+function toast_.handleGather(ok, loot, node, relicId, isNewRelic, isEmpty)
+    if not ok then
+        Toast("附近没有可采集资源")
+        return
+    end
+    if node and node.kind == "clue" then
+        WorldRender.SpawnMudBurst(node.x, node.y, 1.3)
+        if isEmpty then
+            Audio.Play("dig")
+            Toast("挖开个空沙坑，换处试试", "info")
+        elseif relicId then
+            Audio.Play("bigwin")
+            WorldRender.SpawnPillar(node.x, node.y, 4)
+            toast_.showRelicReveal(relicId, "赶海挖沙", isNewRelic)
+        elseif loot and loot[1] then
+            Audio.Play("shell_pop")
+            local nm = Config.Items[loot[1][1]] and Config.Items[loot[1][1]].name or "海货"
+            Toast("挖出 " .. nm .. "×" .. (loot[1][2] or 1), "success")
+        end
+        return
+    end
+    if loot and loot[1] then
+        Audio.Play("harvest")
+        Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
+    end
+end
 
 local function Bounce(w, amount)
     if not w then return end
@@ -1181,10 +1322,22 @@ local function PerformInteract()
         Audio.Play("splash")
         Toast("已上浮回到木筏")
     elseif kind == "gather" then
-        local ok, loot = Island.GatherNearest()
-        if ok and loot and loot[1] then
-            Audio.Play("harvest")
-            Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
+        toast_.handleGather(Island.GatherNearest())
+    elseif kind == "rescue" then
+        local ok, rKind, _, relicId, isNewRelic, rx, ry = World.CompleteRescue()
+        if ok then
+            Audio.Play("rescue")
+            WorldRender.SpawnWaterBurst(rx or World.raft.x, ry or World.raft.y, 1.6)
+            if fx_ then
+                fx_:SpawnFirework(120, 260)
+                fx_:SpawnFirework(270, 260)
+                fx_:SpawnConfetti(195, 340, 48)
+            end
+            if relicId then
+                toast_.showRelicReveal(relicId, (rKind == "giant") and "巨兽酬谢" or "遇险赠礼", isNewRelic)
+            else
+                Toast((rKind == "giant") and "剪网救下巨鲸！获龙涎香鲸油" or "救下遇险船员！获丰厚谢礼", "success")
+            end
         end
     elseif kind == "leave_island" then
         World.LeaveIsland()
@@ -1335,8 +1488,8 @@ local function RunQuestGuide()
         if World.mode ~= "ocean" then Toast("先返回木筏再钓鱼"); return end
         local ok = World.StartFishing()
         if ok then
-            fishBarTitle_:SetText("等待鱼儿上钩……")
-            fishBar_:Show()
+            fishUI_.title:SetText(Fishing.inGoldTide and "黄金鱼潮！静候大鱼咬钩…" or "浮标轻晃，静候鱼儿咬钩…")
+            fishUI_.bar:Show()
         else
             Toast(q.hint or TX.busy)
         end
@@ -2940,8 +3093,8 @@ local function BuildBottomRight()
         if World.mode ~= "ocean" then return end
         local ok, reason = World.StartFishing()
         if ok then
-            fishBarTitle_:SetText("等待鱼儿上钩……")
-            fishBar_:Show()
+            fishUI_.title:SetText(Fishing.inGoldTide and "黄金鱼潮！静候大鱼咬钩…" or "浮标轻晃，静候鱼儿咬钩…")
+            fishUI_.bar:Show()
         elseif reason == "no_rod" then
             OpenBuildTarget("craft", "rod")
             Toast("请先在制作页打造鱼竿")
@@ -2971,13 +3124,7 @@ local function BuildBottomRight()
                 if not ok and res == "lack" then Toast("所需材料不足", "warning") end
                 return
             end
-            local ok, loot = Island.GatherNearest()
-            if ok and loot and loot[1] then
-                Audio.Play("harvest")
-                Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
-            else
-                Toast("附近没有可采集资源")
-            end
+            toast_.handleGather(Island.GatherNearest())
             return
         end
         local ok, reason = false, "far"
@@ -3075,40 +3222,39 @@ local function BuildPlacementAndFishingBars()
     })
     buildBar_:Hide()
 
-    fishBarTitle_ = Text("等待鱼儿上钩……", 14, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center" })
-    tensionBar_ = Widgets.TensionBar({ width = 260, height = 48 })
-    fishHoldBtn_ = UIKit.Button({
-        text = "按住收线", flexGrow = 1, flexBasis = 0, height = 38, variant = "gold",
+    fishUI_.title = Text("浮标轻晃，静候鱼儿咬钩…", 14, UC.ink, true, false, { width = "100%", height = 22, textAlign = "center" })
+    fishUI_.pullBtn = UIKit.Button({
+        id = "fishPullBtn",
+        text = "候鱼中…",
+        flexGrow = 1, flexBasis = 0, height = 40, variant = "wood",
         onClick = function()
-            if Fishing.state == "bite" then Fishing.HookOrHold(true) end
+            local ok, st = Fishing.Pull()
+            if not ok and st == "wait" then
+                Toast("还没咬钩，等浮标下沉再拉杆", "info")
+            end
         end,
     })
-    fishHoldBtn_:SetStyle({
-        onPointerDown = function(_, w) w:SetStyle({ scale = 0.94 }); Fishing.HookOrHold(true) end,
-        onPointerUp = function(_, w) w:SetStyle({ scale = 1.0 }); Fishing.HookOrHold(false) end,
-        onPointerLeave = function(_, w) w:SetStyle({ scale = 1.0 }); Fishing.HookOrHold(false) end,
-    })
-    fishBar_ = UI.Panel({
-        position = "absolute", bottom = 22, left = "8%", width = "84%", height = 136,
-        paddingHorizontal = 18, paddingVertical = 14,
+    fishUI_.bar = UI.Panel({
+        id = "fishingActionBar",
+        position = "absolute", bottom = 22, left = "8%", width = "84%", height = 94,
+        paddingHorizontal = 16, paddingVertical = 12,
         flexDirection = "column", alignItems = "center", justifyContent = "space-between",
         children = {
             UIKit.NineSlice({ preset = "panel_bamboo" }),
-            fishBarTitle_,
-            tensionBar_,
+            fishUI_.title,
             UI.Panel({
-                width = "100%", height = 38, flexDirection = "row", gap = 10,
+                width = "100%", height = 40, flexDirection = "row", gap = 10,
                 children = {
                     UIKit.Button({
-                        text = "收竿", width = 80, height = 38, variant = "wood",
-                        onClick = function() Fishing.Cancel(); fishBar_:Hide() end,
+                        text = "收竿", width = 84, height = 40, variant = "wood",
+                        onClick = function() Fishing.Cancel(); fishUI_.bar:Hide() end,
                     }),
-                    fishHoldBtn_,
+                    fishUI_.pullBtn,
                 },
             }),
         },
     })
-    fishBar_:Hide()
+    fishUI_.bar:Hide()
 end
 
 -- ---------------------------------------------------------------------------
@@ -3233,6 +3379,11 @@ local function Subscribe()
         Bounce(avatarBox_, 1.15)
         Audio.Play("levelup")
         Toast(TX.levelUp .. " Lv." .. lv, "success")
+        if fx_ then
+            fx_:SpawnConfetti(195, 290, 44)
+            fx_:SpawnFirework(120, 210)
+            fx_:SpawnFirework(270, 210)
+        end
     end)
     State.On("quest", function() RefreshQuest() end)
     State.On("questDone", function()
@@ -3315,12 +3466,28 @@ local function Subscribe()
         if openPopup_ == popups_.bag then RefreshBag() end
     end)
     State.On("vesselUp", function(vDef)
+        Audio.Play("upgrade")
+        if fx_ then
+            fx_:SpawnConfetti(195, 260, 64)
+            fx_:SpawnFirework(96, 200)
+            fx_:SpawnFirework(294, 200)
+        end
         Hud.ShowVesselShowcase(vDef)
+    end)
+    State.On("goldTideSpawn", function()
+        Audio.Play("bubble")
+        Toast("附近出现黄金鱼潮！下竿必有惊喜", "success")
+    end)
+    State.On("rescueSpawn", function(rs)
+        Audio.Play("merchant_bell")
+        local msg = (rs and rs.kind == "giant") and "海面发现受困巨鲸！前往剪网" or "海面传来求救信号！前往救援"
+        Toast(msg, "warning")
     end)
     State.On("firstStatus", function(kind)
         local g = Config.StatusGuides and Config.StatusGuides[kind]
         if g then
-            Toast(g.title .. " · 点左上状态栏看解法", "warning")
+            local short = g.title:gsub("（.*）", "")
+            Toast(short .. " · 点状态栏看解法", "warning")
         end
     end)
     State.On("toast", function(msg) Toast(msg, "info") end)
@@ -3331,7 +3498,7 @@ local function Subscribe()
         demolishMode_ = false
         Fishing.Cancel()
         if buildBar_ then buildBar_:Hide() end
-        if fishBar_ then fishBar_:Hide() end
+        if fishUI_.bar then fishUI_.bar:Hide() end
         if diveBar_ then diveBar_:Hide() end
         lastStatusSig_ = ""
         RefreshQuest()
@@ -3346,21 +3513,55 @@ local function Subscribe()
             end
             title_:Show()
         end
+        if cardReveal_ then cardReveal_:Clear() end
+        if toast_.wrap then toast_.wrap:Hide(); toast_.timer = 0 end
         ClosePopup()
         if joy_ then joy_:SetInputEnabled(not titleOpen_ and openPopup_ == nil) end
     end)
-    Fishing.onBite = function()
+    Fishing.onBite = function(_, pullChance)
         Audio.Play("bite")
-        fishBarTitle_:SetText("咬钩了！按住收线！")
+        WorldRender.SpawnWaterBurst(Fishing.bobberX, Fishing.bobberY, 1.3)
+        local pct = math.floor((pullChance or Fishing.pullChance or 0.8) * 100 + 0.5)
+        fishUI_.title:SetText(string.format("鱼咬钩了！成功率 %d%%", pct))
+        if fishUI_.pullBtn then
+            fishUI_.pullBtn:SetVariant("gold")
+            fishUI_.pullBtn:SetText("立刻拉杆！")
+        end
     end
-    Fishing.onCatch = function(caught, isNew)
-        fishBar_:Hide()
-        Audio.Play("pickup")
-        Toast((isNew and "新图鉴！" or "钓到 ") .. caught.name, "success")
+    Fishing.onPullStart = function()
+        Audio.Play("reel")
+        WorldRender.SpawnWaterBurst(Fishing.bobberX, Fishing.bobberY, 1.5)
+        fishUI_.title:SetText("收竿拉鱼中…")
+        if fishUI_.pullBtn then
+            fishUI_.pullBtn:SetVariant("wood")
+            fishUI_.pullBtn:SetText("拉杆中…")
+        end
     end
-    Fishing.onEscape = function()
-        fishBar_:Hide()
-        Toast("鱼儿脱钩溜走了", "warning")
+    Fishing.onCatch = function(caught, isNew, relicId, isNewRelic)
+        fishUI_.bar:Hide()
+        local tier = Fishing.GetRarityTier(caught)
+        WorldRender.SpawnFlyingFish(Fishing.bobberX, Fishing.bobberY, caught.id, tier)
+        WorldRender.SpawnPillar(Fishing.bobberX, Fishing.bobberY, tier)
+        Audio.Play((tier >= 3 or relicId) and "bigwin" or "fish_jump")
+        if relicId then
+            toast_.showRelicReveal(relicId, "海钓奇遇", isNewRelic)
+        end
+        if isNew or tier >= 3 then
+            toast_.showFishReveal(caught, isNew)
+        else
+            Toast("钓到 " .. caught.name, "success")
+            if fx_ then fx_:SpawnText("+" .. caught.name, 195, 360, { 255, 232, 128 }, 20) end
+        end
+    end
+    Fishing.onEscape = function(reason)
+        fishUI_.bar:Hide()
+        Audio.Play("escape")
+        WorldRender.SpawnWaterBurst(Fishing.bobberX, Fishing.bobberY, 1.2)
+        if reason == "timeout" then
+            Toast("错过咬钩，鱼儿溜走了", "warning")
+        else
+            Toast("鱼挣脱了！升鱼竿提成功率", "warning")
+        end
     end
 end
 
@@ -3437,11 +3638,7 @@ local function HandleWorldTap(ux, uy)
             local dx = node.x - Island.player.x
             local dy = node.y - Island.player.y
             if dx * dx + dy * dy <= 2.6 * 2.6 then
-                local ok, loot = Island.GatherNode(node)
-                if ok and loot and loot[1] then
-                    Audio.Play("harvest")
-                    Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
-                end
+                toast_.handleGather(Island.GatherNode(node))
             else
                 Toast("请走近该资源点再采集")
             end
@@ -3510,7 +3707,7 @@ function Hud.Init(cb, worldView)
         flexDirection = "column",
         children = {
             joy_, BuildTopLeft(), BuildStatusBadges(), BuildTopRight(), BuildQuest(), BuildDiveBar(), BuildGuideBar(), BuildDeckSwitcher(), BuildBottomRight(),
-            buildBar_, fishBar_,
+            buildBar_, fishUI_.bar,
         },
     })
     local hud = UI.SafeAreaView({
@@ -3531,6 +3728,7 @@ function Hud.Init(cb, worldView)
     for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status", "statusGuide", "handbook", "vesselUp" }) do
         children[#children + 1] = popups_[name].overlay
     end
+    children[#children + 1] = toast_.build()
     if AdminAccess.IsAdmin() then
         local dc = DevConsole.BuildOverlay({
             openPopup = OpenPopup,
@@ -3551,6 +3749,7 @@ function Hud.Init(cb, worldView)
         flexDirection = "column",
         children = children,
     })
+    cardReveal_ = CardReveal.New(root_, { zIndex = 180 })
     UI.SetRoot(root_)
     Subscribe()
     for _, id in ipairs(Config.HudResources) do RefreshRes(id) end
@@ -3564,7 +3763,7 @@ end
 -- 每帧
 -- ---------------------------------------------------------------------------
 function Hud.IsBlocking()
-    return titleOpen_ or openPopup_ ~= nil
+    return titleOpen_ or openPopup_ ~= nil or (cardReveal_ ~= nil and cardReveal_:Busy())
 end
 
 function Hud._GetRoot()
@@ -3616,15 +3815,16 @@ local function HandleKeys()
     end
     if titleOpen_ then return end
     if openPopup_ == nil and KeyPress(KEY_SPACE) then
-        if World.mode == "dive" then
+        if Fishing.state == "bite" then
+            Fishing.Pull()
+        elseif World.mode == "dive" then
             RunDivePrimaryAction()
         elseif World.mode == "island" then
             local lm = Island.NearestLandmark and Island.NearestLandmark()
             if lm then
                 Island.InteractLandmark(lm)
             else
-                local ok, loot = Island.GatherNearest()
-                if ok and loot and loot[1] then Audio.Play("harvest"); Toast("采集 " .. Config.Items[loot[1][1]].name, "success") end
+                toast_.handleGather(Island.GatherNearest())
             end
         elseif cb_.onSalvage then
             local ok, reason = cb_.onSalvage()
@@ -3664,6 +3864,24 @@ function Hud.Update(dt)
     if btnMap_ then btnMap_:Step(dt) end
     if titleGearBtn_ then titleGearBtn_:Step(dt) end
     fx_:Step(dt)
+    if cardReveal_ then cardReveal_:Update(dt) end
+
+    -- 自研暖木横幅动画（滑入/停留/淡出，避开右上资源条、多状态徽标与弹窗）
+    if toast_.wrap and toast_.wrap:IsVisible() then
+        toast_.baseTop = toast_.computeTop()
+        toast_.timer = toast_.timer + dt
+        if toast_.timer >= toast_.dur then
+            toast_.wrap:Hide()
+        elseif toast_.timer < 0.16 then
+            local k = toast_.timer / 0.16
+            toast_.wrap:SetStyle({ top = toast_.baseTop - (1 - k) * 10, opacity = k })
+        elseif toast_.timer > toast_.dur - 0.35 then
+            local k = (toast_.timer - (toast_.dur - 0.35)) / 0.35
+            toast_.wrap:SetStyle({ top = toast_.baseTop - k * 6, opacity = math.max(0, 1 - k) })
+        else
+            toast_.wrap:SetStyle({ top = toast_.baseTop, opacity = 1 })
+        end
+    end
 
     -- 昼夜/季节/天气标签按变化刷新
     local sName = DayNight.GetSeasonName and DayNight.GetSeasonName() or "晴季"
@@ -3778,7 +3996,8 @@ function Hud.Update(dt)
         elseif not showQ and questPanel_:IsVisible() then questPanel_:Hide() end
     end
     if bagCol_ and buildCol_ and fishCol_ and leftActionCol_ then
-        if inDive then
+        local inFish = Fishing.IsActive()
+        if inDive or inFish then
             if leftActionCol_:IsVisible() then leftActionCol_:Hide() end
             if bagCol_:IsVisible() then bagCol_:Hide() end
             if buildCol_:IsVisible() then buildCol_:Hide() end
@@ -3793,6 +4012,11 @@ function Hud.Update(dt)
                 if fishCol_:IsVisible() then fishCol_:Hide() end
             end
         end
+        if btnMain_ then
+            local showMain = not inFish
+            if showMain and not btnMain_:IsVisible() then btnMain_:Show(); if btnMainLbl_ then btnMainLbl_:Show() end
+            elseif not showMain and btnMain_:IsVisible() then btnMain_:Hide(); if btnMainLbl_ then btnMainLbl_:Hide() end end
+        end
     end
 
     if guideBar_ then
@@ -3805,14 +4029,41 @@ function Hud.Update(dt)
         RefreshStatus()
     end
 
-    -- 钓鱼拉扯条实时同步（非钓鱼状态自动收起，防止残留遮挡）
+    -- 直觉拉杆钓鱼栏实时同步（非钓鱼状态自动收起，零残留）
     if Fishing.IsActive() then
-        tensionBar_:SetStateValues(Fishing.fishX, Fishing.zoneX, Fishing.zoneW, Fishing.prog)
-        if Fishing.state == "reel" then
-            fishBarTitle_:SetText("保持绿区罩住鱼！")
+        local st = Fishing.state
+        if st ~= fishUI_.lastState then
+            fishUI_.lastState = st
+            if st == "wait" then
+                fishUI_.title:SetText(Fishing.inGoldTide and "黄金鱼潮！静候大鱼咬钩…" or "浮标轻晃，静候鱼儿咬钩…")
+                if fishUI_.pullBtn then
+                    fishUI_.pullBtn:SetVariant("wood")
+                    fishUI_.pullBtn:SetText("候鱼中…")
+                    fishUI_.pullBtn:SetStyle({ scale = 1.0 })
+                end
+            elseif st == "bite" then
+                local pct = math.floor((Fishing.pullChance or 0.8) * 100 + 0.5)
+                fishUI_.title:SetText(string.format("鱼咬钩了！成功率 %d%%", pct))
+                if fishUI_.pullBtn then
+                    fishUI_.pullBtn:SetVariant("gold")
+                    fishUI_.pullBtn:SetText("立刻拉杆！")
+                end
+            elseif st == "pull" then
+                fishUI_.title:SetText("收竿拉鱼中…")
+                if fishUI_.pullBtn then
+                    fishUI_.pullBtn:SetVariant("wood")
+                    fishUI_.pullBtn:SetText("拉杆中…")
+                    fishUI_.pullBtn:SetStyle({ scale = 1.0 })
+                end
+            end
+        end
+        if st == "bite" and fishUI_.pullBtn then
+            local pulse = 1.0 + math.sin(clock_ * 12) * 0.04
+            fishUI_.pullBtn:SetStyle({ scale = pulse })
         end
     else
-        if fishBar_ and fishBar_:IsVisible() then fishBar_:Hide() end
+        fishUI_.lastState = "idle"
+        if fishUI_.bar and fishUI_.bar:IsVisible() then fishUI_.bar:Hide() end
     end
 
     local q = Config.Quests[d.quest]

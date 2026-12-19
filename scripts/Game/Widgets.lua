@@ -421,6 +421,11 @@ local FxLayer = UI.Widget:Extend("SeaFxLayer")
 
 local FLY_SLOTS = 12
 local TEXT_SLOTS = 10
+local CONFETTI_SLOTS = 96
+local CONFETTI_PAL = {
+    { 255, 118, 178 }, { 255, 214, 92 }, { 92, 232, 168 },
+    { 94, 210, 255 },  { 196, 134, 255 }, { 255, 164, 88 },
+}
 
 function FxLayer:Init(props)
     props = props or {}
@@ -436,6 +441,46 @@ function FxLayer:Init(props)
     self.texts_ = {}
     for i = 1, TEXT_SLOTS do
         self.texts_[i] = { on = false, str = "", x = 0, y = 0, t = 0, dur = 1, r = 255, g = 255, b = 255, size = 20 }
+    end
+    self.confetti_ = {}
+    self.confNext_ = 1
+    for i = 1, CONFETTI_SLOTS do
+        self.confetti_[i] = { on = false, kind = "rect", x = 0, y = 0, vx = 0, vy = 0, t = 0, dur = 1, w = 5, h = 8, rot = 0, vr = 0, r = 255, g = 214, b = 92 }
+    end
+end
+
+function FxLayer:SpawnConfetti(x, y, count)
+    local n = min(count or 36, CONFETTI_SLOTS)
+    for _ = 1, n do
+        local p = self.confetti_[self.confNext_]
+        self.confNext_ = (self.confNext_ % CONFETTI_SLOTS) + 1
+        local a = math.random() * math.pi * 2
+        local sp = 85 + math.random() * 195
+        local c = CONFETTI_PAL[math.random(1, #CONFETTI_PAL)]
+        p.on, p.kind = true, "rect"
+        p.x, p.y = x, y
+        p.vx, p.vy = math.cos(a) * sp, math.sin(a) * sp - 110
+        p.t, p.dur = 0, 1.0 + math.random() * 0.85
+        p.w, p.h = 4 + math.random() * 4, 6 + math.random() * 5
+        p.rot, p.vr = math.random() * math.pi * 2, (math.random() - 0.5) * 10
+        p.r, p.g, p.b = c[1], c[2], c[3]
+    end
+end
+
+function FxLayer:SpawnFirework(x, y)
+    local c = CONFETTI_PAL[math.random(1, #CONFETTI_PAL)]
+    for i = 1, 20 do
+        local p = self.confetti_[self.confNext_]
+        self.confNext_ = (self.confNext_ % CONFETTI_SLOTS) + 1
+        local a = (i / 20) * math.pi * 2 + (math.random() - 0.5) * 0.14
+        local sp = 95 + math.random() * 85
+        p.on, p.kind = true, "spark"
+        p.x, p.y = x, y
+        p.vx, p.vy = math.cos(a) * sp, math.sin(a) * sp
+        p.t, p.dur = 0, 0.55 + math.random() * 0.35
+        p.w, p.h = 3.2, 3.2
+        p.rot, p.vr = 0, 0
+        p.r, p.g, p.b = c[1], c[2], c[3]
     end
 end
 
@@ -489,11 +534,48 @@ function FxLayer:Step(dt)
             if p.t >= p.dur then p.on = false end
         end
     end
+    for i = 1, CONFETTI_SLOTS do
+        local p = self.confetti_[i]
+        if p.on then
+            p.t = p.t + dt
+            if p.t >= p.dur then
+                p.on = false
+            else
+                local g = (p.kind == "spark") and 140 or 260
+                p.vy = p.vy + g * dt
+                p.vx = p.vx * (1 - min(0.9, dt * 1.6))
+                p.x = p.x + p.vx * dt
+                p.y = p.y + p.vy * dt
+                p.rot = p.rot + p.vr * dt
+            end
+        end
+    end
 end
 
 local function EaseInOut(k) return k * k * (3 - 2 * k) end
 
 function FxLayer:Render(nvg)
+    for i = 1, CONFETTI_SLOTS do
+        local p = self.confetti_[i]
+        if p.on then
+            local a = floor(max(0, 1 - p.t / p.dur) * 245)
+            if p.kind == "spark" then
+                nvgBeginPath(nvg)
+                nvgCircle(nvg, p.x, p.y, p.w * max(0.3, 1 - p.t / p.dur))
+                nvgFillColor(nvg, nvgRGBA(p.r, p.g, p.b, a))
+                nvgFill(nvg)
+            else
+                nvgSave(nvg)
+                nvgTranslate(nvg, p.x, p.y)
+                nvgRotate(nvg, p.rot)
+                nvgBeginPath(nvg)
+                nvgRect(nvg, -p.w * 0.5, -p.h * 0.5, p.w, p.h)
+                nvgFillColor(nvg, nvgRGBA(p.r, p.g, p.b, a))
+                nvgFill(nvg)
+                nvgRestore(nvg)
+            end
+        end
+    end
     for i = 1, FLY_SLOTS do
         local p = self.fly_[i]
         if p.on and p.delay <= 0 then

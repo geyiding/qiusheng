@@ -534,6 +534,16 @@ Icons.KINDS.ghost_lantern = Icons.KINDS.ghost_lantern or DRAW.lantern
 Icons.KINDS.dish_ice_pot = Icons.KINDS.fish_cooked
 Icons.KINDS.dish_whale_feast = Icons.KINDS.dish_crab_feast
 Icons.KINDS.dish_frost_drink = Icons.KINDS.herbal_tea
+Icons.KINDS.relic_sextant = Icons.KINDS.relic_sextant or DRAW.compass
+Icons.KINDS.relic_spyglass = Icons.KINDS.relic_spyglass or DRAW.compass
+Icons.KINDS.relic_glass_float = Icons.KINDS.relic_glass_float or DRAW.glass
+Icons.KINDS.relic_anchor_seal = Icons.KINDS.relic_anchor_seal or DRAW.anchor
+Icons.KINDS.relic_nautilus_cup = Icons.KINDS.relic_nautilus_cup or DRAW.coin
+Icons.KINDS.relic_coral_crown = Icons.KINDS.relic_coral_crown or DRAW.coin
+Icons.KINDS.relic_night_pearl = Icons.KINDS.relic_night_pearl or DRAW.glass
+Icons.KINDS.relic_dragon_astrolabe = Icons.KINDS.relic_dragon_astrolabe or DRAW.compass
+Icons.KINDS.relic_sapphire_chalice = Icons.KINDS.relic_sapphire_chalice or DRAW.coin
+Icons.KINDS.relic_gold_galleon = Icons.KINDS.relic_gold_galleon or DRAW.sail
 
 function Icons.Draw(vg, kind, x, y, w, h, alpha)
     if not kind then return end
