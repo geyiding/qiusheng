@@ -1439,6 +1439,188 @@ do
         World.LeaveIsland()
 
         World.TowHome()
+
+        -- Section 16: 灰色禁用按钮点击横幅提醒 + 设施弹窗紧凑动态高度
+        local cc16, ds16 = UIStub.log.clearChildren, UIStub.log.destroy
+        local savedLv = State.data.level
+        State.data.level = math.max(State.data.level, 4)
+        local savedWood = State.Count("wood")
+        local savedSw = State.Count("cup_seawater")
+        local savedEc = State.Count("cup_empty")
+        State.data.inv["wood"] = 0
+        State.data.inv["cup_seawater"] = 1
+        State.data.inv["cup_empty"] = 0
+
+        local purFac = nil
+        for _, f in pairs(State.data.raft.facilities) do
+            if f.id == "purifier" then purFac = f; break end
+        end
+        if not purFac then
+            State.data.inv["wood"] = 20; State.data.inv["plastic"] = 20; State.data.inv["scrap"] = 20
+            Build.Place("foundation", 2, 0, 0, 1)
+            Build.Place("purifier", 2, 0, 0, 1)
+            purFac = Build.GetFacility(2, 0, 1)
+            State.data.inv["wood"] = 0; State.data.inv["cup_seawater"] = 1; State.data.inv["cup_empty"] = 0
+        end
+        Check(purFac ~= nil, "Purifier facility available for Section 16")
+        if purFac.deck and purFac.deck ~= World.activeDeck then World.activeDeck = purFac.deck end
+        purFac.state = "idle"; purFac.damaged = false
+        local pux, puy = World.ToUI(World.raft.x + purFac.gx * Config.Raft.gridSize, World.raft.y + purFac.gy * Config.Raft.gridSize)
+        Hud.HandleWorldTap(pux, puy)
+        HandleUpdate("Update", Stub.EventData(0.016))
+
+        local distillBtn = UIStub.Find(function(w) return w.props.text == "蒸馏" end)
+        Check(distillBtn ~= nil and distillBtn.props.disabled == true, "Purifier distill button is disabled when wood=0")
+        local facCard = distillBtn and distillBtn.parent and distillBtn.parent.parent
+        Check(facCard ~= nil and facCard.props.height == 200, "Purifier compact popup height is 200 (got " .. tostring(facCard and facCard.props.height) .. ")")
+
+        local toastsBefore = #UIStub.log.toasts
+        UIStub.Click(distillBtn)
+        HandleUpdate("Update", Stub.EventData(0.016))
+        Check(toastW:IsVisible() == true, "Clicking disabled distill shows toast banner")
+        Check(#UIStub.log.toasts > toastsBefore and UIStub.log.toasts[#UIStub.log.toasts]:find("木材不足", 1, true) ~= nil,
+            "Disabled distill toast explains 木材不足: " .. tostring(UIStub.log.toasts[#UIStub.log.toasts]))
+
+        local scoopBtn = UIStub.Find(function(w) return w.props.text == "舀水" end)
+        Check(scoopBtn ~= nil and scoopBtn.props.disabled == true, "Purifier scoop button is disabled when cup_empty=0")
+        toastsBefore = #UIStub.log.toasts
+        UIStub.Click(scoopBtn)
+        Check(#UIStub.log.toasts > toastsBefore and UIStub.log.toasts[#UIStub.log.toasts]:find("缺空水杯", 1, true) ~= nil,
+            "Disabled scoop toast explains 缺空水杯: " .. tostring(UIStub.log.toasts[#UIStub.log.toasts]))
+
+        -- 动态高度：切换到种植箱（空）或炖锅应自动扩展至 278
+        local potFac = nil
+        for _, f in pairs(State.data.raft.facilities) do
+            if f.id == "stew_pot" then potFac = f; break end
+        end
+        if not potFac then
+            State.data.inv["wood"] = 20; State.data.inv["metal"] = 20; State.data.inv["plank"] = 20
+            State.data.blueprints["stew_pot"] = true
+            local openTiles = { { 1, -1 }, { 1, 1 }, { -1, -1 }, { -1, 1 }, { 0, 1 } }
+            for _, t in ipairs(openTiles) do
+                if Build.GetFacility(t[1], t[2], 1) == nil then
+                    Build.Place("stew_pot", t[1], t[2], 0, 1)
+                    potFac = Build.GetFacility(t[1], t[2], 1)
+                    if potFac then break end
+                end
+            end
+            State.data.inv["wood"] = 0
+        end
+        Check(potFac ~= nil, "Stew pot facility available for Section 16")
+        if potFac.deck and potFac.deck ~= World.activeDeck then World.activeDeck = potFac.deck end
+        potFac.state = "idle"; potFac.damaged = false
+        Stub.keysPress[KEY_ESCAPE] = true
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local sux, suy = World.ToUI(World.raft.x + potFac.gx * Config.Raft.gridSize, World.raft.y + potFac.gy * Config.Raft.gridSize)
+        Hud.HandleWorldTap(sux, suy)
+        HandleUpdate("Update", Stub.EventData(0.016))
+        Check(facCard ~= nil and facCard.props.height == 270, "Stew pot popup height expands dynamically to 270 (got " .. tostring(facCard and facCard.props.height) .. ")")
+        Stub.keysPress[KEY_ESCAPE] = true
+        HandleUpdate("Update", Stub.EventData(0.016))
+
+        -- 建造弹窗灰色按钮点击提醒
+        Hud.OpenPopup("build")
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local buildBtn = UIStub.Find(function(w) return w.props.text == "放置" and w.props.disabled == true end)
+        if buildBtn then
+            toastsBefore = #UIStub.log.toasts
+            UIStub.Click(buildBtn)
+            Check(#UIStub.log.toasts > toastsBefore, "Disabled build button fires explanatory toast: " .. tostring(UIStub.log.toasts[#UIStub.log.toasts]))
+        end
+        Stub.keysPress[KEY_ESCAPE] = true
+        HandleUpdate("Update", Stub.EventData(0.016))
+
+        -- 商人购买按钮金币不足提醒
+        local savedCoin = State.Count("coin")
+        State.data.inv["coin"] = 0
+        Island.RefreshMerchantStock()
+        Hud.OpenPopup("merchant")
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local buyBtn = UIStub.Find(function(w) return w.props.text == "购买" and w.props.disabled == true end)
+        Check(buyBtn ~= nil, "Merchant buy button disabled when coin=0")
+        toastsBefore = #UIStub.log.toasts
+        UIStub.Click(buyBtn)
+        Check(#UIStub.log.toasts > toastsBefore and UIStub.log.toasts[#UIStub.log.toasts]:find("金币不足", 1, true) ~= nil,
+            "Disabled merchant buy toast explains 金币不足: " .. tostring(UIStub.log.toasts[#UIStub.log.toasts]))
+        Stub.keysPress[KEY_ESCAPE] = true
+        HandleUpdate("Update", Stub.EventData(0.016))
+
+        -- 恢复物品库存与等级
+        State.data.level = savedLv
+        State.data.inv["wood"] = savedWood
+        State.data.inv["cup_seawater"] = savedSw
+        State.data.inv["cup_empty"] = savedEc
+        State.data.inv["coin"] = savedCoin
+        Check(UIStub.log.clearChildren == cc16 and UIStub.log.destroy == ds16,
+            "Disabled button toast + dynamic facility popup keep zero ClearChildren/Destroy")
+
+        -- Section 17: 生存状态主动分阶段醒目预警（边缘暗角/原因追踪/50%提前提醒/30%危急警报）
+        local cc17, ds17 = UIStub.log.clearChildren, UIStub.log.destroy
+        local savedDay17 = State.data.dayNight.day
+        State.data.dayNight.day = math.max(savedDay17 or 1, 3)
+        local fxL = Hud._GetFxLayer()
+        Check(fxL ~= nil and fxL.GetDanger ~= nil, "FxLayer exposes GetDanger for vignette verification")
+        State.data.hp = 100; State.data.water = 100; State.data.food = 100
+        State.data.temp = 24; State.data.wet = 0; State.data.sickTimer = 0
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local dg0 = fxL:GetDanger()
+        Check(dg0 == 0, "Healthy state has zero danger vignette (got " .. tostring(dg0) .. ")")
+        Check(State.GetEffects().draining == false and #State.GetDrainReasons() == 0, "Healthy state has no drain reasons")
+
+        -- 过热 + 口渴触发扣血原因与前兆提醒
+        State.data.temp = 38; State.data.water = 0; State.data.sickTimer = 25
+        local reasons17 = State.GetDrainReasons()
+        local rJoin = table.concat(reasons17, ",")
+        Check(State.GetEffects().draining == true and rJoin:find("脱水", 1, true) and rJoin:find("过热", 1, true) and rJoin:find("生病", 1, true),
+            "GetDrainReasons reports active drain causes: " .. rJoin)
+        State.data.temp = 24; State.data.sickTimer = 0; State.data.water = 100
+        HandleUpdate("Update", Stub.EventData(0.016))
+
+        -- 提前提醒：HP 跌破 50%
+        State.data.temp = 38; State.data.hp = 60
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local t17 = #UIStub.log.toasts
+        State.data.hp = 48
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local dg50 = fxL:GetDanger()
+        Check(dg50 >= 0.5 and dg50 < 0.85, "HP<=50% triggers mid danger vignette (got " .. tostring(dg50) .. ")")
+        local saw50 = false
+        for i = t17 + 1, #UIStub.log.toasts do
+            if UIStub.log.toasts[i]:find("体力过半", 1, true) then saw50 = true; break end
+        end
+        Check(saw50, "Crossing HP 60->48 fires 50% early warning toast")
+
+        -- 危急警报：HP 跌破 30%
+        t17 = #UIStub.log.toasts
+        State.data.hp = 26
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local dg30 = fxL:GetDanger()
+        Check(dg30 == 1.0, "HP<=30% triggers critical danger vignette == 1.0 (got " .. tostring(dg30) .. ")")
+        local saw30 = false
+        for i = t17 + 1, #UIStub.log.toasts do
+            if UIStub.log.toasts[i]:find("生命危急", 1, true) then saw30 = true; break end
+        end
+        Check(saw30, "Crossing HP 48->26 fires 30% critical alarm toast")
+
+        -- 新发严重口渴前兆提醒
+        State.data.temp = 24; State.data.hp = 90; State.data.water = 80
+        HandleUpdate("Update", Stub.EventData(0.016))
+        t17 = #UIStub.log.toasts
+        State.data.water = 20
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local sawThirst = false
+        for i = t17 + 1, #UIStub.log.toasts do
+            if UIStub.log.toasts[i]:find("严重口渴", 1, true) then sawThirst = true; break end
+        end
+        Check(sawThirst, "Fresh thirsty onset fires pre-bleed warning toast")
+
+        -- 恢复满状态与天数
+        State.data.dayNight.day = savedDay17
+        State.data.hp = 100; State.data.water = 100; State.data.food = 100
+        State.data.temp = 24; State.data.wet = 0; State.data.sickTimer = 0
+        HandleUpdate("Update", Stub.EventData(0.016))
+        Check(UIStub.log.clearChildren == cc17 and UIStub.log.destroy == ds17,
+            "Multi-stage status alerts keep zero ClearChildren/Destroy")
     end
 end
 

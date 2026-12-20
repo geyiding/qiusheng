@@ -386,6 +386,8 @@ UIKit.Toggle = Toggle
 -- ---------------------------------------------------------------------------
 -- 九宫格雕刻木质/鎏金按钮
 -- ---------------------------------------------------------------------------
+UIKit.onDisabledClick = nil
+
 function UIKit.Button(opts)
     opts = opts or {}
     local variant = opts.variant or "wood"
@@ -408,6 +410,7 @@ function UIKit.Button(opts)
 
     local btn
     local disabled_ = opts.disabled == true
+    local disabledReason_ = opts.disabledReason
     local userClick = opts.onClick
 
     btn = UI.Panel({
@@ -426,11 +429,16 @@ function UIKit.Button(opts)
         alignItems = "center",
         justifyContent = "center",
         transition = "scale 0.1s easeOut",
-        onPointerDown = function(e, w) if not disabled_ then w:SetStyle({ scale = 0.94 }) end end,
+        onPointerDown = function(e, w) w:SetStyle({ scale = disabled_ and 0.97 or 0.94 }) end,
         onPointerUp = function(e, w) w:SetStyle({ scale = 1.0 }) end,
         onPointerLeave = function(e, w) w:SetStyle({ scale = 1.0 }) end,
         onClick = function(w, e)
-            if disabled_ then return end
+            if disabled_ then
+                if e and e.StopPropagation then e:StopPropagation() end
+                local handler = opts.onDisabledClick or UIKit.onDisabledClick
+                if handler then handler(disabledReason_ or "当前条件不足", w, e) end
+                return
+            end
             if userClick then userClick(w, e) end
         end,
         children = children,
@@ -443,11 +451,16 @@ function UIKit.Button(opts)
     function btn:GetText()
         return lbl:GetText()
     end
-    function btn:SetDisabled(d)
+    function btn:SetDisabled(d, reason)
         disabled_ = d == true
+        disabledReason_ = disabled_ and reason or nil
         btn.props.disabled = disabled_
+        btn.props.disabledReason = disabledReason_
         slice:SetSliceAlpha(disabled_ and 0.48 or 1.0)
         lbl:SetFontColor(disabled_ and { 220, 206, 186, 175 } or (opts.fontColor or { 255, 252, 242, 255 }))
+    end
+    function btn:GetDisabledReason()
+        return disabledReason_
     end
     function btn:SetPreset(p)
         slice:SetPreset(p)
@@ -460,7 +473,7 @@ function UIKit.Button(opts)
     function btn:SetRedDot(show)
         if dot then dot:SetVisible(show == true) end
     end
-    if disabled_ then btn:SetDisabled(true) end
+    if disabled_ then btn:SetDisabled(true, disabledReason_) end
     return btn
 end
 
@@ -534,8 +547,8 @@ function UIKit.PageBar(onPrev, onNext)
     function row:SetPage(cur, total)
         total = max(1, total or 1)
         pageLbl:SetText(cur .. " / " .. total)
-        prevBtn:SetDisabled(cur <= 1)
-        nextBtn:SetDisabled(cur >= total)
+        prevBtn:SetDisabled(cur <= 1, "已是第一页")
+        nextBtn:SetDisabled(cur >= total, "已是最后一页")
     end
     return row
 end

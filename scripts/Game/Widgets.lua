@@ -73,8 +73,12 @@ function StatBar:Init(props)
     self.shown_ = self.target_
     self.c1_ = props.color or { 255, 255, 255, 255 }
     self.c2_ = props.color2 or self.c1_
+    self.warnThresh_ = props.warnThresh or 0.35
+    self.critThresh_ = props.critThresh or 0.25
     self.flash_ = 0
     self.warn_ = false
+    self.crit_ = false
+    self.draining_ = false
     self.clock_ = 0
 end
 
@@ -82,7 +86,12 @@ function StatBar:SetValue(v)
     v = Clamp01(v or 0)
     if self.target_ and v > self.target_ + 0.02 then self.flash_ = 1 end
     self.target_ = v
-    self.warn_ = v < 0.25
+    self.warn_ = v <= self.warnThresh_
+    self.crit_ = v <= self.critThresh_
+end
+
+function StatBar:SetDraining(on)
+    self.draining_ = on == true
 end
 
 function StatBar:Step(dt)
@@ -108,6 +117,11 @@ function StatBar:Render(nvg)
     local fw = max(0, (w - 2) * self.shown_)
     if fw > 1 then
         local c1, c2 = self.c1_, self.c2_
+        if self.crit_ then
+            local cp = 0.5 + 0.5 * math.sin(self.clock_ * 8.5)
+            c1 = { floor(c1[1] + (255 - c1[1]) * cp * 0.65), floor(c1[2] * (1 - cp * 0.35)), floor(c1[3] * (1 - cp * 0.35)) }
+            c2 = { floor(c2[1] + (245 - c2[1]) * cp * 0.55), floor(c2[2] * (1 - cp * 0.45)), floor(c2[3] * (1 - cp * 0.45)) }
+        end
         nvgBeginPath(nvg)
         nvgRoundedRect(nvg, x + 1, y + 1, fw, h - 2, max(1, r - 1))
         nvgFillPaint(nvg, nvgLinearGradient(nvg, x, y, x, y + h,
@@ -117,27 +131,46 @@ function StatBar:Render(nvg)
         nvgRoundedRect(nvg, x + 3, y + 2, max(0, fw - 4), max(1, h * 0.26), r * 0.5)
         nvgFillColor(nvg, nvgRGBA(255, 255, 255, 105))
         nvgFill(nvg)
+        if self.draining_ and fw > 3 then
+            local dp = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(self.clock_ * 9.0))
+            nvgBeginPath(nvg)
+            nvgRect(nvg, x + 1 + fw - 3, y + 1, 3, h - 2)
+            nvgFillColor(nvg, nvgRGBA(255, 232, 224, floor(240 * dp)))
+            nvgFill(nvg)
+        end
     end
+    -- 暖木/黄铜边框（先画底框，再叠红警描边，确保告警始终置顶）
+    nvgBeginPath(nvg)
+    nvgRoundedRect(nvg, x, y, w, h, r)
+    nvgStrokeColor(nvg, nvgRGBA(226, 184, 122, 220))
+    nvgStrokeWidth(nvg, 1.3)
+    nvgStroke(nvg)
     if self.flash_ > 0 then
         nvgBeginPath(nvg)
         nvgRoundedRect(nvg, x - 2, y - 2, w + 4, h + 4, r + 2)
         nvgStrokeColor(nvg, nvgRGBA(255, 248, 200, floor(210 * self.flash_)))
         nvgStrokeWidth(nvg, 2)
         nvgStroke(nvg)
-    elseif self.warn_ then
-        local pulse = 0.45 + 0.55 * math.sin(self.clock_ * 6)
+    elseif self.crit_ then
+        local pulse = 0.5 + 0.5 * math.sin(self.clock_ * 8.5)
         nvgBeginPath(nvg)
-        nvgRoundedRect(nvg, x - 1, y - 1, w + 2, h + 2, r + 1)
-        nvgStrokeColor(nvg, nvgRGBA(255, 76, 72, floor(220 * pulse)))
-        nvgStrokeWidth(nvg, 1.8)
+        nvgRoundedRect(nvg, x - 2, y - 2, w + 4, h + 4, r + 2)
+        nvgStrokeColor(nvg, nvgRGBA(255, 68, 62, floor(80 + 70 * pulse)))
+        nvgStrokeWidth(nvg, 1.6)
+        nvgStroke(nvg)
+        nvgBeginPath(nvg)
+        nvgRoundedRect(nvg, x - 0.5, y - 0.5, w + 1, h + 1, r + 0.5)
+        nvgStrokeColor(nvg, nvgRGBA(255, 62, 58, floor(140 + 115 * pulse)))
+        nvgStrokeWidth(nvg, 2.4)
+        nvgStroke(nvg)
+    elseif self.warn_ then
+        local pulse = 0.5 + 0.5 * math.sin(self.clock_ * 5.5)
+        nvgBeginPath(nvg)
+        nvgRoundedRect(nvg, x - 0.5, y - 0.5, w + 1, h + 1, r + 0.5)
+        nvgStrokeColor(nvg, nvgRGBA(255, 138, 62, floor(120 + 100 * pulse)))
+        nvgStrokeWidth(nvg, 2.0)
         nvgStroke(nvg)
     end
-    -- 暖木/黄铜边框
-    nvgBeginPath(nvg)
-    nvgRoundedRect(nvg, x, y, w, h, r)
-    nvgStrokeColor(nvg, nvgRGBA(226, 184, 122, 220))
-    nvgStrokeWidth(nvg, 1.3)
-    nvgStroke(nvg)
 end
 
 W.StatBar = StatBar
@@ -447,6 +480,23 @@ function FxLayer:Init(props)
     for i = 1, CONFETTI_SLOTS do
         self.confetti_[i] = { on = false, kind = "rect", x = 0, y = 0, vx = 0, vy = 0, t = 0, dur = 1, w = 5, h = 8, rot = 0, vr = 0, r = 255, g = 214, b = 92 }
     end
+    self.dangerLevel_ = 0
+    self.dangerKind_ = "hp"
+    self.dangerClock_ = 0
+    self.damageFlash_ = 0
+end
+
+function FxLayer:SetDanger(level, kind)
+    self.dangerLevel_ = Clamp01(level or 0)
+    self.dangerKind_ = kind or "hp"
+end
+
+function FxLayer:GetDanger()
+    return self.dangerLevel_, self.dangerKind_
+end
+
+function FxLayer:FlashDamage(strength)
+    self.damageFlash_ = max(self.damageFlash_ or 0, Clamp01(strength or 0.8))
 end
 
 function FxLayer:SpawnConfetti(x, y, count)
@@ -511,6 +561,10 @@ function FxLayer:SpawnText(str, x, y, color, size)
 end
 
 function FxLayer:Step(dt)
+    self.dangerClock_ = self.dangerClock_ + dt
+    if self.damageFlash_ > 0 then
+        self.damageFlash_ = max(0, self.damageFlash_ - dt * 1.9)
+    end
     for i = 1, FLY_SLOTS do
         local p = self.fly_[i]
         if p.on then
@@ -555,6 +609,34 @@ end
 local function EaseInOut(k) return k * k * (3 - 2 * k) end
 
 function FxLayer:Render(nvg)
+    if (self.dangerLevel_ or 0) > 0.01 or (self.damageFlash_ or 0) > 0.01 then
+        local l = self:GetAbsoluteLayout()
+        local sw, sh = l.w or 390, l.h or 844
+        local dk = self.dangerKind_
+        local r, g, b = 224, 30, 38
+        if dk == "hot" then r, g, b = 238, 92, 28
+        elseif dk == "cold" then r, g, b = 56, 168, 240
+        elseif dk == "sick" then r, g, b = 116, 198, 46 end
+        local alphaK
+        if self.dangerLevel_ >= 0.85 then
+            local ph = (self.dangerClock_ * 1.35) % 1
+            local beat = (ph < 0.16) and math.sin(ph / 0.16 * math.pi)
+                or ((ph >= 0.24 and ph < 0.40) and (0.72 * math.sin((ph - 0.24) / 0.16 * math.pi)) or 0)
+            alphaK = 0.42 + 0.58 * beat
+        else
+            alphaK = 0.45 + 0.35 * (0.5 + 0.5 * math.sin(self.dangerClock_ * 3.8))
+        end
+        local maxA = min(185, floor(self.dangerLevel_ * 155 * alphaK + self.damageFlash_ * 130))
+        if maxA > 2 then
+            local inset = floor(min(sw, sh) * (0.075 + 0.035 * self.dangerLevel_))
+            local feather = floor(min(sw, sh) * (0.14 + 0.08 * self.dangerLevel_))
+            nvgBeginPath(nvg)
+            nvgRect(nvg, 0, 0, sw, sh)
+            nvgFillPaint(nvg, nvgBoxGradient(nvg, inset, inset, sw - inset * 2, sh - inset * 2, 28, feather,
+                nvgRGBA(r, g, b, 0), nvgRGBA(r, g, b, maxA)))
+            nvgFill(nvg)
+        end
+    end
     for i = 1, CONFETTI_SLOTS do
         local p = self.confetti_[i]
         if p.on then
@@ -1054,32 +1136,46 @@ function StatusBadge:Render(nvg)
     local x, y, w, h = floor(l.x + 0.5), floor(l.y + 0.5), floor(l.w + 0.5), floor(l.h + 0.5)
     if w <= 10 or h <= 10 then return end
     local c = self.color_ or { 196, 86, 56 }
-    local pulse = self.urgent_ and (0.55 + 0.45 * math.sin(self.pulseT_ * 6.0)) or 0
+    local pulse = self.urgent_ and (0.5 + 0.5 * math.sin(self.pulseT_ * 7.5)) or 0
 
-    -- 外框（告警时暖红亮边微呼吸）
+    -- 外框（告警时鲜红/亮金呼吸边框）
     nvgBeginPath(nvg)
     nvgRect(nvg, x, y, w, h)
     if self.urgent_ then
-        nvgFillColor(nvg, nvgRGBA(floor(110 + 135 * pulse), floor(42 + 40 * pulse), 36, 245))
+        nvgFillColor(nvg, nvgRGBA(min(255, floor(170 + 85 * pulse)), min(255, floor(46 + 130 * pulse)), 40, 250))
     else
         nvgFillColor(nvg, nvgRGBA(58, 34, 18, 245))
     end
     nvgFill(nvg)
 
-    -- 深暖色底填充
-    local br = floor(c[1] * 0.36 + 34)
-    local bg = floor(c[2] * 0.36 + 24)
-    local bb = floor(c[3] * 0.36 + 20)
+    -- 内部底填充（告警时高亮饱和，不再发暗发闷）
+    local br, bg, bb
+    if self.urgent_ then
+        br = min(255, floor(c[1] * 0.76 + 32))
+        bg = min(255, floor(c[2] * 0.62 + 18))
+        bb = min(255, floor(c[3] * 0.62 + 18))
+    else
+        br = floor(c[1] * 0.36 + 34)
+        bg = floor(c[2] * 0.36 + 24)
+        bb = floor(c[3] * 0.36 + 20)
+    end
     nvgBeginPath(nvg)
-    nvgRect(nvg, x + 1, y + 1, w - 2, h - 2)
-    nvgFillColor(nvg, nvgRGBA(br, bg, bb, 238))
+    nvgRect(nvg, x + (self.urgent_ and 2 or 1), y + (self.urgent_ and 2 or 1), w - (self.urgent_ and 4 or 2), h - (self.urgent_ and 4 or 2))
+    nvgFillColor(nvg, nvgRGBA(br, bg, bb, self.urgent_ and 246 or 238))
     nvgFill(nvg)
 
     -- 顶部高光色条
     nvgBeginPath(nvg)
-    nvgRect(nvg, x + 2, y + 1, w - 4, 2)
-    nvgFillColor(nvg, nvgRGBA(min(255, c[1] + 24), min(255, c[2] + 24), min(255, c[3] + 24), 215))
+    nvgRect(nvg, x + 2, y + 2, w - 4, 2)
+    nvgFillColor(nvg, nvgRGBA(min(255, c[1] + 40), min(255, c[2] + 40), min(255, c[3] + 40), 225))
     nvgFill(nvg)
+
+    if self.urgent_ then
+        nvgBeginPath(nvg)
+        nvgCircle(nvg, x + w - 4, y + 4, 2.6)
+        nvgFillColor(nvg, nvgRGBA(255, 246, 172, floor(150 + 105 * pulse)))
+        nvgFill(nvg)
+    end
 
     Icons.Draw(nvg, self.kind_, x + 4, y + floor((h - 14) * 0.5), 14, 14)
 

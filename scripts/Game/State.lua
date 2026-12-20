@@ -579,6 +579,18 @@ function State.XPNeed(level)
     return need[math.min(level, #need)]
 end
 
+function State.GetDrainReasons(eff)
+    local d = State.data
+    eff = eff or State.GetEffects()
+    local reasons = {}
+    if (d.water or 0) <= 0 then reasons[#reasons + 1] = "脱水" end
+    if (d.food or 0) <= 0 then reasons[#reasons + 1] = "挨饿" end
+    if eff.hot then reasons[#reasons + 1] = "过热" end
+    if eff.cold then reasons[#reasons + 1] = "过冷" end
+    if eff.sick then reasons[#reasons + 1] = "生病" end
+    return reasons
+end
+
 function State.GetEffects()
     local d = State.data
     local S = Config.Survival
@@ -595,10 +607,12 @@ function State.GetEffects()
     eff.temp = d.temp or 24
     eff.wet = d.wet or 0
     eff.lowHp = (d.hp or S.max) <= (S.hpLowThresh or 30)
+    eff.midHp = (d.hp or S.max) <= 50 and not eff.lowHp
     eff.hot = eff.temp >= (S.tempNeutralMax or 35)
     eff.cold = eff.temp <= (S.tempNeutralMin or 15)
     eff.soaked = eff.wet >= (S.wetThresh or 60)
     eff.sick = (d.sickTimer or 0) > 0
+    eff.draining = ((d.water or 0) <= 0) or ((d.food or 0) <= 0) or eff.hot or eff.cold or eff.sick
     eff.casual = Prefs.data.casualMode == true
     eff.protected = (d.buffs.rescueShieldUntil or 0) > os.time()
     eff.comfortMit = math.min(0.36, math.floor(State.GetComfort() / 25) * 0.06)

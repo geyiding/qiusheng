@@ -88,6 +88,7 @@ local function Text(str, size, color, bold, stroke, extra)
 end
 
 function toast_.computeTop()
+    if openPopup_ == popups_.facility then return 236 end
     if openPopup_ ~= nil then return 48 end
     if World.mode == "dive" then return 152 end
     if statusBadgeBox_ and statusBadgeBox_:IsVisible() then return 316 end
@@ -115,7 +116,7 @@ function toast_.build()
     toast_.wrap = UI.Panel({
         id = "gameToastBanner",
         position = "absolute",
-        left = 0, right = 0, top = 236,
+        left = 0, top = 236, width = "100%",
         zIndex = 165,
         flexDirection = "row",
         justifyContent = "center",
@@ -152,8 +153,62 @@ local function Toast(msg, variant)
 end
 Hud.Toast = Toast
 
+UIKit.onDisabledClick = function(reason)
+    Audio.Play("deny")
+    Toast(reason or "当前条件不足", "warning")
+end
+
+function toast_.missingCost(cost)
+    if not cost then return "材料不足" end
+    local miss = {}
+    for _, c in ipairs(cost) do
+        local have = State.Count(c[1])
+        if have < c[2] then
+            local nm = (Config.Items[c[1]] and Config.Items[c[1]].name) or c[1]
+            miss[#miss + 1] = string.format("%s不足(%d/%d)", nm, have, c[2])
+            if #miss >= 2 then break end
+        end
+    end
+    if #miss == 0 then return "材料不足" end
+    return table.concat(miss, "、")
+end
+
+function toast_.formatCostHave(cost)
+    if not cost then return "" end
+    local parts = {}
+    for _, c in ipairs(cost) do
+        local nm = (Config.Items[c[1]] and Config.Items[c[1]].name) or c[1]
+        parts[#parts + 1] = string.format("%s%d/%d", nm, State.Count(c[1]), c[2])
+    end
+    return table.concat(parts, " · ")
+end
+
 function Hud._GetToastWidget()
     return toast_.wrap
+end
+
+function Hud._GetFxLayer()
+    return fx_
+end
+
+toast_.alert = {
+    prevHp = 100,
+    prev = {},
+    cd = {},
+    hbAt = 0,
+    lastPreset = "hud_pill",
+}
+
+function toast_.resetAlerts()
+    toast_.alert.prevHp = (State.data and State.data.hp) or 100
+    toast_.alert.prev = {}
+    toast_.alert.cd = {}
+    toast_.alert.hbAt = 0
+    toast_.alert.lastPreset = "hud_pill"
+    if toast_.statusBarBg and toast_.statusBarBg.SetPreset then
+        toast_.statusBarBg:SetPreset("hud_pill")
+    end
+    if fx_ and fx_.SetDanger then fx_:SetDanger(0, "hp") end
 end
 
 function Hud.ShowCardReveal(info)
@@ -242,6 +297,17 @@ local function Bounce(w, amount)
     end)
 end
 
+function toast_.fireAlert(key, msg, cdSec, sfx, flash)
+    local al = toast_.alert
+    if clock_ < (al.cd[key] or 0) then return false end
+    al.cd[key] = clock_ + (cdSec or 40)
+    Toast(msg, "warning")
+    if sfx then Audio.Play(sfx) end
+    if flash and fx_ and fx_.FlashDamage then fx_:FlashDamage(flash) end
+    if avatarBox_ then Bounce(avatarBox_, (flash and flash >= 0.9) and 1.24 or 1.16) end
+    return true
+end
+
 local function StopEvent(e)
     if e and e.StopPropagation then e:StopPropagation() end
 end
@@ -318,17 +384,18 @@ local function MakePopup(name, titleText, body, opts)
     if not opts.noClose then children[#children + 1] = closeBtn end
 
     local card = UI.Panel({
-        width = U.popupWidth, maxWidth = 480,
+        width = opts.width or U.popupWidth, maxWidth = 480,
         height = opts.height,
-        paddingHorizontal = 22, paddingTop = 18, paddingBottom = 20,
+        paddingHorizontal = opts.paddingHorizontal or 22, paddingTop = opts.paddingTop or 18, paddingBottom = opts.paddingBottom or 20,
         flexDirection = "column", alignItems = "stretch", gap = opts.gap or 8,
         onClick = function(_, e) StopEvent(e) end,
         children = children,
     })
     local overlay = UI.Panel({
         position = "absolute", left = 0, top = 0, width = "100%", height = "100%",
-        backgroundColor = UC.overlay,
-        flexDirection = "column", alignItems = "center", justifyContent = "center",
+        backgroundColor = opts.overlayColor or UC.overlay,
+        paddingBottom = opts.overlayPaddingBottom,
+        flexDirection = "column", alignItems = "center", justifyContent = opts.justifyContent or "center",
         onClick = function()
             if not opts.noClose then ClosePopup() end
         end,
@@ -463,23 +530,23 @@ local function RefreshBag()
         if cur.def.slot then
             bag_.actBtn:SetVisible(true)
             bag_.actBtn:SetText("穿戴")
-            bag_.actBtn:SetDisabled(cur.count <= 0)
+            bag_.actBtn:SetDisabled(cur.count <= 0, "物品数量不足")
         elseif cur.def.use and cur.def.use.action == "telescope" then
             bag_.actBtn:SetVisible(true)
             bag_.actBtn:SetText("观测")
-            bag_.actBtn:SetDisabled(cur.count <= 0)
+            bag_.actBtn:SetDisabled(cur.count <= 0, "物品数量不足")
         elseif cur.def.use and cur.def.use.action == "message_note" then
             bag_.actBtn:SetVisible(true)
             bag_.actBtn:SetText("拆信")
-            bag_.actBtn:SetDisabled(cur.count <= 0)
+            bag_.actBtn:SetDisabled(cur.count <= 0, "物品数量不足")
         elseif cur.def.use then
             bag_.actBtn:SetVisible(true)
             bag_.actBtn:SetText("使用")
-            bag_.actBtn:SetDisabled(cur.count <= 0)
+            bag_.actBtn:SetDisabled(cur.count <= 0, "物品数量不足")
         elseif cur.def.scoopable then
             bag_.actBtn:SetVisible(true)
             bag_.actBtn:SetText("舀水")
-            bag_.actBtn:SetDisabled(cur.count <= 0)
+            bag_.actBtn:SetDisabled(cur.count <= 0, "物品数量不足")
         else
             bag_.actBtn:SetVisible(false)
         end
@@ -745,7 +812,7 @@ local function RefreshBuild()
             local v = cur.def
             build_.dIcon:SetKind("vehicle_" .. cur.idx)
             build_.dName:SetText(v.name)
-            local okUp, _, _, st = Island.CheckVehicleUpgrade(cur.idx)
+            local okUp, upCode, upMsg, st = Island.CheckVehicleUpgrade(cur.idx)
             local reqParts = { string.format("Lv.%d·%d层", v.level, v.decks or 1) }
             if st then
                 if st.tilesNeed > 0 then reqParts[#reqParts + 1] = string.format("地基%d/%d", st.tilesHave, st.tilesNeed) end
@@ -764,7 +831,11 @@ local function RefreshBuild()
             build_.dDesc:SetText(#parts > 0 and ("耗材：" .. table.concat(parts, " ")) or "初始竹筏形态")
             local curV = State.data.raft.vehicle or 1
             build_.actBtn:SetText(curV >= cur.idx and "已拥有" or "升阶")
-            build_.actBtn:SetDisabled(curV >= cur.idx or cur.idx ~= curV + 1 or not okUp)
+            local vReason = (curV >= cur.idx and "已拥有当前座驾形态")
+                or (cur.idx ~= curV + 1 and "请先升阶前序座驾")
+                or ((not okUp) and ((upCode == "cost") and toast_.missingCost(v.cost) or (upMsg or "尚未满足升阶条件")))
+                or nil
+            build_.actBtn:SetDisabled(vReason ~= nil, vReason)
         elseif cur.kind == "recipe" then
             build_.dReq:SetVisible(false)
             local it = cur.item or Config.Items.wood
@@ -779,7 +850,10 @@ local function RefreshBuild()
             end
             build_.dDesc:SetText(table.concat(parts, " · "))
             build_.actBtn:SetText("制作")
-            build_.actBtn:SetDisabled(not Craft.CanCraft(cur.id))
+            local cReason = ((cur.def.wb or 0) > Craft.GetWorkbenchLevel() and ("需工作台 Lv." .. cur.def.wb))
+                or ((not State.HasCost(cur.def.cost)) and toast_.missingCost(cur.def.cost))
+                or nil
+            build_.actBtn:SetDisabled(cReason ~= nil, cReason)
         else
             build_.dReq:SetVisible(false)
             local b = cur.def
@@ -791,8 +865,11 @@ local function RefreshBuild()
             end
             build_.dDesc:SetText(table.concat(parts, " · "))
             build_.actBtn:SetText("放置")
-            local can = lv >= b.level and State.data.blueprints[b.id] and State.HasCost(b.cost)
-            build_.actBtn:SetDisabled(not can)
+            local bReason = (lv < b.level and ("需角色达到 Lv." .. b.level))
+                or ((not State.data.blueprints[b.id]) and "尚未解锁该设施蓝图")
+                or ((not State.HasCost(b.cost)) and toast_.missingCost(b.cost))
+                or nil
+            build_.actBtn:SetDisabled(bReason ~= nil, bReason)
         end
     end
 end
@@ -936,6 +1013,8 @@ local function RefreshFacilityPopup()
     local def = Build.FindDef(f.id)
     fac_.icon:SetKind(def and def.icon or "purifier")
     fac_.title:SetText(def and def.name or "设施")
+    fac_.mainBtn:SetDisabled(false)
+    fac_.subBtn:SetDisabled(false)
     fac_.subBtn:SetVisible(false)
     fac_.adBtn:SetVisible(false)
     if fac_.pickBox then fac_.pickBox:SetVisible(false) end
@@ -944,7 +1023,19 @@ local function RefreshFacilityPopup()
         fac_.demBtn:SetText("拆除")
     end
 
-    if f.id == "planter" or f.id == "greenhouse" then
+    local facCount = 0
+    for _ in pairs(State.data.raft.facilities) do facCount = facCount + 1 end
+    local canCycle = facCount > 1
+    if fac_.prevBtn then fac_.prevBtn:SetVisible(canCycle) end
+    if fac_.nextBtn then fac_.nextBtn:SetVisible(canCycle) end
+
+    local hasPick = false
+
+    if f.damaged then
+        fac_.status:SetText(string.format("设施受损 · 修复需 木材%d/1", State.Count("wood")))
+        fac_.mainBtn:SetText("修复")
+        fac_.mainBtn:SetDisabled(State.Count("wood") < 1, "木材不足(0/1)")
+    elseif f.id == "planter" or f.id == "greenhouse" then
         if not f.crop then
             local sel = fac_.selSeed
             if not sel or State.Count(sel) <= 0 then
@@ -959,12 +1050,15 @@ local function RefreshFacilityPopup()
             local cDef = Config.Crops[fac_.selSeed]
             local reqLv = (cDef and cDef.level) or 1
             local cnt = State.Count(fac_.selSeed)
-            local can = cnt > 0 and reqLv <= (State.data.level or 1)
+            local sReason = (reqLv > (State.data.level or 1) and ("需角色达到 Lv." .. reqLv))
+                or (cnt <= 0 and string.format("缺少%s种子(0/1)", SHORT_SEED_NAME[fac_.selSeed] or ""))
+                or nil
             fac_.status:SetText(string.format("已选：%s×%d (Lv.%d)", SHORT_SEED_NAME[fac_.selSeed] or "作物", cnt, reqLv))
             fac_.mainBtn:SetText("播种")
-            fac_.mainBtn:SetDisabled(not can)
+            fac_.mainBtn:SetDisabled(sReason ~= nil, sReason)
             if fac_.pickBox then
                 fac_.pickBox:SetVisible(true)
+                hasPick = true
                 for i, btn in ipairs(fac_.pickBtns) do
                     local sid = SEED_PICK_LIST[i]
                     if sid then
@@ -990,7 +1084,7 @@ local function RefreshFacilityPopup()
             else
                 fac_.status:SetText(string.format("%s 生长中 %d%%%s", cname, math.floor(p * 100), f.watered and "" or " (需浇水)"))
                 fac_.mainBtn:SetText(f.watered and "等待中" or "浇水")
-                fac_.mainBtn:SetDisabled(f.watered)
+                fac_.mainBtn:SetDisabled(f.watered, "作物生长中，稍候或催熟")
                 fac_.adBtn:SetVisible(true)
             end
         end
@@ -1003,13 +1097,19 @@ local function RefreshFacilityPopup()
         local k = math.floor(math.min(1, (f.timer or 0) / math.max(1, f.duration or 1)) * 100)
         fac_.status:SetText(string.format("运转中…… %d%%", k))
         fac_.mainBtn:SetText("加工中")
-        fac_.mainBtn:SetDisabled(true)
+        fac_.mainBtn:SetDisabled(true, "设施运转中，请稍候")
     elseif f.id == "purifier" then
-        fac_.status:SetText("需 海水杯×1 + 木材×1")
+        local sw, wd, ec = State.Count("cup_seawater"), State.Count("wood"), State.Count("cup_empty")
+        fac_.status:SetText(string.format("海水杯%d/1 · 木材%d/1 · 空杯%d", sw, wd, ec))
+        local dReason = (sw <= 0 and wd <= 0) and "需先舀水并收集木材(0/1)"
+            or (sw <= 0 and "先点舀水获得海水杯(0/1)")
+            or (wd <= 0 and "木材不足(0/1)")
+            or nil
         fac_.mainBtn:SetText("蒸馏")
-        fac_.mainBtn:SetDisabled(State.Count("cup_seawater") <= 0 or State.Count("wood") <= 0)
+        fac_.mainBtn:SetDisabled(dReason ~= nil, dReason)
         fac_.subBtn:SetVisible(true)
         fac_.subBtn:SetText("舀水")
+        fac_.subBtn:SetDisabled(ec <= 0, "缺空水杯(0/1)，请在建造制作")
     elseif f.id == "grill" then
         local sel = fac_.selGrill
         if not sel or State.Count(sel) <= 0 then
@@ -1018,12 +1118,13 @@ local function RefreshFacilityPopup()
             end
             fac_.selGrill = sel or "fish_sardine"
         end
-        local nm = (Config.Items[fac_.selGrill] and Config.Items[fac_.selGrill].name) or "生鱼"
-        fac_.status:SetText(string.format("选材：%s×%d + 木×1", nm, State.Count(fac_.selGrill)))
+        local gCost = { { fac_.selGrill, 1 }, { "wood", 1 } }
+        fac_.status:SetText("烤制需 " .. toast_.formatCostHave(gCost))
         fac_.mainBtn:SetText("烤制")
-        fac_.mainBtn:SetDisabled(State.Count("wood") <= 0 or State.Count(fac_.selGrill) <= 0)
+        fac_.mainBtn:SetDisabled(not State.HasCost(gCost), toast_.missingCost(gCost))
         if fac_.pickBox then
             fac_.pickBox:SetVisible(true)
+            hasPick = true
             for i, btn in ipairs(fac_.pickBtns) do
                 local gid = GRILL_PICK_LIST[i]
                 if gid then
@@ -1041,11 +1142,15 @@ local function RefreshFacilityPopup()
         if not fac_.selRecipe or fac_.selRecipe < 1 or fac_.selRecipe > #list then fac_.selRecipe = 1 end
         local rec = list[fac_.selRecipe]
         local rItem = rec and Config.Items[rec.out]
-        fac_.status:SetText(rec and (((rItem and rItem.name or rec.label) .. "：") .. FormatCostShort(rec.cost)) or "选择菜谱下锅")
+        fac_.status:SetText(rec and (((rItem and rItem.name or rec.label) .. "：") .. toast_.formatCostHave(rec.cost)) or "选择菜谱下锅")
         fac_.mainBtn:SetText("下锅")
-        fac_.mainBtn:SetDisabled(not (rec and State.HasCost(rec.cost)))
+        local stReason = (not rec and "请先选择菜谱")
+            or ((not State.HasCost(rec.cost)) and toast_.missingCost(rec.cost))
+            or nil
+        fac_.mainBtn:SetDisabled(stReason ~= nil, stReason)
         if fac_.pickBox then
             fac_.pickBox:SetVisible(true)
+            hasPick = true
             local shortNames = { "鱼汤", "炖菜", "红蟹", "凉茶", "烤排", "雪蟹", "龙涎", "冷饮" }
             for i, btn in ipairs(fac_.pickBtns) do
                 local r = list[i]
@@ -1059,20 +1164,24 @@ local function RefreshFacilityPopup()
             end
         end
     elseif f.id == "smelter" then
-        fac_.status:SetText("废料×3 炼金属，或沙×4 炼玻璃")
+        local mCost = { { "scrap", 3 }, { "wood", 1 } }
+        local glCost = { { "sand", 4 }, { "wood", 1 } }
+        fac_.status:SetText(string.format("废料%d/3 · 沙%d/4 · 木材%d/1", State.Count("scrap"), State.Count("sand"), State.Count("wood")))
         fac_.mainBtn:SetText("炼金属")
-        fac_.mainBtn:SetDisabled(State.Count("scrap") < 3 or State.Count("wood") < 1)
+        fac_.mainBtn:SetDisabled(not State.HasCost(mCost), toast_.missingCost(mCost))
         fac_.subBtn:SetVisible(true)
         fac_.subBtn:SetText("炼玻璃")
+        fac_.subBtn:SetDisabled(not State.HasCost(glCost), toast_.missingCost(glCost))
     elseif f.id == "loom" then
-        fac_.status:SetText("棕榈叶×4 编织布料×1")
+        local lCost = { { "leaf", 4 } }
+        fac_.status:SetText("织布需 " .. toast_.formatCostHave(lCost))
         fac_.mainBtn:SetText("编织")
-        fac_.mainBtn:SetDisabled(State.Count("leaf") < 4)
+        fac_.mainBtn:SetDisabled(not State.HasCost(lCost), toast_.missingCost(lCost))
     elseif f.id == "bed" then
         fac_.status:SetText("夜晚休息可跳过黑夜并回满体力")
         fac_.mainBtn:SetText("睡觉")
         local ph = DayNight.GetPhase()
-        fac_.mainBtn:SetDisabled(ph ~= "night" and ph ~= "dusk")
+        fac_.mainBtn:SetDisabled(ph ~= "night" and ph ~= "dusk", "傍晚或夜晚才可入睡")
     elseif f.id == "anchor" then
         local on = State.data.raft.anchored
         fac_.status:SetText(on and "船锚已放下，木筏稳固停泊" or "船锚已收起，可自由航行")
@@ -1084,16 +1193,20 @@ local function RefreshFacilityPopup()
         if lv >= 3 or not cost then
             fac_.status:SetText("工作台 Lv.3 已达最高级")
             fac_.mainBtn:SetText("已满级")
-            fac_.mainBtn:SetDisabled(true)
+            fac_.mainBtn:SetDisabled(true, "工作台已达最高级")
         else
-            fac_.status:SetText(string.format("Lv.%d 升阶需: %s", lv, FormatCostShort(cost)))
+            fac_.status:SetText(string.format("Lv.%d升阶：%s", lv, toast_.formatCostHave(cost)))
             fac_.mainBtn:SetText("升级")
-            fac_.mainBtn:SetDisabled(not State.HasCost(cost))
+            fac_.mainBtn:SetDisabled(not State.HasCost(cost), toast_.missingCost(cost))
         end
     else
         fac_.status:SetText(def and def.desc or "运行正常")
         fac_.mainBtn:SetText("关闭")
         fac_.mainBtn:SetDisabled(false)
+    end
+
+    if popups_.facility and popups_.facility.card then
+        popups_.facility.card:SetStyle({ height = hasPick and 270 or 200 })
     end
 end
 
@@ -1122,23 +1235,30 @@ local function CycleFacility(delta)
 end
 
 local function BuildFacilityPopup()
-    fac_.icon = Widgets.Icon({ kind = "purifier", size = 84 })
-    local prevFacBtn = UIKit.Button({ text = "<", width = 38, height = 34, variant = "wood", onClick = function() Audio.Play("click"); CycleFacility(-1) end })
-    local nextFacBtn = UIKit.Button({ text = ">", width = 38, height = 34, variant = "wood", onClick = function() Audio.Play("click"); CycleFacility(1) end })
-    local stage = UI.Panel({
-        width = "100%", height = 96, flexShrink = 0,
-        flexDirection = "row", alignItems = "center", justifyContent = "space-between",
-        children = {
-            prevFacBtn,
-            UI.Panel({
-                width = 100, height = 96, alignItems = "center", justifyContent = "center",
-                children = { UIKit.GlowStage({ position = "absolute", width = 100, height = 96 }), fac_.icon },
-            }),
-            nextFacBtn,
-        },
+    fac_.icon = Widgets.Icon({ kind = "purifier", size = 50 })
+    fac_.prevBtn = UIKit.Button({ text = "<", width = 28, height = 26, fontSize = 13, paddingHorizontal = 2, variant = "wood", onClick = function() Audio.Play("click"); CycleFacility(-1) end })
+    fac_.nextBtn = UIKit.Button({ text = ">", width = 28, height = 26, fontSize = 13, paddingHorizontal = 2, variant = "wood", onClick = function() Audio.Play("click"); CycleFacility(1) end })
+    local iconStage = UI.Panel({
+        width = 58, height = 58, flexShrink = 0, alignItems = "center", justifyContent = "center",
+        children = { UIKit.GlowStage({ position = "absolute", width = 58, height = 58 }), fac_.icon },
     })
-    fac_.title = Text("设施", 16, UC.ink, true, false, { width = "100%", height = 24, textAlign = "center", overflow = "hidden" })
-    fac_.status = Text("", 13, UC.inkDim, false, false, { width = "100%", minHeight = 32, whiteSpace = "normal", lineHeight = 1.2, textAlign = "center" })
+    fac_.title = Text("设施", 16, UC.ink, true, false, { flexGrow = 1, flexBasis = 0, minWidth = 0, height = 24, textAlign = "left", overflow = "hidden" })
+    local titleRow = UI.Panel({
+        width = "100%", height = 26, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 4,
+        children = { fac_.title, fac_.prevBtn, fac_.nextBtn },
+    })
+    fac_.status = Text("", 12, UC.inkDim, false, false, { width = "100%", minHeight = 32, whiteSpace = "normal", lineHeight = 1.25, textAlign = "left" })
+    local infoCol = UI.Panel({
+        flexGrow = 1, flexBasis = 0, minWidth = 0,
+        flexDirection = "column", justifyContent = "center", gap = 2,
+        children = { titleRow, fac_.status },
+    })
+    local heroRow = UI.Panel({
+        width = "100%", height = 66, flexShrink = 0,
+        flexDirection = "row", alignItems = "center", gap = 8,
+        children = { iconStage, infoCol },
+    })
 
     fac_.subBtn = UIKit.Button({
         text = "舀水", variant = "wood", flexGrow = 1, flexBasis = 0, height = 38,
@@ -1146,9 +1266,9 @@ local function BuildFacilityPopup()
             local f = activeFac_
             if not f then return end
             if f.id == "purifier" then
-                if Facilities.ScoopSeawater() then Audio.Play("splash"); Toast("已舀海水", "success") else Toast("需要空水杯") end
+                if Facilities.ScoopSeawater() then Audio.Play("splash"); Toast("已舀海水", "success") else Toast("缺空水杯(0/1)", "warning") end
             elseif f.id == "smelter" then
-                if Facilities.StartSmelter(f, "glass") then Audio.Play("build"); Toast("开始烧制玻璃", "success") else Toast(TX.lack, "warning") end
+                if Facilities.StartSmelter(f, "glass") then Audio.Play("build"); Toast("开始烧制玻璃", "success") else Toast(toast_.missingCost({ { "sand", 4 }, { "wood", 1 } }), "warning") end
             end
             RefreshFacilityPopup()
         end,
@@ -1160,7 +1280,7 @@ local function BuildFacilityPopup()
         onClick = function()
             local f = activeFac_
             if not f or AdService.inFlight then return end
-            fac_.adBtn:SetDisabled(true)
+            fac_.adBtn:SetDisabled(true, "视频加载中，请稍候")
             fac_.adBtn:SetText(TX.adLoading)
             AdService.ShowRewarded({
                 placement = "ripenCrop",
@@ -1187,6 +1307,15 @@ local function BuildFacilityPopup()
         onClick = function()
             local f = activeFac_
             if not f then ClosePopup(); return end
+            if f.damaged then
+                if Build.RepairFacility(f) then
+                    Audio.Play("build"); Toast("设施已修复", "success")
+                else
+                    Toast("木材不足(0/1)", "warning")
+                end
+                RefreshFacilityPopup()
+                return
+            end
             if f.id == "planter" or f.id == "greenhouse" then
                 if not f.crop then
                     local seed = fac_.selSeed or "seed_potato"
@@ -1260,7 +1389,7 @@ local function BuildFacilityPopup()
         if i <= 4 then rowA[#rowA + 1] = btn else rowB[#rowB + 1] = btn end
     end
     fac_.pickBox = UI.Panel({
-        width = "100%", height = 66, flexShrink = 0, visible = false,
+        width = "100%", height = 64, flexShrink = 0, visible = false,
         flexDirection = "column", gap = 4,
         children = {
             UI.Panel({ width = "100%", height = 30, flexDirection = "row", gap = 4, children = rowA }),
@@ -1269,7 +1398,7 @@ local function BuildFacilityPopup()
     })
 
     local demBtn = UIKit.Button({
-        text = "拆除", variant = "red", width = 72, height = 38, fontSize = 13,
+        text = "拆除", variant = "red", width = 66, height = 38, fontSize = 13,
         onClick = function()
             local f = activeFac_
             if not f then return end
@@ -1289,14 +1418,20 @@ local function BuildFacilityPopup()
     fac_.demBtn = demBtn
 
     local btnRow = UI.Panel({
-        width = "100%", height = 40, flexShrink = 0,
+        width = "100%", height = 38, flexShrink = 0,
         flexDirection = "row", gap = 8,
         children = { demBtn, fac_.subBtn, fac_.adBtn, fac_.mainBtn },
     })
 
-    MakePopup("facility", "设施操作", { stage, fac_.title, fac_.status, fac_.pickBox, UIKit.Divider(), btnRow }, {
-        height = 398,
+    MakePopup("facility", "设施操作", { heroRow, fac_.pickBox, UIKit.Divider(), btnRow }, {
+        height = 200,
         gap = 6,
+        paddingHorizontal = 14,
+        paddingTop = 14,
+        paddingBottom = 16,
+        justifyContent = "flex-end",
+        overlayPaddingBottom = 18,
+        overlayColor = { 8, 24, 42, 68 },
         onOpen = function() fac_.demConfirm = false; RefreshFacilityPopup() end,
         onClose = function() AdService.CancelActive("popup_close") end,
     })
@@ -1551,12 +1686,12 @@ local function RefreshJournal()
                     row.title:SetText(nxt.label)
                     row.sub:SetText(string.format("%d/%d · 奖%d金", math.min(cur, nxt.target), nxt.target, nxt.coin))
                     row.btn:SetText(canClaim and "领取" or "进行中")
-                    row.btn:SetDisabled(not canClaim)
+                    row.btn:SetDisabled(not canClaim, string.format("进度未达标(%d/%d)", math.min(cur, nxt.target), nxt.target))
                 else
                     row.title:SetText(m.title .. " · 已达成")
                     row.sub:SetText(string.format("完成 %d/%d 阶", claimed, #m.tiers))
                     row.btn:SetText("已满阶")
-                    row.btn:SetDisabled(true)
+                    row.btn:SetDisabled(true, "该里程碑已全部领完")
                 end
             end
         end
@@ -1575,7 +1710,7 @@ local function RefreshJournal()
         end
         if jrn_.warpBtn then
             local canWarp = (litN > 0)
-            jrn_.warpBtn:SetDisabled(not canWarp)
+            jrn_.warpBtn:SetDisabled(not canWarp, "需先点亮至少1座灯塔")
             jrn_.warpBtn:SetText(canWarp and "跃迁" or "未亮")
         end
     elseif isCodex then
@@ -1637,7 +1772,8 @@ local function RefreshJournal()
                 row.title:SetText(table.concat(reqParts, " · "))
                 row.reward:SetText("报酬 " .. tpl.coin .. "金 +" .. tpl.xp .. "经验")
                 row.btn:SetText(s.done and "已完成" or "交付")
-                row.btn:SetDisabled(s.done or not State.HasCost(tpl.req))
+                local oReason = s.done and "该订单已完成" or ((not State.HasCost(tpl.req)) and toast_.missingCost(tpl.req)) or nil
+                row.btn:SetDisabled(oReason ~= nil, oReason)
             end
         end
     end
@@ -1938,7 +2074,10 @@ local function RefreshMerchant()
         shop_.dDesc:SetText((shop_.tab == 1 and "售价 " or "回收 ") .. cur.price .. " 金币")
         shop_.actBtn:SetVisible(true)
         shop_.actBtn:SetText(shop_.tab == 1 and "购买" or "卖1个")
-        shop_.actBtn:SetDisabled(cur.sold == true or (shop_.tab == 1 and State.Count("coin") < cur.price))
+        local mReason = (cur.sold == true and "该商品已售罄")
+            or ((shop_.tab == 1 and State.Count("coin") < cur.price) and string.format("金币不足(%d/%d)", State.Count("coin"), cur.price))
+            or nil
+        shop_.actBtn:SetDisabled(mReason ~= nil, mReason)
         if shop_.sellAllBtn then
             shop_.sellAllBtn:SetVisible(shop_.tab == 2 and (cur.n or 0) > 1)
             shop_.sellAllBtn:SetText((shop_.sellConfirmId == cur.id) and "确认全" or "全卖")
@@ -2011,7 +2150,7 @@ local function BuildMerchant()
         text = "刷新货架", variant = "wood", width = 96, height = 36, fontSize = 13, paddingHorizontal = 6,
         onClick = function()
             if AdService.inFlight then return end
-            shop_.refBtn:SetDisabled(true)
+            shop_.refBtn:SetDisabled(true, "视频加载中，请稍候")
             shop_.refBtn:SetText(TX.adLoading)
             AdService.ShowRewarded({
                 placement = "refreshShop",
@@ -2144,7 +2283,7 @@ local function BuildSettings()
     local saveBtn = UIKit.Button({
         text = "保存", variant = "wood", flexGrow = 1, flexBasis = 0, height = 36, fontSize = 14,
         onClick = function(w)
-            w:SetDisabled(true)
+            w:SetDisabled(true, "正在保存存档，请稍候")
             Save.ManualSave(function(okL)
                 w:SetDisabled(false)
                 Toast(okL and TX.saveOk or TX.saveFail, okL and "success" or "warning")
@@ -2374,7 +2513,7 @@ local function BuildDeath()
         text = adIdle, variant = "gold", flexGrow = 1, flexBasis = 0, height = 40,
         onClick = function()
             if AdService.inFlight then return end
-            adBtn:SetDisabled(true)
+            adBtn:SetDisabled(true, "视频加载中，请稍候")
             adBtn:SetText(TX.adLoading)
             AdService.ShowRewarded({
                 placement = "revive",
@@ -2801,22 +2940,25 @@ local function BuildTopLeft()
         width = U.avatar, height = U.avatar, flexDirection = "column", pointerEvents = "none",
         children = { avatarRing, lvBadge },
     })
-    local function StatRow(key, kind, c1, c2)
-        local bar = Widgets.StatBar({ color = c1, color2 = c2, initial = 1 })
+    local function StatRow(key, kind, c1, c2, warnT, critT)
+        local bar = Widgets.StatBar({ width = 44, height = 10, color = c1, color2 = c2, initial = 1, warnThresh = warnT, critThresh = critT })
+        local valLbl = Text("100", 11, UC.text, true, true, { width = 32, height = 17, textAlign = "right", overflow = "hidden" })
         bars_[key] = bar
+        bars_[key .. "Lbl"] = valLbl
+        bars_[key .. "Last"] = "100"
         return UI.Panel({
-            flexDirection = "row", alignItems = "center", gap = 5, pointerEvents = "none",
-            children = { Widgets.Icon({ kind = kind, size = 14 }), bar },
+            height = 17, flexDirection = "row", alignItems = "center", gap = 3, pointerEvents = "none",
+            children = { Widgets.Icon({ kind = kind, size = 14 }), bar, valLbl },
         })
     end
     local plate = UI.Panel({
-        paddingVertical = 6, paddingLeft = 8, paddingRight = 8, pointerEvents = "none",
-        flexDirection = "column", gap = 4,
+        paddingVertical = 4, paddingLeft = 6, paddingRight = 6, pointerEvents = "none",
+        flexDirection = "column", gap = 1,
         children = {
             UIKit.NineSlice({ preset = "hud_pill" }),
-            StatRow("hp", "heart", UC.hp, UC.hp2),
-            StatRow("water", "drop", UC.water, UC.water2),
-            StatRow("food", "food", UC.food, UC.food2),
+            StatRow("hp", "heart", UC.hp, UC.hp2, 0.50, 0.30),
+            StatRow("water", "drop", UC.water, UC.water2, 0.35, 0.25),
+            StatRow("food", "food", UC.food, UC.food2, 0.35, 0.25),
         },
     })
     local vitalsRow = UI.Panel({
@@ -2826,16 +2968,17 @@ local function BuildTopLeft()
 
     statusChipIcon_ = Widgets.Icon({ kind = "compass", size = 14 })
     statusChipLbl_ = Text("24°C · 状态平稳", 11, UC.text, true, true, { height = 18, overflow = "hidden" })
+    toast_.statusBarBg = UIKit.NineSlice({ preset = "hud_pill" })
     statusBarPanel_ = UI.Panel({
-        height = 24, paddingHorizontal = 12, alignSelf = "flex-start",
-        flexDirection = "row", alignItems = "center", gap = 5,
+        height = 24, paddingHorizontal = 10, alignSelf = "flex-start",
+        flexDirection = "row", alignItems = "center", gap = 4,
         onClick = function(_, e)
             if e and e.StopPropagation then e:StopPropagation() end
             Audio.Play("click")
             Hud.OpenStatusGuide()
         end,
         children = {
-            UIKit.NineSlice({ preset = "hud_pill" }),
+            toast_.statusBarBg,
             statusChipIcon_,
             statusChipLbl_,
         },
@@ -2939,8 +3082,8 @@ local STATUS_BADGE_META = {
     sick    = { icon = "status_sick", label = "生病", color = { 132, 178, 56 }, urgent = true },
     thirsty = { icon = "drop",        label = "脱水", color = { 46, 150, 224 }, urgent = true },
     hungry  = { icon = "food",        label = "挨饿", color = { 226, 138, 38 }, urgent = true },
-    hot     = { icon = "status_hot",  label = "过热", color = { 224, 88, 42 },  urgent = false },
-    cold    = { icon = "status_cold", label = "过冷", color = { 78, 176, 222 }, urgent = false },
+    hot     = { icon = "status_hot",  label = "过热", color = { 224, 88, 42 },  urgent = true },
+    cold    = { icon = "status_cold", label = "过冷", color = { 78, 176, 222 }, urgent = true },
     wet     = { icon = "status_wet",  label = "潮湿", color = { 64, 124, 198 }, urgent = false },
 }
 
@@ -3484,6 +3627,9 @@ local function Subscribe()
         Toast(msg, "warning")
     end)
     State.On("firstStatus", function(kind)
+        if toast_.alert and toast_.alert.cd and kind then
+            toast_.alert.cd[kind] = math.max(toast_.alert.cd[kind] or 0, clock_ + 45)
+        end
         local g = Config.StatusGuides and Config.StatusGuides[kind]
         if g then
             local short = g.title:gsub("（.*）", "")
@@ -3501,6 +3647,8 @@ local function Subscribe()
         if fishUI_.bar then fishUI_.bar:Hide() end
         if diveBar_ then diveBar_:Hide() end
         lastStatusSig_ = ""
+        lastStatusChip_ = ""
+        toast_.resetAlerts()
         RefreshQuest()
         RefreshDeckSwitcher()
         if not State.playing and title_ then
@@ -3849,10 +3997,32 @@ function Hud.Update(dt)
     HandleKeys()
     local d = State.data
     local mx = Config.Survival.max
+    local eff = State.GetEffects()
+    local reasons = State.GetDrainReasons(eff)
+    local hpInt = math.floor((d.hp or 0) + 0.5)
+    local wtInt = math.floor((d.water or 0) + 0.5)
+    local fdInt = math.floor((d.food or 0) + 0.5)
     bars_.hp:SetValue(d.hp / mx)
+    bars_.hp:SetDraining(eff.draining)
     bars_.water:SetValue(d.water / mx)
     bars_.food:SetValue(d.food / mx)
-    for _, b in pairs(bars_) do b:Step(dt) end
+    bars_.hp:Step(dt); bars_.water:Step(dt); bars_.food:Step(dt)
+    for _, kv in ipairs({
+        { "hp", hpInt, 50, 30 },
+        { "water", wtInt, 35, 25 },
+        { "food", fdInt, 35, 25 },
+    }) do
+        local lbl = bars_[kv[1] .. "Lbl"]
+        if lbl then
+            local s = tostring(kv[2])
+            if s ~= bars_[kv[1] .. "Last"] then
+                bars_[kv[1] .. "Last"] = s
+                lbl:SetText(s)
+            end
+            local col = (kv[2] <= kv[4]) and UC.badBright or ((kv[2] <= kv[3]) and UC.gold or UC.text)
+            lbl:SetFontColor(col)
+        end
+    end
     for _, tgl in pairs(set_.toggles or {}) do tgl:Step(dt) end
     joy_:Step(dt)
     btnMain_:Step(dt)
@@ -3863,8 +4033,64 @@ function Hud.Update(dt)
     if btnGear_ then btnGear_:Step(dt) end
     if btnMap_ then btnMap_:Step(dt) end
     if titleGearBtn_ then titleGearBtn_:Step(dt) end
+    if fx_ and fx_.SetDanger then
+        if titleOpen_ or d.dead or openPopup_ == popups_.dead then
+            fx_:SetDanger(0, "hp")
+        elseif d.hp <= 30 then
+            fx_:SetDanger(1.0, "hp")
+        elseif d.hp <= 50 then
+            local dk = eff.draining and "hp" or (eff.hot and "hot" or (eff.cold and "cold" or (eff.sick and "sick" or "hp")))
+            fx_:SetDanger(0.55, dk)
+        elseif eff.draining then
+            local dk = eff.hot and "hot" or (eff.cold and "cold" or (eff.sick and "sick" or "hp"))
+            fx_:SetDanger(0.42, dk)
+        elseif eff.thirsty or eff.hungry then
+            fx_:SetDanger(0.28, "hp")
+        else
+            fx_:SetDanger(0, "hp")
+        end
+    end
     fx_:Step(dt)
     if cardReveal_ then cardReveal_:Update(dt) end
+
+    -- 主动式分阶段危急状态提醒（30% 危急 / 50% 过半 / 扣血前兆每次触发均带冷却横幅 + 音效）
+    if (not titleOpen_) and (not d.dead) and openPopup_ ~= popups_.dead then
+        local al = toast_.alert
+        local cause1 = reasons[1]
+        if d.hp <= 30 then
+            if al.prevHp > 30 then al.cd.hp30 = 0 end
+            local msg30 = cause1
+                and string.format("生命危急(%d%%)！%s扣血·点状态栏", hpInt, cause1)
+                or string.format("生命危急(%d%%)！快补水进食", hpInt)
+            toast_.fireAlert("hp30", msg30, 22, "hit", 1.0)
+            if eff.draining and (not Hud.IsBlocking()) and clock_ >= (al.hbAt or 0) then
+                al.hbAt = clock_ + 5.0
+                Audio.Play("deny", 0.35)
+            end
+        elseif d.hp <= 50 then
+            if al.prevHp > 50 then al.cd.hp50 = 0 end
+            if al.prevHp > 50 or eff.draining then
+                local msg50 = cause1
+                    and string.format("体力过半(%d%%)！%s扣血·速处理", hpInt, cause1)
+                    or string.format("体力降至%d%%！注意及时补给", hpInt)
+                toast_.fireAlert("hp50", msg50, 45, "deny", 0.65)
+            end
+        end
+        for _, cond in ipairs({
+            { "thirsty", eff.thirsty, "严重口渴！即将扣血，速喝淡水" },
+            { "hungry",  eff.hungry,  "严重饥饿！即将扣血，速吃食物" },
+            { "hot",     eff.hot,     "体温过热扣血中！喝凉茶或造遮阳伞" },
+            { "cold",    eff.cold,    "体温过冷扣血中！靠火堆或穿棉衣" },
+            { "sick",    eff.sick,    "肠胃不适扣血中！喝热汤/凉茶解毒" },
+        }) do
+            local k, on, msg = cond[1], cond[2] == true, cond[3]
+            if on and not al.prev[k] then
+                toast_.fireAlert(k, msg, 45, "deny", 0.35)
+            end
+            al.prev[k] = on
+        end
+        al.prevHp = d.hp
+    end
 
     -- 自研暖木横幅动画（滑入/停留/淡出，避开右上资源条、多状态徽标与弹窗）
     if toast_.wrap and toast_.wrap:IsVisible() then
@@ -3892,17 +4118,27 @@ function Hud.Update(dt)
     end
 
     if statusChipLbl_ and statusChipIcon_ then
-        local eff = State.GetEffects()
         local tVal = math.floor((d.temp or 24) + 0.5)
-        local cIcon, cDesc = "compass", "状态平稳"
-        if eff.lowHp then cIcon, cDesc = "heart", "体力危急"
-        elseif eff.sick then cIcon, cDesc = "status_sick", "反胃不适"
-        elseif eff.hot then cIcon, cDesc = "status_hot", "偏热防暑"
-        elseif eff.cold then cIcon, cDesc = "status_cold", "寒冷穿衣"
-        elseif eff.soaked then cIcon, cDesc = "status_wet", "潮湿烤火"
-        elseif eff.thirsty then cIcon, cDesc = "drop", "口渴补水"
-        elseif eff.hungry then cIcon, cDesc = "food", "饥饿进食" end
-        local chipKey = string.format("%d°C · %s", tVal, cDesc)
+        local cIcon, chipKey = "compass", string.format("%d°C · 状态平稳", tVal)
+        local urgentPill = eff.lowHp or eff.draining or eff.thirsty or eff.hungry or eff.sick
+        if eff.lowHp then
+            cIcon = "heart"
+            chipKey = string.format("危急%d%%·%s", hpInt, (#reasons > 0) and (reasons[1] .. "扣血") or "速补给")
+        elseif eff.draining then
+            cIcon = (eff.sick and "status_sick") or (eff.hot and "status_hot") or (eff.cold and "status_cold") or "heart"
+            chipKey = string.format("扣血%d%%·%s", hpInt, reasons[1] or "异常")
+        elseif eff.thirsty then
+            cIcon, chipKey = "drop", string.format("%d°C · 口渴补水", tVal)
+        elseif eff.hungry then
+            cIcon, chipKey = "food", string.format("%d°C · 饥饿进食", tVal)
+        elseif eff.soaked then
+            cIcon, chipKey = "status_wet", string.format("%d°C · 潮湿烤火", tVal)
+        end
+        local wantPreset = urgentPill and "btn_red" or "hud_pill"
+        if toast_.statusBarBg and wantPreset ~= toast_.alert.lastPreset then
+            toast_.alert.lastPreset = wantPreset
+            toast_.statusBarBg:SetPreset(wantPreset)
+        end
         if chipKey ~= lastStatusChip_ then
             lastStatusChip_ = chipKey
             statusChipIcon_:SetKind(cIcon)

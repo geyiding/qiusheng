@@ -298,6 +298,32 @@ class PILNvgRenderer:
                 a = self.fill_paint["args"]
                 bx, by, bw, bh, br, feather = a[0], a[1], a[2], a[3], a[4], a[5]
                 c_in = parse_color(a[6])
+                c_out = parse_color(a[7])
+                if c_out[3] > 2 and c_in[3] <= 2:
+                    # Outer feathered vignette (e.g. low-HP screen danger halo)
+                    for skind, data, _ in shapes:
+                        if skind == "rect":
+                            rx, ry, rw, rh, _ = data
+                            band = max(4.0, feather * 0.55)
+                            steps = 10
+                            sw_px = max(1, int(round((band / steps) * self.s * 1.45)))
+                            for i in range(steps):
+                                t = i / max(1, steps - 1)
+                                inset_i = t * band
+                                a_i = int(c_out[3] * self.alpha * ((1.0 - t) ** 1.75) * 0.78)
+                                if a_i <= 1:
+                                    continue
+                                col = (c_out[0], c_out[1], c_out[2], a_i)
+                                p0 = self.xform(rx + inset_i, ry + inset_i)
+                                p1 = self.xform(rx + rw - inset_i, ry + rh - inset_i)
+                                rr = max(0, int(round(max(0.0, br * (0.4 + 0.6 * t)) * self.s)))
+                                self.draw.rounded_rectangle(
+                                    [min(p0[0], p1[0]), min(p0[1], p1[1]), max(p0[0], p1[0]), max(p0[1], p1[1])],
+                                    radius=rr,
+                                    outline=col,
+                                    width=sw_px,
+                                )
+                    return
                 if c_in[3] > 2:
                     p0 = self.xform(bx - feather * 0.35, by - feather * 0.35)
                     p1 = self.xform(bx + bw + feather * 0.35, by + bh + feather * 0.35)
@@ -743,6 +769,9 @@ def bind_nvg(rt, r: PILNvgRenderer):
     def make_rad_grad(vg, cx, cy, r0, r1, c0, c1):
         return rt.table_from({"kind": "nvgRadialGradient", "args": rt.table_from([cx, cy, r0, r1, c0, c1])})
 
+    def make_box_grad(vg, x, y, w, h, r, f, c0, c1):
+        return rt.table_from({"kind": "nvgBoxGradient", "args": rt.table_from([x, y, w, h, r, f, c0, c1])})
+
     def to_py_paint(p):
         if p is None:
             return None
@@ -753,6 +782,7 @@ def bind_nvg(rt, r: PILNvgRenderer):
     g.nvgImagePattern = make_img_pat
     g.nvgLinearGradient = make_lin_grad
     g.nvgRadialGradient = make_rad_grad
+    g.nvgBoxGradient = make_box_grad
     g.nvgBeginPath = lambda vg: r.begin_path()
     g.nvgClosePath = lambda vg: r.close_path()
     g.nvgMoveTo = lambda vg, x, y: r.move_to(x, y)
@@ -1364,6 +1394,48 @@ def main():
     for w, h, fname in [(390, 844, "qa_stew_pot_390x844.png"), (360, 667, "qa_stew_pot_360x667.png")]:
         _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
         all_clips.extend(clips)
+
+    # 6b. Purifier Compact Bottom-Docked Popup + Disabled Button Warning Toast
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local UIStub = require('stubs/ui_stub')
+    local State = require('Game/State')
+    local World = require('Game/World')
+    local Build = require('Game/Build')
+    local Hud = require('Game/Hud')
+    local Config = require('Game/Config')
+    Stub.keysPress[KEY_ESCAPE] = true
+    HandleUpdate("Update", Stub.EventData(0.016))
+    State.data.blueprints["purifier"] = true
+    State.AddItem("wood", 10); State.AddItem("plastic", 10); State.AddItem("scrap", 10)
+    Build.Place("purifier", 1, 1, 0, 1)
+    local pf = Build.GetFacility(1, 1, 1)
+    State.data.inv["cup_seawater"] = 1
+    State.data.inv["wood"] = 0
+    State.data.inv["cup_empty"] = 0
+    Hud.RefreshAll()
+    if pf then
+        pf.state = "idle"; pf.damaged = false
+        local ux, uy = World.ToUI(World.raft.x + pf.gx * Config.Raft.gridSize, World.raft.y + pf.gy * Config.Raft.gridSize)
+        Hud.HandleWorldTap(ux, uy)
+        HandleUpdate("Update", Stub.EventData(0.016))
+        local distillBtn = UIStub.Find(function(w) return w.props.text == "蒸馏" end)
+        if distillBtn then UIStub.Click(distillBtn) end
+        for _ = 1, 5 do HandleUpdate("Update", Stub.EventData(0.05)) end
+    end
+    """)
+    for w, h, fname in [(390, 844, "qa_facility_purifier_390x844.png"), (360, 667, "qa_facility_purifier_360x667.png")]:
+        _, clips, _ = capture_shot(p1rt, P1Stub, p1root, w, h, fname)
+        all_clips.extend(clips)
+    p1rt.execute("""
+    local Stub = require('stubs/engine_stub')
+    local State = require('Game/State')
+    State.data.inv["wood"] = 20
+    State.data.inv["cup_empty"] = 2
+    for _ = 1, 45 do HandleUpdate("Update", Stub.EventData(0.05)) end
+    Stub.keysPress[KEY_ESCAPE] = true
+    HandleUpdate("Update", Stub.EventData(0.016))
+    """)
 
     # 7. Merchant Sell Pagination (>8 sellable items)
     p1rt.execute("""

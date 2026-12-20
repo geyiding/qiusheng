@@ -60,17 +60,29 @@ function WR.TriggerCatBubble(kind)
     WR.catBubble.untilT = (t_ or 0) + 4.0
 end
 
-local function DrawPixelBubble(vg, cx, y, kind)
-    local bw, bh = 22, 16
-    local bx, by = floor(cx - bw * 0.5), floor(y - bh)
+local function DrawPixelBubble(vg, cx, y, kind, urgent, nowT)
+    local bw, bh = urgent and 25 or 22, urgent and 18 or 16
+    local tt = nowT or 0
+    local bob = urgent and floor(sin(tt * 7.5) * 2.5 + 0.5) or 0
+    local bx, by = floor(cx - bw * 0.5), floor(y - bh + bob)
     nvgBeginPath(vg)
     nvgRoundedRect(vg, bx, by, bw, bh, 5)
-    nvgFillColor(vg, nvgRGBA(252, 242, 212, 238))
-    nvgFill(vg)
-    nvgStrokeColor(vg, nvgRGBA(94, 58, 34, 220))
-    nvgStrokeWidth(vg, 1.2)
-    nvgStroke(vg)
-    Icons.Draw(vg, kind, bx + 4, by + 2, 13, 13)
+    if urgent then
+        local ap = 0.5 + 0.5 * sin(tt * 9.0)
+        nvgFillColor(vg, nvgRGBA(255, 234, 232, 246))
+        nvgFill(vg)
+        nvgStrokeColor(vg, nvgRGBA(242, 46, 48, floor(185 + 70 * ap)))
+        nvgStrokeWidth(vg, 2.0)
+        nvgStroke(vg)
+        Icons.Draw(vg, kind, bx + floor((bw - 14) * 0.5), by + 2, 14, 14)
+    else
+        nvgFillColor(vg, nvgRGBA(252, 242, 212, 238))
+        nvgFill(vg)
+        nvgStrokeColor(vg, nvgRGBA(94, 58, 34, 220))
+        nvgStrokeWidth(vg, 1.2)
+        nvgStroke(vg)
+        Icons.Draw(vg, kind, bx + 4, by + 2, 13, 13)
+    end
 end
 
 function WR.SetTapPulse(gx, gy)
@@ -1268,19 +1280,37 @@ local function DrawHeroine(vg, cx, by, view, dir, pose)
         hx, hy = rx + 2, y0 + 21
     end
 
-    -- 角色冷热/不适/回血 Pixelfx 动画特效 + 像素气泡
+    -- 角色冷热/不适/回血 Pixelfx 动画特效 + 低血脚底红圈 + 优先告警气泡
     local eff = State.GetEffects()
+    if eff.lowHp then
+        local rp = 0.5 + 0.5 * sin(t_ * 8.0)
+        nvgBeginPath(vg)
+        nvgCircle(vg, cx, by - 1, 11)
+        nvgStrokeColor(vg, nvgRGBA(244, 48, 52, floor(110 + 110 * rp)))
+        nvgStrokeWidth(vg, 1.8)
+        nvgStroke(vg)
+    end
     if eff.hot then
         UIKit.DrawSpriteFrame(vg, "vfx_hot", t_, cx - 22, y0 - 4, 44, 48, 0.85)
-        DrawPixelBubble(vg, cx, y0 - 6, "status_hot")
     elseif eff.cold then
         UIKit.DrawSpriteFrame(vg, "vfx_cold", t_, cx - 22, y0 - 2, 44, 40, 0.85)
-        DrawPixelBubble(vg, cx, y0 - 6, "status_cold")
     elseif eff.sick then
         UIKit.DrawSpriteFrame(vg, "vfx_sick", t_, cx - 22, y0 - 2, 44, 40, 0.85)
-        DrawPixelBubble(vg, cx, y0 - 6, "status_sick")
+    end
+    if eff.lowHp then
+        DrawPixelBubble(vg, cx, y0 - 11, "heart", true, t_)
+    elseif eff.sick then
+        DrawPixelBubble(vg, cx, y0 - 11, "status_sick", true, t_)
+    elseif eff.thirsty then
+        DrawPixelBubble(vg, cx, y0 - 11, "drop", true, t_)
+    elseif eff.hungry then
+        DrawPixelBubble(vg, cx, y0 - 11, "food", true, t_)
+    elseif eff.hot then
+        DrawPixelBubble(vg, cx, y0 - 11, "status_hot", true, t_)
+    elseif eff.cold then
+        DrawPixelBubble(vg, cx, y0 - 11, "status_cold", true, t_)
     elseif eff.soaked then
-        DrawPixelBubble(vg, cx, y0 - 6, "status_wet")
+        DrawPixelBubble(vg, cx, y0 - 6, "status_wet", false, t_)
     end
     if (WR.healVfxUntil or 0) > t_ then
         local elapsed = 1.9 - (WR.healVfxUntil - t_)
