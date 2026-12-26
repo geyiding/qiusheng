@@ -141,6 +141,7 @@ function Shark.Update(dt, raftX, raftY)
         if Shark.biteTick >= 1.0 then
             Shark.biteTick = Shark.biteTick - 1.0
             local ok, res = Build.DamageTile(tile.gx, tile.gy, S.biteDmgPerSec)
+            if ok or res=="fenced" then State.Emit("sharkBite") end
             if not ok and res == "fenced" then
                 Shark.state = "flee"
                 Shark.timer = S.fleeDuration

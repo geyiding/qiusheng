@@ -2082,7 +2082,7 @@ local function BuildJournal()
             onClick = function()
                 local ok, coin = Island.CompleteOrder(i)
                 if ok then
-                    Audio.Play("quest")
+                    Audio.Play("order_done",.74)
                     Toast("交付成功 +" .. coin .. "金币", "success")
                 else
                     Toast(TX.lack, "warning")
@@ -3816,7 +3816,7 @@ local function Subscribe()
         local tier = Fishing.GetRarityTier(caught)
         WorldRender.SpawnFlyingFish(Fishing.bobberX, Fishing.bobberY, caught.id, tier)
         WorldRender.SpawnPillar(Fishing.bobberX, Fishing.bobberY, tier)
-        Audio.Play((tier >= 3 or relicId) and "bigwin" or "fish_jump")
+        Audio.Play((tier >= 4 or relicId) and "bigwin" or tier==3 and "rare" or "fish_jump",.7)
         if relicId then
             toast_.showRelicReveal(relicId, "海钓奇遇", isNewRelic)
         end
@@ -4081,6 +4081,12 @@ end
 -- ---------------------------------------------------------------------------
 function Hud.IsBlocking()
     return titleOpen_ or PalmUI.loading() or openPopup_ ~= nil or (cardReveal_ ~= nil and cardReveal_:Busy())
+end
+
+function Hud.AudioRoom()
+    if openPopup_ and (openPopup_==popups_.exhibit or openPopup_==popups_.vintage) then
+        return activeFac_ and activeFac_.id
+    end
 end
 
 function Hud._GetRoot()

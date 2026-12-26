@@ -27,13 +27,13 @@ function F.show(items,source,grade,showCard)
             if i~=best then note[#note+1]=Config.Items[v[1]].name.."×"..v[2] end
         end
         local def=Config.Items[top[1]]
-        Audio.Play("bigwin",.8)
+        Audio.Play("vault",.82)
         local polar=top[1]=="icebreaker_kit" and (source.box=="frozen" or source.name=="冰封科考箱")
         showCard({tier=4,stars=5,polar=polar,ribbon=polar and "获得装备" or source.name or "群岛秘藏",iconKind=def.icon,
             name=def.name.." ×"..top[2],note=table.concat(note,"   "),rgb={255,198,70}})
         return
     end
-    Audio.Play(grade==2 and "shell_pop" or "harvest",.72)
+    Audio.Play(grade==2 and "rare" or "collect",grade==2 and .67 or .46)
     local list=F.active
     if #list>=3 then table.remove(list,1) end
     list[#list+1]={x=source.x,y=source.y,age=0,items=items,grade=grade,duration=grade==2 and 1.65 or 1.18}

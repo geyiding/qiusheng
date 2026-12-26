@@ -225,7 +225,7 @@ function V.device(m,d,n,t)
         if V.target(m,d).id~=t.tag then return false,"先去"..V.target(m,d).name end
         d.relay=(d.relay or 0)+1
         if d.relay==3 then d.flame=nil; V.complete(m.id)
-        else d.flame=12; State.Emit("palmNotice","火把燃起！12秒内赶到下一站","build") end
+        else d.flame=12; State.Emit("palmNotice","火把燃起！12秒内赶到下一站","flame") end
     elseif m.id=="reef" then
         local low,sec=V.low(d,t.tag)
         if not low then return false,"涨潮中，"..sec.."秒后退潮" end

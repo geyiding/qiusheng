@@ -204,7 +204,7 @@ function G.build(make,label,open,toast,ink,current,switch)
     local function act(fn,sound)
         if G.clock<G.lock then return end
         local ok,msg=fn(G.f,selected())
-        if not ok then toast(msg,"warning");return end
+        if not ok then Audio.Play("deny",.6);toast(msg,"warning");return end
         G.lock=G.clock+.25
         Audio.Play(sound,.75)
         if not Save.SaveLocal() then toast("本地保存失败，请稍后手动保存","warning") else toast(msg,"success") end
@@ -224,12 +224,14 @@ function G.build(make,label,open,toast,ink,current,switch)
             end
             return
         elseif id=="hallFeed" then
-            if act(X.feed,"splash") then G.lure={x=180,y=G.view.h_*.48,at=G.clock,food=true} end
+            if act(X.feed,"feed") then G.lure={x=180,y=G.view.h_*.48,at=G.clock,food=true} end
             return
-        elseif id=="hallOpen" then act(X.open,"coin");return
+        elseif id=="hallOpen" then
+            local _,first=X.value(f)
+            act(X.open,first and "vault" or "coin");return
         elseif id=="hallSwitch" then switch(G.other);return
         elseif id=="hallTransfer" then
-            if act(X.transfer,"pickup") then
+            if act(X.transfer,f.id=="aquarium" and "splash" or "case") then
                 focus(X.index(f,selected()) or 1)
                 G.page=nil
             end
@@ -252,7 +254,11 @@ function G.build(make,label,open,toast,ink,current,switch)
         elseif id=="hallNext" or id=="hallPrev" then
             G.index=((floor((G.index-1)/5)+(id=="hallNext" and 1 or -1))%math.ceil(#list/5))*5+1
         end
-        Room.click()
+        if fish then Audio.Play("bubble",.38)
+        elseif id=="inspect" then Audio.Play("glass",.52)
+        elseif id=="catalog" or id=="hallNext" or id=="hallPrev" or id=="hallTheme" then Audio.Play("page",.55)
+        elseif id=="left" or id=="right" then Audio.Play("case",.42)
+        else Room.click() end
     end
     Room.attach(G,make,open,"exhibit",function()
         G.f=current()

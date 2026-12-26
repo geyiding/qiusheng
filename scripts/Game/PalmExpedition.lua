@@ -3,6 +3,9 @@ local State = require("Game/State")
 local Config = require("Game/Config")
 local DayNight = require("Game/DayNight")
 local Combat=require("Game/Combat")
+local Audio=require("Game/Audio")
+local surfaces={calm_lighthouse="wood",deep_bazaar="wood",kelp_mangrove="swamp",reef="swamp",
+    near_2="swamp",volcano_1="crunch",glacier_1="crunch",storm_1="crunch",cache="crunch"}
 local Arsenal=require("Game/Arsenal")
 local Wildlife=require("Game/Wildlife")
 local Events=require("Game/Encounters")
@@ -68,6 +71,7 @@ function E.enter(p,resume)
     E.bolt,E.nextBolt,E.slow=nil,nil,0
     E.player,E.crabs,E.time,E.swing,E.hurt,E.stride,E.moving=p,{},0,0,0,0,false
     E.goal,E.running,E.impact=nil,false,nil
+    E.footDistance=0
     V.elapsed=0
     Combat.enter(E)
     for i,a in ipairs(Map.crabs) do
@@ -159,6 +163,13 @@ function E.walk(p,dt,mx,my)
         for _=1,n do move(p,mx*speed,my*speed) end
     end
     local travel=sqrt((x-p.x)^2+(z-p.y)^2)
+    if travel>0 and E.combat.evade<=0 then
+        E.footDistance=(E.footDistance or 0)+travel
+        if E.footDistance>=2.12 then
+            E.footDistance=E.footDistance%2.12
+            Audio.Play(surfaces[Map.id] or "step",E.running and .23 or .15)
+        end
+    end
     E.stride=E.stride+travel*2.5
     E.moving=travel>.001
     local d=data()

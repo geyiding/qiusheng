@@ -74,6 +74,7 @@ local function damage(e,c,amount,crit,tint)
     if c.hp<=0 then kill(e,c) end
 end
 local colors={fire=0xff632b,shock=0xadefff,ice=0x58e3ff,drain=0x70ffad,poison=0x99ee42}
+local impacts={fire="flame",ice="frost",shock="spark",drain="drain",poison="venom"}
 local function onHit(e,c,a,mult)
     if c.dead then return end
     local w,skill=a.weapon,a.skill
@@ -90,7 +91,15 @@ local function onHit(e,c,a,mult)
         S.Emit("stats")
     end
     damage(e,c,power,crit,a.tint)
-    Audio.Play(crit and "forge" or "hit",crit and .85 or .55)
+    -- A volley shares a single attack record. Each knife strike has a
+    -- different flurry index, but a volley or sweep only lands once audibly.
+    local beat=a.flurryBeat or 1
+    if a.heardBeat~=beat then
+        a.heardBeat=beat
+        local element=impacts[a.ammo] or impacts[w.element] or impacts[a.rune]
+        Audio.Play(crit and "crit" or "hit",crit and .73 or .42)
+        if element then Audio.Play(element,skill and .54 or .38) end
+    end
     local stun=skill and (w.kind=="hammer" or w.id=="star") and 2 or .13
     if has("ice") then stun=skill and 2.4 or .65 end
     if has("shock") or skill and w.id=="harpoon_steel" then stun=max(stun,.82) end
@@ -155,13 +164,12 @@ function D.attack(e,skill)
         rune=d.runes[w.id],skill=skill,ammo=ammo,dir=dir}
     a.tint=colors[w.element] or colors[a.rune] or colors[ammo] or (skill and 0xffce45 or 0xffefba)
     b.motion={at=e.time,duration=min(w.delay,.44),dir=dir,kind=w.kind,combo=b.combo,skill=skill}
+    Audio.Play(w.kind,skill and .78 or .63)
     if w.ranged then
         local count=w.kind=="shotgun" and (skill and 7 or 3) or (skill and w.kind=="crossbow" and (w.id=="repeater" and 5 or 3) or 1)
         for j=1,count do fire(e,a,dir+(j-(count+1)*.5)*.135) end
-        Audio.Play(w.ammo=="round" and "pry" or "throw",.74)
         effect(e,"muzzle",p,a.tint,.18,c)
     else
-        Audio.Play("throw",.44)
         local circle=skill and (w.kind=="axe" or w.kind=="hammer" or w.id=="star")
         local radius=w.range+(circle and 1.1 or 0)
         local pierce=w.kind=="spear" or w.kind=="trident"
@@ -193,7 +201,7 @@ function D.dodge(e,mx,my)
     local a=mx*mx+my*my>.04 and math.atan(my,mx) or e.player.face
     b.roll,b.evade,b.rollAngle=2.35,.32,a
     b.motion,b.flurry=nil,nil
-    Audio.Play("escape",.65)
+    Audio.Play("roll",.61)
     return true
 end
 function D.rollMove(e,dt,move)
@@ -244,6 +252,7 @@ function D.tick(e,dt)
                 break
             end
             combo.attack.crit=combo.next==3
+            combo.attack.flurryBeat=combo.next
             onHit(e,target,combo.attack,.89)
             combo.next=combo.next+1
             if combo.next>3 then b.flurry=nil end

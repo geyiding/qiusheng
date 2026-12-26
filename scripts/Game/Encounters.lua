@@ -43,7 +43,7 @@ function A.beginSea(world,k,center)
     k=k or choose(false)
     local a=math.atan(r.y-center.y,r.x-center.x)
     d.sea={kind=k,x=center.x,y=center.y,angle=a,time=0,left=85,score=0,step=1,taken={},cool=0}
-    notice(V.flavors[k].event.." · 顺着金箭头靠近")
+    notice(V.flavors[k].event.." · 顺着金箭头靠近",k==1 and "fish_jump" or k==2 and "merchant_bell" or "whale")
     S.Emit("palmSave")
     return true
 end
@@ -115,7 +115,7 @@ function A.cut(world)
     end
     e.step=e.step+1
     if e.step==4 then finishSea(world,e)
-    else notice("割断绳结 · 换到下一侧","pickup") end
+    else notice("割断绳结 · 换到下一侧","knife") end
     return true
 end
 function A.tickSea(world,dt,blocked)
@@ -150,7 +150,7 @@ function A.tickSea(world,dt,blocked)
                 if dist(r,A.mine(e,i))<1.7 then
                     e.cool=2.6
                     e.left=max(.1,e.left-6)
-                    notice("撞到浮雷 · 时间 -6秒","hit")
+                    notice("撞到浮雷 · 时间 -6秒","shotgun")
                     break
                 end
             end
@@ -274,7 +274,7 @@ function A.interact(m,p)
             e.step=1;e.replay=e.time+4;notice("回声错位，重新记住顺序","deny");return false
         else
             e.step=e.step+1
-            if e.step==5 then finishLand(m,e) else notice("回声吻合 "..(e.step-1).."/4","map") end
+            if e.step==5 then finishLand(m,e) else notice("回声吻合 "..(e.step-1).."/4","blend") end
         end
     else
         e.trail={{x=p.x,y=p.y}};e.lost=false
@@ -292,7 +292,7 @@ function A.tickLand(m,p,dt)
             e.orbit=nil;e.origin=nil;e.step=e.step+1
             if e.step==4 then finishLand(m,e);return end
             e.left=42
-            notice("花粉已接住 · 前往下一丛","pickup")
+            notice("花粉已接住 · 前往下一丛","pluck")
         end
         if e.left<=0 then
             e.left=nil;e.orbit=nil;e.origin=nil;e.step=1

@@ -1,5 +1,5 @@
 -- ============================================================================
--- Game/Audio.lua · BGM + 音效（同名音效 60ms 节流，4 路音源轮转）
+-- Game/Audio.lua · 海面底声、天气、双层环境声与按需加载的短音效
 -- 首次用户点击（标题页“开始漂流”）后才启动 BGM，符合移动端音频解锁规则。
 -- ============================================================================
 
@@ -32,14 +32,6 @@ local SFX = {
     heal          = "audio/sfx_heal.wav",
     map           = "audio/sfx_map.wav",
     shark_bite    = "audio/sfx_shark_bite.wav",
-    lighthouse    = "audio/sfx_upgrade.wav",
-    whale         = "audio/sfx_rescue.wav",
-    whirlpool     = "audio/sfx_splash.wav",
-    lava          = "audio/sfx_cook.wav",
-    ice_crack     = "audio/sfx_hit.wav",
-    forge         = "audio/sfx_pry.wav",
-    warp          = "audio/sfx_map.wav",
-    ghost_bell    = "audio/sfx_merchant_bell.wav",
     dig           = "audio/sfx_dig.wav",
     pry           = "audio/sfx_pry.wav",
     bigwin        = "audio/sfx_bigwin.wav",
@@ -49,10 +41,36 @@ local SFX = {
     fish_jump     = "audio/sfx_fish_jump.wav",
     rescue        = "audio/sfx_rescue.wav",
 }
+local function clip(name) return "audio/foley/"..name..".wav" end
+for key in ([[
+    axe knife spear trident hammer bow crossbow pistol shotgun whip staff crit roll
+    flame frost spark venom drain pour seal glass page water pluck feed case soil
+    blend miss forge collect rare vault vortex step crunch swamp wood
+]]):gmatch("%S+") do SFX[key]=clip(key) end
+local aliases={lighthouse="upgrade",whale="rescue",whirlpool="vortex",lava="flame",
+    ice_crack="frost",warp="map",ghost_bell="merchant_bell"}
+local trim={deny=.32,bigwin=.53,click=.64,cat=.55,merchant_bell=.57,escape=.61,
+    shark_bite=1.15,harvest=1.1,build=1.23,hit=.82,coin=.84,order_done=.72}
+local gap={crit=.115,hit=.078,collect=.12,rare=.28,vault=.65,coin=.19,
+    step=.16,crunch=.16,swamp=.16,wood=.16,deny=.18,shark_bite=.35}
 local BGM = "audio/bgm_ocean.wav"
 local RAIN_LOOP = "audio/sfx_rain_loop.wav"
 local THROTTLE = 0.06
-local POOL = 4
+local POOL = 8
+local beds={}
+local seaGain=.36
+-- Two independently fading layers. A shared sample can stay running between
+-- locations. Mixing does not consume gameplay RNG.
+local scenes={
+    near_1={"grove",.29,"sails",.085}, calm_lighthouse={"sails",.32,"gale",.09},
+    near_2={"sails",.14,"tank",.17}, kelp_mangrove={"fen",.31,"tank",.095},
+    mid_1={"grove",.20,"fen",.19}, deep_bazaar={"sails",.23},
+    volcano_1={"magma",.35,"gale",.10}, glacier_1={"gale",.34},
+    storm_1={"gale",.32,"sails",.23}, wind={"sails",.29,"grove",.105},
+    reef={"tank",.22,"sails",.19}, cache={"gale",.18,"fen",.19},
+    dive={"tank",.39}, aquarium={"tank",.32}, museum={"sails",.07},
+    botany={"grove",.18}, brewery={"magma",.14,"tank",.16}, cellar={"gale",.066},
+}
 
 local node_, bgmSrc_, weatherSrc_
 local sfxSrc_ = {}
@@ -73,11 +91,14 @@ local function LoadSound(path)
 end
 
 function Audio.Init(scene)
+    ready_,weatherPlaying_,weatherGain_,seaGain=false,false,0,.36
+    sfxSrc_,sounds_,lastPlay_,beds={},{},{},{}
+    next_,clock_=1,0
     local ok, err = pcall(function()
         node_ = scene:CreateChild("Audio")
         bgmSrc_ = node_:CreateComponent("SoundSource")
         bgmSrc_.soundType = SOUND_MUSIC
-        bgmSrc_.gain = 0.55
+        bgmSrc_.gain = seaGain
         for i = 1, POOL do
             local s = node_:CreateComponent("SoundSource")
             s.soundType = SOUND_EFFECT
@@ -87,8 +108,13 @@ function Audio.Init(scene)
         weatherSrc_ = node_:CreateComponent("SoundSource")
         weatherSrc_.soundType = SOUND_EFFECT
         weatherSrc_.gain = 0
-        LoadSound(RAIN_LOOP)
-        for _, p in pairs(SFX) do LoadSound(p) end
+        for i=1,2 do
+            local src=node_:CreateComponent("SoundSource")
+            src.soundType=SOUND_EFFECT
+            src.gain=0
+            beds[i]={src=src,gain=0}
+        end
+        LoadSound(SFX.click)
         ready_ = true
     end)
     if not ok then print("[Audio] init failed:", err) end
@@ -99,6 +125,15 @@ function Audio.ApplyPrefs()
     local ok, err = pcall(function()
         audio:SetMasterGain(SOUND_MUSIC, Prefs.data.music and 1.0 or 0.0)
         audio:SetMasterGain(SOUND_EFFECT, Prefs.data.sfx and 1.0 or 0.0)
+        if not Prefs.data.sfx then
+            for _,src in ipairs(sfxSrc_) do src:Stop() end
+            if weatherPlaying_ then weatherSrc_:Stop() end
+            weatherPlaying_,weatherGain_=false,0
+            for _,b in ipairs(beds) do
+                if b.key then b.src:Stop() end
+                b.gain,b.key,b.src.gain=0,nil,0
+            end
+        end
     end)
     if not ok then print("[Audio] apply prefs failed:", err) end
 end
@@ -114,26 +149,61 @@ function Audio.StartBgm()
 end
 
 function Audio.Play(name, gain)
-    if not ready_ then return end
+    if not ready_ or not Prefs.data.sfx then return end
+    name=aliases[name] or name
     local path = SFX[name]
     if not path then return end
     local last = lastPlay_[name]
-    if last and clock_ - last < THROTTLE then return end
+    if last and clock_ - last < (gap[name] or THROTTLE) then return end
     lastPlay_[name] = clock_
     local s = LoadSound(path)
     if not s then return end
     local src = sfxSrc_[next_]
     next_ = next_ % POOL + 1
-    pcall(function()
-        src.gain = gain or 0.8
+    local ok,err=pcall(function()
+        src.gain = math.min(1,(gain or .8)*(trim[name] or 1))
         src:Play(s)
     end)
+    if not ok then print("[Audio] play failed:",name,err) end
+end
+
+local function syncBed(b,key,level,dt)
+    local changing=b.key~=key
+    local target=changing and 0 or level
+    if not changing and b.gain==target then return end
+    b.gain=b.gain+(target-b.gain)*math.min(1,dt*(changing and 13 or 5))
+    if math.abs(target-b.gain)<.002 then b.gain=target end
+    b.src.gain=b.gain
+    if changing and b.gain==0 then
+        if b.key then b.src:Stop() end
+        b.key=key
+        if key then
+            local s=LoadSound(clip(key))
+            if s then s.looped=true;b.src:Play(s) end
+        end
+    end
+end
+
+function Audio.SyncScene(dt,location,active,indoors,night)
+    if not ready_ then return end
+    local profile=scenes[location]
+    local base=not active and .14 or indoors and .055 or location=="dive" and .08 or profile and .16 or .36
+    if not active or not Prefs.data.sfx then profile=nil end
+    if math.abs(seaGain-base)>.001 then
+        seaGain=seaGain+(base-seaGain)*math.min(1,dt*4)
+        bgmSrc_.gain=seaGain
+    end
+    for i,b in ipairs(beds) do
+        local key=profile and profile[i*2-1]
+        if night and key=="grove" and not indoors and location~="mid_1" then key="fen" end
+        syncBed(b,key,profile and profile[i*2] or 0,dt)
+    end
 end
 
 function Audio.SyncWeather(weather, mode, dt, active)
     if not ready_ or not weatherSrc_ then return end
     local tgt = 0
-    if active and mode ~= "dive" then
+    if active and Prefs.data.sfx and mode ~= "dive" then
         if weather == "storm" then
             tgt = 0.62
         elseif weather == "rain" then

@@ -28,9 +28,10 @@ local function cost(items)
     end
     return table.concat(parts,"  ")
 end
+local stationSound={smithy="forge",armory="case",ammo_bench="crossbow",arms_hall="glass"}
 local function notice(ok,msg)
     if msg then U.hud.Toast(msg,ok and "success" or "warning") end
-    Audio.Play(ok and "equip" or "deny",.68)
+    Audio.Play(ok and (stationSound[U.mode] or "equip") or "deny",.68)
 end
 local Stage=UI.Widget:Extend("WeaponStage")
 function Stage:Init(props)

@@ -269,9 +269,24 @@ end
 function U.build(make,label,open,toast,ink,current,switch,card)
     local function apply(fn,...)
         if U.time<U.lock then return end
+        local q=U.f.job
+        local hits=q and q.hits
         local ok,msg,lot=fn(...)
         U.lock=U.time+.21
-        Sound.Play(ok and "pickup" or "deny",.7)
+        local cue="pickup"
+        if not ok then cue="deny"
+        elseif fn==V.start then cue="pour"
+        elseif fn==V.press then
+            cue=q.hits>hits and "blend" or "miss"
+            if q.left then Sound.Play("seal",.54) end
+        elseif fn==V.bottle then
+            cue="glass"
+            if lot.rank>=4 then Sound.Play(lot.rank==5 and "vault" or "rare",.53) end
+        elseif fn==V.grow then cue=not q and "water" or U.f.job and "soil" or "pluck"
+        elseif fn==V.sell then cue="coin"
+        elseif fn==V.pin then cue="glass"
+        elseif fn==V.show then cue="vault" end
+        Sound.Play(cue,.67)
         if lot then
             U.lotId=lot.id
             U.present(lot,card)
@@ -325,7 +340,10 @@ function U.build(make,label,open,toast,ink,current,switch,card)
             else apply(V.bottle,f) end
             return
         end
-        Room.click()
+        if id=="recipes" or id=="vtNextSet" then Sound.Play("page",.56)
+        elseif slot or id=="vtPrev" or id=="vtNext" then Sound.Play("glass",.38)
+        elseif item and f.id=="botany" then Sound.Play("pluck",.4)
+        else Room.click() end
     end
     Room.attach(U,make,open,"vintage",function()
         U.f=current()

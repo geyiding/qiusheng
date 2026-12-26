@@ -1371,6 +1371,7 @@ local function UpdateEncounters(dt)
             if d < (wp.r or 14) and (wp.lootCd or 0) <= 0 then
                 wp.lootCd = 28
                 State.AddItem("glow_kelp", 1)
+                State.Emit("whirlpool")
                 State.Emit("toast", "漩涡卷起荧光海藻！")
             end
         end

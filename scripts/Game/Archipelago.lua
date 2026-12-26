@@ -234,7 +234,7 @@ function A.openBox(m,d,t,n,e)
         if n.hits and n.hits>=need-1 then return true end
         n.hits=(n.hits or 0)+1
         e.contact(n)
-        State.Emit("palmNotice",(t.box=="roots" and "斩断树藤 " or "凿开冰层 ")..n.hits.."/"..need,"hit")
+        State.Emit("palmNotice",(t.box=="roots" and "斩断树藤 " or "凿开冰层 ")..n.hits.."/"..need,t.box=="roots" and "axe" or "ice_crack")
         return false,nil
     elseif t.box=="bank" and not d.steps.site3 then
         if State.Count("coin")<5 then return false,"送货后免费，或花5金币" end
