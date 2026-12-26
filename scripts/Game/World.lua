@@ -13,6 +13,7 @@ local Island = require("Game/Island")
 local Palm = require("Game/PalmExpedition")
 local Dive = require("Game/Dive")
 
+local Events=require("Game/Encounters")
 local World = {}
 
 local rand = math.random
@@ -81,6 +82,8 @@ local function InsideObstacle(x, y, pad)
     end
     return false
 end
+
+function World.ClearWater(x,y,r) return not InsideObstacle(x,y,r) end
 
 function World.HullRadius()
     return (State.VehicleDef().hullR) or Config.Raft.radius
@@ -251,6 +254,7 @@ function World.Init()
     print("[World] Init (2D top-down)")
     World.time = 0
     World.mode = "ocean"
+    Events.paused=false
     local r = World.raft
     local savedW = State.data and State.data.world
     r.x = (savedW and savedW.raftX) or 0
@@ -1038,6 +1042,7 @@ function World.GetInteractAction()
     end
     if Shark.IsThreat() then return "shark", "赶鲨", "spear", true end
     if World.ActiveKraken() then return "kraken", "击退", "spear", true end
+    if Events.seaAction(World) then return Events.seaAction(World) end
     local lh = World.NearLighthouse()
     if lh and not (State.data.world and State.data.world.lighthouses and State.data.world.lighthouses[lh.id]) then
         return "lighthouse", "点亮", "lighthouse_lens", true
@@ -1385,7 +1390,7 @@ local function UpdateEncounters(dt)
             end
         else
             gt.cd = (gt.cd or 18) - dt
-            if gt.cd <= 0 and (State.playing) and World.mode == "ocean" then
+            if gt.cd <= 0 and not Events.sea() and (State.playing) and World.mode == "ocean" then
                 World.SpawnGoldTide()
             end
         end
@@ -1400,12 +1405,11 @@ local function UpdateEncounters(dt)
                 rs.active = false
                 rs.cd = 85
             end
-        else
-            rs.cd = (rs.cd or 32) - dt
-            if rs.cd <= 0 and (State.playing) and World.mode == "ocean" then
-                World.SpawnRescue()
-            end
         end
+        -- Natural rescues are now staged encounters. Keep explicit rescue
+        -- spawns available to existing scripted quests.
+        Events.tickSea(World,dt,rs.active or Fishing.IsActive() or Build.mode.active
+            or Shark.IsThreat() or World.ActiveKraken() or (gt and gt.active and World.IsInGoldTide()))
     end
 end
 

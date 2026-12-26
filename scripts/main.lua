@@ -201,6 +201,14 @@ function Start()
         end
     end)
 
+    State.On("fieldWin",function(index,first,held)
+        local info=require("Game/Vintage").flavors[index]
+        Audio.Play("bigwin",.72)
+        Hud.ShowCardReveal({tier=first and 3 or 2,stars=first and 4 or 3,
+            name=info.plant.." ×2",ribbon=first and "发现新种源" or "奇遇收获",
+            note=info.event.." · "..Config.Items[info.gift].name..(held and "已寄存" or " ×1"),
+            drawArt=function(vg,x,y,w,h) require("Game/UIKit").Draw(vg,"bloom"..index,x,y,w,h,1) end})
+    end)
     State.On("islandLoot", function(items,source,tier)
         require("Game/FindFX").show(items,source,tier,Hud.ShowCardReveal)
     end)
@@ -211,6 +219,7 @@ function Start()
     end)
     ApplyQuestGuide()
     State.On("reset", function()
+        PalmScene.close(canvas_)
         local isl=State.data.island
         local id=isl.active3d or (isl.palm and isl.palm.position and "near_1")
         World.Init()
@@ -241,6 +250,7 @@ function HandleUpdate(eventType, eventData)
         if not blocking then State.Tick(dt) end
     end
 
+    if State.playing and not blocking then require("Game/Vintage").update(dt) end
     local _, _, _, primaryReady = World.GetPrimaryAction()
     local glow = (not blocking) and primaryReady
     Hud.SetSalvageReady(glow)

@@ -4,6 +4,7 @@ local E=require("Game/PalmExpedition")
 local Map=E.map
 local State=require("Game/State")
 local DayNight=require("Game/DayNight")
+local EventView=require("Game/EncounterView")
 local Mesh=require("Game/PalmMesh")
 local Models=require("Game/PalmModels")
 local Art=require("Game/IslandArt")
@@ -285,7 +286,7 @@ function R.close(canvas)
     R.scene,R.hero,R.cam,R.camera,R.viewport,R.zone,R.mat,R.sun=nil,nil,nil,nil,nil,nil,nil,nil
     R.tiles,R.nodes,R.fixed,R.crabs,R.ix,R.iz,R.phase=nil,nil,nil,nil,nil,nil,nil
     R.loading,R.worker=nil,nil
-    R.gulls,R.loot=nil,nil
+    R.gulls,R.loot,R.field=nil,nil,nil
 end
 local function lighting()
     local phase=DayNight.GetPhase()
@@ -324,6 +325,7 @@ function R.update(cam)
     end
     lighting()
     props(p)
+    EventView.scene(R,Map)
     if Map.id=="cache" and E.voyage.log().done.cache and not R.loot then
         local v=E.data().bearing
         if v then

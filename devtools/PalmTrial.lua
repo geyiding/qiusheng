@@ -2,6 +2,69 @@
 local startGame=Start
 local walkTest,polarFrame
 local hallFrame,hallRoute
+local fieldFrame,fieldChoice
+local function prepareField(choice,shot)
+    local B=require("Game/Build")
+    local A=require("Game/Encounters")
+    local V=require("Game/Vintage")
+    local E=require("Game/PalmExpedition")
+    if not Save.status.hasSave then
+        State.data.level=15
+        State.data.quest=16
+        State.data.guideDismissed=true
+        for _,id in ipairs({"wood","plank","clay","metal","glass","cup_freshwater","leaf","honey","coconut","berry","strawberry","frost_berry","watermelon"}) do State.AddItem(id,32,true) end
+        assert(B.Place("brewery",-1,1))
+        assert(B.Place("cellar",1,1))
+        assert(B.Place("botany",1,-1))
+    end
+    if choice==0 then return end
+    if World.OnPalm() then World.LeaveIsland() end
+    local d=V.data()
+    d.sea=nil;d.seaWait=30
+    local r=World.raft
+    r.x,r.y,r.vx,r.vy,r.face=0,-93,0,0,math.pi/2
+    State.data.world.raftX,State.data.world.raftY=r.x,r.y
+    World.cam.x,World.cam.y=r.x,r.y
+    if choice==12 and shot then
+        assert(A.beginSea(World,3,{x=0,y=-83.4}))
+        fieldFrame,fieldChoice=0,choice
+    elseif choice<=3 then
+        assert(A.beginSea(World,choice,{x=0,y=-83.4}))
+    elseif choice<=6 or choice==11 then
+        r.x,r.y=12,60
+        State.data.world.raftX,State.data.world.raftY=12,60
+        require("Game/Voyage").log().closed=nil
+        World.EnterIsland("near_1")
+        if choice==11 then fieldFrame,fieldChoice=0,choice end
+        local e=A.arrive(E.map,false,choice==11 and 5 or choice)
+        e.tracked=true;E.track=true
+        local first=e.points[1]
+        Island.player.x,Island.player.y=first.x,first.y-1.5
+        World.cam.x,World.cam.y=Island.player.x,Island.player.y
+        if shot and (choice==4 or choice==5) then A.interact(E.map,Island.player) end
+    else
+        if not d.sample then
+            d.sample=true
+            for i,flavor in ipairs(V.flavors) do
+                d.herbs[i]=math.max(d.herbs[i],3)
+                d.species[tostring(i)]=d.species[tostring(i)] or {wins=1,origin="试玩花园",last="试玩花园"}
+                d.serial=d.serial+1
+                d.lots[#d.lots+1]={id=d.serial,kind=i,rank=3+i%3,day=1,age=125,origin=flavor.event}
+                d.record[tostring(i)]=3+i%3
+                if i<=3 then d.pins[#d.pins+1]=d.serial end
+            end
+        end
+        if shot and choice==13 then
+            assert(Save.SaveLocal() and State.Deserialize(Save.PeekLocal()))
+            assert(#V.data().pins==3 and V.data().lots[1].kind==1)
+            choice=9
+        end
+        if shot and choice==10 then assert(V.start(B.GetFacility(-1,1),1)) end
+        if shot and choice==8 then assert(V.grow(B.GetFacility(1,-1),1)) end
+        fieldFrame,fieldChoice=0,choice
+    end
+    Save.SaveLocal()
+end
 local function prepareHalls(route)
     local B=require("Game/Build")
     local X=require("Game/Exhibits")
@@ -42,6 +105,14 @@ end
 function Start()
     Save.IsCloudAvailable=function() return false end
     startGame()
+    for _,arg in ipairs(GetArguments()) do
+        local pick=arg:match("^%-field=(%d+)$") or arg:match("^%-palmshot=field(%d+)$")
+        if pick then
+            Hud.StartVoyage()
+            prepareField(tonumber(pick),arg:match("palmshot"))
+            return
+        end
+    end
     local gallery
     for _,arg in ipairs(GetArguments()) do
         if arg=="-galleries" then gallery="hall_tank" end
@@ -150,6 +221,50 @@ end
 local updateGame=HandleUpdate
 function HandleUpdate(kind,event)
     updateGame(kind,event)
+    if fieldFrame then
+        fieldFrame=fieldFrame+1
+        if fieldFrame==65 and fieldChoice==14 then
+            local V=require("Game/Vintage")
+            local f=require("Game/Build").GetFacility(-1,1)
+            assert(V.start(f,1))
+            for i=1,3 do
+                for j=1,140 do
+                    f.job.t=f.job.t+.025
+                    local x,c,w=V.dial(f.job)
+                    if f.job.t>.35 and math.abs(x-c)<w then break end
+                end
+                assert(V.press(f))
+            end
+            V.update(46)
+            V.explore("near_1")
+            local ok,_,lot=V.bottle(f)
+            assert(ok and lot.rank==5 and not V.bottle(f))
+            assert(Save.PeekLocal().vintage.lots[7].rank==5)
+            require("Game/VintageUI").present(lot,Hud.ShowCardReveal)
+        end
+        if fieldFrame==65 and fieldChoice==11 then Hud.OpenPopup("palmMap") end
+        if fieldFrame==65 and fieldChoice==12 then
+            local A=require("Game/Encounters")
+            local e=A.sea()
+            for k=1,3 do
+                local o=A.target(e,World.raft)
+                World.raft.x,World.raft.y=o.x,o.y
+                e.cool=0
+                for j=1,140 do
+                    e.time=e.time+.02
+                    if select(4,A.seaAction(World)) then break end
+                end
+                assert(A.cut(World))
+            end
+            assert(not A.sea() and require("Game/Vintage").data().herbs[3]==2)
+            assert(Save.PeekLocal().vintage.herbs[3]==2)
+        end
+        if fieldFrame==36 and fieldChoice~=12 then
+            local gx=fieldChoice==8 or fieldChoice==9
+            local x,y=require("Game/Build").GridToLocal(gx and 1 or -1,fieldChoice==8 and -1 or 1)
+            WorldRender.onTap(World.ToUI(World.raft.x+x,World.raft.y+y))
+        end
+    end
     if hallFrame then
         hallFrame=hallFrame+1
         if hallFrame==70 and hallRoute=="hall_inspect" then require("Game/ExhibitUI").inspect="relic_sextant" end

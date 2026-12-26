@@ -21,7 +21,7 @@ end
 local function grant(id,n) S.AddItem(id,n,true) end
 local function pass() G.update(.3) end
 H.StartVoyage()
-assert(#C.Builds==24)
+assert(#C.Builds==27)
 assert(S.Deserialize({level=15,blueprints={chest=true}}))
 assert(S.data.blueprints.aquarium and S.data.blueprints.museum)
 for _,id in ipairs({"glass","metal","plank","wood"}) do grant(id,30) end

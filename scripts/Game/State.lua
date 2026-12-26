@@ -135,7 +135,7 @@ local function FreshData()
             krakenRepels = 0,
         },
         blueprints = {
-            aquarium = true, museum = true,
+            aquarium = true, museum = true, brewery=true, botany=true, cellar=true,
             foundation = true, chest = true, purifier = true, grill = true,
             planter = true, sail = true, workbench = true, net = true, anchor = true,
             bed = true, rain_catcher = true, lantern = true, shark_fence = true,

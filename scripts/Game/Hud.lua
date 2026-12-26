@@ -36,7 +36,7 @@ local AdminAccess = require("Game/AdminAccess")
 local DevConsole = require("Game/DevConsole")
 local CardReveal = require("Game/CardReveal")
 
-local Hud = {}
+local Hud = {Events=require("Game/Encounters"), Vintage=require("Game/Vintage"), VintageUI=require("Game/VintageUI")}
 
 local UC = Config.UIColor
 local U = Config.UI
@@ -407,7 +407,7 @@ local function MakePopup(name, titleText, body, opts)
     })
     local overlay = UI.Panel({
         position = "absolute", left = 0, top = 0, width = "100%", height = "100%",
-        backgroundColor = opts.overlayColor or UC.overlay,
+        zIndex = 100, backgroundColor = opts.overlayColor or UC.overlay,
         paddingBottom = opts.overlayPaddingBottom,
         flexDirection = "column", alignItems = "center", justifyContent = opts.justifyContent or "center",
         onClick = function()
@@ -1049,6 +1049,9 @@ local function RefreshFacilityPopup()
         fac_.status:SetText(string.format("设施受损 · 修复需 木材%d/1", State.Count("wood")))
         fac_.mainBtn:SetText("修复")
         fac_.mainBtn:SetDisabled(State.Count("wood") < 1, "木材不足(0/1)")
+    elseif Hud.Vintage.isShop(f) then
+        fac_.status:SetText(f.job and "本批尚未收取，请先完成" or def.desc)
+        fac_.mainBtn:SetText("进入")
     elseif Exhibits.isHall(f) then
         fac_.status:SetText(string.format("在展 %d/%d · 点击进入管理藏品",#(f.exhibits or {}),Exhibits.capacity(f)))
         fac_.mainBtn:SetText("进入")
@@ -1374,6 +1377,7 @@ local function BuildFacilityPopup()
                 RefreshFacilityPopup()
                 return
             end
+            if Hud.Vintage.isShop(f) then OpenPopup("vintage");return end
             if Exhibits.isHall(f) then
                 OpenPopup("exhibit")
                 return
@@ -1530,6 +1534,12 @@ end
 local function PalmAction(node)
     if Hud.IsBlocking() or State.data.dead then return end
     if Palm.enemy() then Palm.strike(); return end
+    if Hud.Events.landAction(Palm.map,Island.player) then
+        local e=Hud.Events.land(Palm.map)
+        Hud.Events.interact(Palm.map,Island.player)
+        if not e.done then Palm.track=true;Palm.goal=nil;e.tracked=true end
+        return
+    end
     if Palm.canDig() then Palm.voyage.complete("cache"); return end
     node = node or Island.NearestNode()
     if not node then
@@ -1547,7 +1557,8 @@ end
 local function PerformInteract()
     if PalmUI.loading() then return end
     local kind = World.GetInteractAction()
-    if kind == "surface" then
+    if kind=="field_cut" then Hud.Events.cut(World)
+    elseif kind == "surface" then
         World.LeaveDive("manual")
         Audio.Play("splash")
         Toast("已上浮回到木筏")
@@ -3844,6 +3855,7 @@ Hud.RefreshAll = RefreshAll
 -- ---------------------------------------------------------------------------
 local function HandleWorldTap(ux, uy)
     if Hud.IsBlocking() then return end
+    if World.mode=="ocean" and require("Game/EncounterView").tap(ux,uy) then return end
     if World.mode == "ocean" then
         if Build.mode.active then
             local gx, gy = World.PickGridAtUI(ux, uy)
@@ -3864,6 +3876,11 @@ local function HandleWorldTap(ux, uy)
                     Audio.Play("deny")
                     Toast("需要木材×1 才能抢修", "warning")
                 end
+                return
+            end
+            if Hud.Vintage.isShop(fac) then
+                activeFac_=fac
+                OpenPopup("vintage")
                 return
             end
             if Exhibits.isHall(fac) then
@@ -3958,6 +3975,12 @@ function Hud.Init(cb, worldView)
         State.SetActiveDeck(other.deck or 1)
         OpenPopup("exhibit")
     end)
+    Hud.VintageUI.build(MakePopup,Text,OpenPopup,Toast,UC.ink,function() return activeFac_ end,function(other)
+        ClosePopup()
+        activeFac_=other
+        State.SetActiveDeck(other.deck or 1)
+        OpenPopup("vintage")
+    end,Hud.ShowCardReveal)
     BuildJournal()
     BuildMerchant()
     BuildSettings()
@@ -4006,6 +4029,7 @@ function Hud.Init(cb, worldView)
     children[#children + 1] = popups_.palmMap.overlay
     children[#children + 1] = popups_.palmCamp.overlay
     children[#children + 1] = popups_.exhibit.overlay
+    children[#children + 1] = popups_.vintage.overlay
     for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status", "statusGuide", "handbook", "vesselUp" }) do
         children[#children + 1] = popups_[name].overlay
     end
@@ -4134,6 +4158,7 @@ function Hud.Update(dt)
     clock_ = clock_ + dt
     HandleKeys()
     ExhibitUI.update(dt)
+    if not cardReveal_ or not cardReveal_:Busy() then Hud.VintageUI.update(dt) end
     local d = State.data
     local mx = Config.Survival.max
     local eff = State.GetEffects()

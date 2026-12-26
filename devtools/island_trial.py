@@ -14,7 +14,16 @@ args.add_argument("--height", type=int, default=844)
 args.add_argument("--frames", type=int, default=85)
 args.add_argument("--archipelago", action="store_true")
 args.add_argument("--galleries",action="store_true")
+args.add_argument("--field",action="store_true")
 opts = args.parse_args()
+if opts.field:
+    print("远航奇遇 · 独立访客档   0 继续奇遇档")
+    print("1 海豚引航   2 沉船抢险   3 幼鲸解网")
+    print("4 追花授粉   5 回声石阵   6 幼兽归巢")
+    print("7 海风酿酒坊 8 奇花暖房   9 珍酿酒窖")
+    print("7 至 9 使用带六款样酒的独立展示档。")
+    selected=input("选择 0 至 9 后回车 > ").strip()
+    field=selected if selected in list("0123456789") else "0"
 choice = None
 if opts.archipelago:
     choices = ["near_1","calm_lighthouse","near_2","kelp_mangrove","mid_1","deep_bazaar","volcano_1","glacier_1","storm_1","wind","reef"]
@@ -33,6 +42,8 @@ for folder in (".project", "assets", "scripts"):
     shutil.copytree(root / folder, dest / folder, dirs_exist_ok=True)
 save = dest / "scripts/Game/Save.lua"
 prefix = f"palm_qa_{uuid.uuid4().hex}_" if opts.shot else ("voyage_trial_" if opts.voyage else "palm_trial_")
+if opts.field and not opts.shot:
+    prefix = "wine_gallery_" if int(field)>=7 else "event_trial_"
 if opts.galleries and not opts.shot:
     prefix = "gallery_trial_"
 if opts.archipelago and not opts.shot:
@@ -43,6 +54,8 @@ prefs.write_text(prefs.read_text(encoding="utf-8").replace('"prefs.json"', '"' +
 with (dest / "scripts/main.lua").open("a",encoding="utf-8") as f:
     f.write("\n" + (root / "devtools/PalmTrial.lua").read_text(encoding="utf-8"))
 params = [runtime, "main.lua", f"-tapcode_dir={dest}", "-skip_login", "-p=Res", "-w", f"-width={opts.width}", f"-height={opts.height}"]
+if opts.field:
+    params.append(f"-field={field}")
 if opts.galleries:
     params.append("-galleries")
 if choice:

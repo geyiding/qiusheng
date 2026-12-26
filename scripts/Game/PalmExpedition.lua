@@ -3,6 +3,7 @@ local State = require("Game/State")
 local Config = require("Game/Config")
 local DayNight = require("Game/DayNight")
 local Wildlife=require("Game/Wildlife")
+local Events=require("Game/Encounters")
 local Atlas=require("Game/Archipelago")
 local V=require("Game/Voyage")
 local E = { voyage=V, map=Map, crabs={}, cost={{"wood",4},{"leaf",2}} }
@@ -70,6 +71,8 @@ function E.enter(p,resume)
         E.crabs[i]=Wildlife.spawn(Map,i,d.defeated[tostring(i)]==State.data.dayNight.day)
     end
     d.seen.dock=true
+    local event=Events.arrive(Map,resume)
+    E.track=event and event.tracked and not event.done or false
 end
 function E.leave()
     State.data.island.active3d=nil
@@ -86,6 +89,8 @@ function E.seals()
 end
 function E.target()
     if V.remaining(Map.id)<=.25 then return Map.sites[1] end
+    local field=Events.land(Map)
+    if E.track and not E.goal and field and not field.done then return Events.landTarget(field,E.player) end
     if E.goal=="hall" then
         if Map.find and not State.data.island.nodes[Map.find.id].taken then return Map.find end
         E.goal=nil
@@ -116,6 +121,7 @@ function E.canDig()
 end
 function E.primary(n)
     if E.enemy() then return "fight","挥击","spear",E.swing<=0 end
+    if Events.landAction(Map,E.player) then return Events.landAction(Map,E.player) end
     if E.canDig() then return "dig","挖宝","shovel",true end
     if not n then return "pace",E.running and "慢走" or "快跑","hiking_boot",false end
     if E.camp(n) then return "camp","营地","grill",true end
@@ -164,7 +170,7 @@ function E.walk(p,dt,mx,my)
     for i,v in ipairs(Map.sites) do
         if Map.dist(p,v)<5 then
             if v.id=="south" and Map.dist(p,v)<2.2 then d.approachedCamp=true end
-            if i~=1 then V.visit(Map.id) end
+            if i~=1 then V.visit(Map.id); require("Game/Vintage").explore(Map.id) end
             if not d.seen[v.id] then
                 d.seen[v.id]=true
                 State.Emit("palmNotice","发现 · "..v.name,"map")
@@ -186,6 +192,7 @@ function E.damage(amount,name,kind)
 end
 function E.update(dt)
     E.time=E.time+dt
+    Events.tickLand(Map,E.player,dt)
     local burning=data().flame
     V.tick(Map,data(),dt)
     if E.moving then V.elapsed=0 else V.measure(Map,E.player,dt) end

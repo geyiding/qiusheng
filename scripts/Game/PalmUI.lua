@@ -9,6 +9,9 @@ local Island=require("Game/Island")
 local DayNight=require("Game/DayNight")
 local Finds=require("Game/FindFX")
 local P={}
+local Events=require("Game/Encounters")
+local EventView=require("Game/EncounterView")
+local V=require("Game/Vintage")
 local max,min,sin,cos,pi=math.max,math.min,math.sin,math.cos,math.pi
 local function color(c,a) return nvgRGBA(c>>16,(c>>8)&255,c&255,a or 255) end
 local function text(vg,x,y,s,size,ink,stroke)
@@ -139,6 +142,16 @@ function Chart:Render(vg)
         circle(vg,u,w,11,0x664626)
         Kit.Draw(vg,"icon_"..Map.find.hall,u-10,w-10,20,20,1)
     end
+    local event=Events.land(Map)
+    if event and not event.done then
+        for i,o in ipairs(event.points) do
+            local u,w=x+o.x*s,y-o.y*s
+            if event.kind==5 then
+                circle(vg,u,w,6,0x413328)
+                circle(vg,u,w,4,({0xf65941,0x63dcff,0xffd549})[i])
+            elseif event.kind==6 or i==event.step then glow(vg,u,w,8) end
+        end
+    end
     local p=E.player
     arrow(vg,x+p.x*s,y-p.y*s,cos(p.face),-sin(p.face),10)
     text(vg,l.x+23,l.y+21,"北",14,0xffffff)
@@ -146,7 +159,13 @@ function Chart:Render(vg)
 end
 function P.build(makePopup,label,close,toast,ink)
     local notes=label("",14,ink,true,false,{textAlign="center",height=22})
+    local function untrack()
+        local e=Events.land(Map)
+        if e then e.tracked=false end
+        E.track=false
+    end
     local chart=Chart({selectSite=function(i)
+        untrack()
         E.goal=i
         close()
         toast("已标记 · "..Map.sites[i].name,"success")
@@ -154,18 +173,34 @@ function P.build(makePopup,label,close,toast,ink)
     local mission=label("",13,ink,false,false,{textAlign="center"})
     local find=Kit.Button({text="寻找馆材",variant="wood",height=41,flexGrow=1,flexBasis=0,onClick=function()
         if Map.find and not State.data.island.nodes[Map.find.id].taken then
-            E.goal="hall"; close(); toast("已标记 · "..Map.find.name)
+            untrack(); E.goal="hall"; close(); toast("已标记 · "..Map.find.name)
+        end
+    end})
+    local field=Kit.Button({id="trackField",text="追踪奇遇",variant="gold",height=38,onClick=function()
+        local e=Events.land(Map)
+        if e and not e.done then
+            E.goal=nil
+            E.track=not E.track
+            e.tracked=E.track
+            close()
+            toast(E.track and V.flavors[e.kind].event or "已恢复岛上目标")
         end
     end})
     local chartPopup
     chartPopup=makePopup("palmMap","椰林浅滩",{
-        notes,chart,
+        notes,chart,field,
         label("点地名指路 · 金箭头是你",14,ink,true,false,{textAlign="center"}),
         mission,
         label("驻岛满两天撤离，探索别岛后重开",13,ink,false,false,{textAlign="center"}),
         UI.Panel({width="100%",height=41,flexDirection="row",gap=6,children={
-            find,Kit.Button({text="指向码头",variant="gold",height=41,flexGrow=1,flexBasis=0,onClick=function() E.goal=1; close() end})}}),
+            find,Kit.Button({text="指向码头",variant="gold",height=41,flexGrow=1,flexBasis=0,onClick=function() untrack(); E.goal=1; close() end})}}),
     },{width="90%",gap=8,onOpen=function()
+        local e=Events.land(Map)
+        field:SetVisible(e~=nil)
+        if e then
+            field:SetText((e.done and "今日已完成" or E.track and "取消追踪" or "追踪奇遇").." · "..V.flavors[e.kind].event)
+            field:SetDisabled(e.done==true,"次日重登有新奇遇")
+        end
         find:SetVisible(Map.find~=nil)
         if Map.find then
             local taken=State.data.island.nodes[Map.find.id].taken
@@ -379,7 +414,12 @@ function P.overlay(vg,l)
     local cx=x+w*.5
     local cy=y+math.max(160,min(h*.18,190))
     local name=(goal.name or "秘藏").."  "..math.floor(Map.dist(p,goal)+.5).."米"
-    if extra then text(vg,cx,cy+31,extra,16,0xffe86b,0x462b20) end
+    local fieldVisible=left>=.25 and not d.flame and EventView.land(vg,l,E,R,cx,cy)
+    if Island.NearDock() and (not extra or math.floor(t/4)%2==1) then
+        local ev=Events.land(Map)
+        if ev and not ev.done then extra="岛图可追踪 · "..V.flavors[ev.kind].event end
+    end
+    if extra and not fieldVisible then text(vg,cx,cy+31,extra,16,0xffe86b,0x462b20) end
     Kit.Nine(vg,"hud_pill",cx-93,cy-18,186,36,1)
     if goal==d.bearing then glow(vg,cx-59,cy,7) else arrow(vg,cx-59,cy,goal.x-p.x,p.y-goal.y,9) end
     text(vg,cx+11,cy,name,15,0xfff7d1,0x5f361d)

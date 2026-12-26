@@ -31,6 +31,8 @@ local Fishing = require("Game/Fishing")
 local Facilities = require("Game/Facilities")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local EventView=require("Game/EncounterView")
+local Events=require("Game/Encounters")
 local Voyage = require("Game/Voyage")
 local PalmUI = require("Game/PalmUI")
 local Dive = require("Game/Dive")
@@ -2855,6 +2857,8 @@ local function DrawIslandHint(vg)
     WR.hints = {}
     if World.mode ~= "ocean" then return end
     local list = {}
+    local encounter=Events.sea()
+    if encounter then return end
     local dest=Voyage.next()
     if dest and (State.data.level>=2 or State.data.island.active3d or Voyage.log().closed) then
         local arrow=ProjectEdgeBeacon(dest.x,dest.y,10*ppm_,P.gold,"island",dest.name.." ")
@@ -3681,6 +3685,7 @@ function WR.DrawWorld(vg, w, h)
     DrawWakeAndSplash(vg)
     DrawRainOceanSurface(vg, false)
     DrawDebris(vg)
+    EventView.ocean(vg,World,ppm_)
     DrawExtraTiles(vg)
     DrawRaft(vg)
     DrawBuiltFacilities(vg)
@@ -3784,6 +3789,7 @@ function WorldView:Render(nvg)
     else
         WR.Draw(nvg, l)
     end
+    EventView.sea(nvg,l,World)
 end
 
 WR.View = WorldView

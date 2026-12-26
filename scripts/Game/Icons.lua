@@ -467,6 +467,9 @@ local TEX_ALIAS = {
 }
 
 Icons.KINDS = DRAW
+Icons.KINDS.brewery=DRAW.stew_pot
+Icons.KINDS.botany=DRAW.greenhouse
+Icons.KINDS.cellar=DRAW.chest
 Icons.KINDS.aquarium = DRAW.fish_sardine
 Icons.KINDS.museum = DRAW.chest
 Icons.KINDS.reef_gem = DRAW.diamond

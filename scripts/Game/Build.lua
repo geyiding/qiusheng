@@ -204,6 +204,7 @@ function Build.Demolish(gx, gy, deck)
     local key = Build.Key(gx, gy, dk)
     local fac = State.data.raft.facilities[key]
     if fac then
+        if fac.job then return false,"busy" end
         if fac.exhibits and #fac.exhibits>0 then return false,"exhibits" end
         if fac.output or fac.pendingCatch or fac.state=="working" or fac.state=="ready" then return false,"busy" end
         local def = Build.FindDef(fac.id)

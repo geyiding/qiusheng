@@ -473,6 +473,9 @@ C.Builds = {
     { id = "sprinkler",    name = "自动灌溉", icon = "sprinkler",    cat = "home",     level = 12, w = 1, h = 1, xp = 45, comfort = 6,  cost = { { "metal", 3 }, { "plastic", 4 } },                   desc = "自动浇灌船上作物" },
     { id = "aquarium", name = "海洋水族馆", icon = "aquarium", cat = "home", level = 8, w = 1, h = 1, xp = 85, comfort = 16, cost = { {"reef_gem",2},{"glass",5},{"plank",6} }, desc = "环礁、彩礁或冰川采晶" },
     { id = "museum", name = "海洋博物馆", icon = "museum", cat = "home", level = 10, w = 1, h = 1, xp = 90, comfort = 18, cost = { {"anchor_medal",2},{"metal",4},{"plank",8} }, desc = "灯塔、风铃或风暴岛寻章" },
+    {id="brewery",name="海风酿酒坊",icon="brewery",cat="home",level=6,w=1,h=1,xp=55,comfort=8,cost={{"plank",6},{"metal",3},{"glass",3}},desc="用奇遇花材调制六款酒"},
+    {id="botany",name="奇花暖房",icon="botany",cat="home",level=7,w=1,h=1,xp=60,comfort=10,cost={{"glass",5},{"wood",6},{"clay",2}},desc="繁育奇遇种源，收获花材"},
+    {id="cellar",name="珍酿酒窖",icon="cellar",cat="home",level=8,w=1,h=1,xp=70,comfort=14,cost={{"plank",8},{"glass",4},{"metal",2}},desc="陈藏、品鉴与组合特展"},
     { id = "hammock",      name = "海风吊床", icon = "hammock",      cat = "home",     level = 6,  w = 1, h = 1, xp = 25, comfort = 12, cost = { { "cloth", 3 }, { "rope", 4 } },                      desc = "家园舒适度大幅提升" },
     { id = "parasol",      name = "遮阳伞",   icon = "parasol",      cat = "home",     level = 5,  w = 1, h = 1, xp = 20, comfort = 8,  cost = { { "wood", 4 }, { "cloth", 2 } },                      desc = "舒适海滩遮阳装扮" },
 }
