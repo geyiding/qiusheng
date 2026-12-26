@@ -42,7 +42,7 @@ end
 
 function Shark.Hit()
     if not Shark.IsThreat() and Shark.state ~= "circle" then return false, "far" end
-    local dmg = (State.Count("spear") > 0) and 2 or 1
+    local dmg = (State.Count("spear") > 0 or State.Count("harpoon_steel") > 0) and 2 or 1
     Shark.hits = Shark.hits + dmg
     if Shark.hits >= Config.Shark.hitsToRepel then
         Shark.state = "flee"

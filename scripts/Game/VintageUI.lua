@@ -1,192 +1,263 @@
-local UI=require("urhox-libs/UI")
+local Room=require("Game/Venue")
 local Kit=require("Game/UIKit")
 local S=require("Game/State")
 local C=require("Game/Config")
 local V=require("Game/Vintage")
 local Sound=require("Game/Audio")
-local D=require("Game/EncounterView")
 local U={time=0}
 local sin,cos,pi,min,max=math.sin,math.cos,math.pi,math.min,math.max
-local Workshop=UI.Widget:Extend("CellarDisplay")
-local refresh
 local names={botany="奇花暖房",brewery="海风酿酒坊",cellar="珍酿酒窖"}
 local steps={"选香","调和","封桶"}
-local function text(vg,x,y,str,size)
-    nvgFontFace(vg,UI.Theme.FontFace and UI.Theme.FontFace("sans","bold") or "sans")
-    nvgFontSize(vg,size);nvgTextAlign(vg,(NVG_ALIGN_CENTER or 2)+(NVG_ALIGN_MIDDLE or 16))
-    nvgFillColor(vg,nvgRGBA(43,23,14,255));nvgText(vg,x+1,y+1,str)
-    nvgFillColor(vg,nvgRGBA(255,230,151,255));nvgText(vg,x,y,str)
+local function choose(i)
+    U.kind,U.confirm,U.lotId=i,nil,nil
+    for _,lot in ipairs(V.data().lots) do if lot.kind==i then U.lotId=lot.id end end
 end
-local function art(vg,id,x,y,s,alpha)
-    Kit.Draw(vg,id,x-s*.5,y-s*.5,s,s,alpha or 1)
+local function batch(lot)
+    U.kind,U.lotId,U.confirm=lot.kind,lot.id,nil
 end
-local function selectKind(i)
-    U.kind=i;U.confirm=nil;U.lotId=nil
-    for _,v in ipairs(V.data().lots) do if v.kind==i then U.lotId=v.id end end
+local function progress(r,y,ratio,x,w)
+    local v=r.vg_
+    x,w=x or 65,w or 230
+    nvgBeginPath(v);nvgRoundedRect(v,x,y,w,10,5)
+    nvgFillColor(v,nvgRGBA(22,14,9,225));nvgFill(v)
+    nvgBeginPath(v);nvgRoundedRect(v,x+2,y+2,max(1,(w-4)*ratio),6,3)
+    nvgFillColor(v,nvgRGBA(255,201,69,255));nvgFill(v)
 end
-function Workshop:Init(props)
-    props.width="100%";props.height=184;props.flexShrink=0
-    props.onClick=function(_,e)
-        if not e or not U.f or U.f.id~="cellar" then return end
-        local l=self:GetAbsoluteLayout()
-        local index=math.floor(((e.x-l.x)/l.w-.11)/.26)+1
-        local lot=V.lot(V.data().pins[index])
-        if lot then U.kind=lot.kind;U.lotId=lot.id;U.confirm=nil;refresh() end
+local function dial(r,y,radius,q)
+    local v=r.vg_
+    local cursor,c,w=V.dial(q)
+    local function angle(t) return pi*(1.05+.9*t) end
+    local function arc(rad,thick,a,b,col)
+        nvgBeginPath(v);nvgArc(v,180,y,rad,angle(a),angle(b),NVG_CW or 2)
+        nvgStrokeWidth(v,thick);nvgStrokeColor(v,col);nvgStroke(v)
     end
-    UI.Widget.Init(self,props)
+    local function pointer(t,lo,hi,width,col)
+        local a=angle(t)
+        nvgBeginPath(v);nvgMoveTo(v,180+cos(a)*lo,y+sin(a)*lo)
+        nvgLineTo(v,180+cos(a)*hi,y+sin(a)*hi)
+        nvgStrokeWidth(v,width);nvgStrokeColor(v,col);nvgStroke(v)
+    end
+    arc(radius,44,0,1,nvgRGBA(73,31,11,255))
+    arc(radius,39,0,1,nvgRGBA(244,170,47,255))
+    arc(radius,33,0,1,nvgRGBA(33,53,57,255))
+    arc(radius,32,c-w,c+w,nvgRGBA(255,205,43,255))
+    for i=0,40 do
+        local major=i%5==0
+        pointer(i/40,radius+(major and -3 or 6),radius+14,major and 2 or 1,nvgRGBA(255,245,183,252))
+    end
+    pointer(cursor,0,radius+13,7,nvgRGBA(77,16,8,255))
+    pointer(cursor,0,radius+13,4,nvgRGBA(255,68,32,255))
+    r:art("round_gold",180,y,28)
 end
-function Workshop:Render(vg)
-    if not U.f then return end
-    local l=self:GetAbsoluteLayout()
-    local x,y,w,h=l.x,l.y,l.w,l.h
-    if w<1 or h<1 then return end
-    local f,t,q,d=U.f,U.time,U.f.job,V.data()
-    local mid=x+w/2
-    nvgSave(vg);nvgScissor(vg,x,y,w,h)
-    Kit.Draw(vg,f.id=="botany" and "sunhouse" or "barrel_room",x,y,w,h,1)
-    if f.id=="cellar" then
-        for i=1,3 do
-            local cx=x+w*(.24+.26*(i-1))
-            local lot=V.lot(d.pins[i])
-            if lot then
-                local size=min(w*.246,h*.64)
-                art(vg,"bottle"..lot.kind,cx,y+h*.77-size*.51,size)
-                text(vg,cx,y+h*.90,V.titles[lot.rank],14)
-            else
-                text(vg,cx,y+h*.59,"空展位",14)
-            end
+local function brewery(r,h,d,q,i,info)
+    local brewing=q and not q.left
+    local stage=q and min(3,q.step) or 0
+    for j=1,3 do
+        local x=180+92*(j-2)
+        if stage==j then
+            Kit.Nine(r.vg_,"btn_gold",x-42,77,84,34,1)
+            r:txt(x,93,steps[j],17,70,true)
+        else r:pill(x,94,78,steps[j],15) end
+    end
+    r:art("venue_tag",278,h*.289,121,123)
+    r:txt(278,h*.289-4,info.name,16,91,true)
+    r:txt(274,h*.289+19,q and (V.titles[V.rank(q)]) or info.plant,14,81,true)
+    r:art("bottle"..i,279,h*.502,138)
+    r:art("bloom"..i,56,h*.601,87)
+    r:item(C.Items[info.base].icon,139,h*.615,62)
+    if q then
+        for j=1,11 do
+            local a=(j*.29+U.time*.55)%1
+            local v=r.vg_
+            nvgBeginPath(v);nvgCircle(v,119+sin(j*4.9+U.time)*50,h*(.432-.088*a),1+j%3)
+            nvgFillColor(v,nvgRGBA(238,255,207,math.floor(201*(1-a))));nvgFill(v)
         end
+    end
+    if brewing then
+        local y=h-85
+        dial(r,y,min(122,h*.32-128),q)
+        r:pill(180,h*.677,227,"指针进金区时按下 · 命中 "..q.hits,14)
+        r:btn("vtMain",180,h-43,158,steps[q.step],"gold",52)
+    elseif q then
+        r:txt(180,h*.713,q.left>0 and "封桶中  "..math.ceil(q.left).."秒" or "熟成完毕",20)
+        progress(r,h*.764,1-q.left/45)
+        r:pill(180,h*.833,289,d.itinerary>q.trip and "远航加成 · 品质 +1" or "装瓶前探索另一座岛的地标可加一星")
+        r:btn("vtMain",180,h-47,159,"装瓶",q.left>0 and "wood" or "gold")
     else
-        local size=min(h*.67,w*.32)
-        local growing=f.id=="botany"
-        if growing then
-            size=size*(q and (.56+.44*(1-q.left/95)) or .94)
-            art(vg,"bloom"..U.kind,mid,y+h*.775-size*.52,size,d.species[tostring(U.kind)] and 1 or .55)
-        else
-            art(vg,"bloom"..U.kind,mid-w*.24,y+h*.60,size*.57)
-            art(vg,"bottle"..U.kind,mid,y+h*.77-size*.51+sin(t*2)*2,size)
-            require("Game/Icons").Draw(vg,C.Items[V.flavors[U.kind].base].icon,mid+w*.24-size*.27,y+h*.6-size*.27,size*.54,size*.54)
-        end
-        if q then
-            for i=1,12 do
-                local k=(i*.31+t*.42)%1
-                nvgBeginPath(vg);nvgCircle(vg,mid+sin(i*4.12+t*.4)*size*.48,y+h*(.7-.55*k),1+i%3)
-                nvgFillColor(vg,nvgRGBA(255,232,126,math.floor(188*(1-k))));nvgFill(vg)
-            end
-            if q.left then
-                local ratio=1-q.left/(growing and 95 or 45)
-                nvgBeginPath(vg);nvgRoundedRect(vg,x+w*.15,y+h*.855,w*.70,8,4)
-                nvgFillColor(vg,nvgRGBA(33,21,12,230));nvgFill(vg)
-                nvgBeginPath(vg);nvgRoundedRect(vg,x+w*.15,y+h*.855,max(1,w*.70*ratio),8,4)
-                nvgFillColor(vg,nvgRGBA(255,198,57,255));nvgFill(vg)
-            else D.dial(vg,mid,y+h*.84,w*.72,V.dial(q)) end
-        end
+        r:hit("recipes",279,h*.465,140,h*.32)
+        r:txt(180,h*.719,info.plant.." "..d.herbs[i].."/1   ·   "..C.Items[info.base].name.." "..S.Count(info.base).."/1   ·   玻璃 "..S.Count("glass").."/1",16,330)
+        r:pill(180,h*.796,257,d.herbs[i]>0 and "三次命中金区，每次加一星" or "花材来源 · "..info.event,15)
+        r:btn("vtMain",184,h-50,167,"开始调酿","gold",51)
     end
-    nvgRestore(vg)
+    r:tool("recipes",47,h-57,"book","酒谱",72)
 end
-local function lots()
-    local list,idx={},1
-    for _,lot in ipairs(V.data().lots) do
-        if lot.kind==U.kind then
-            list[#list+1]=lot
-            if lot.id==U.lotId then idx=#list end
+local function pot(r,x,y,i,size,alpha,scale)
+    r:art("venue_pot",x,y-size*.25,size*.74,size*.55)
+    r:art("bloom"..i,x,y-size*(.33+.41*scale),size*scale,size*scale,alpha)
+end
+local function garden(r,h,d,q,i,info)
+    local seed=d.species[tostring(i)]
+    local ready=q and q.left<=0
+    r:pill(104,92,176,"淡水杯 ×"..S.Count("cup_freshwater").."   叶 ×"..S.Count("leaf"),14)
+    for j=1,6 do
+        local col=(j-1)%3
+        local x=180+(col-1)*114
+        local y=h*((j<=3 and .367 or .574)+(col==1 and 0 or .017))
+        local found=d.species[tostring(j)]
+        if i==j then r:glow(x,y-46,77) end
+        pot(r,x,y,j,i==j and 96 or 83,found and 1 or .35,1)
+        r:pill(x,y+10,92,found and V.flavors[j].plant.." ×"..d.herbs[j] or "未发现",13)
+        r:hit("vtItem"..j,x,y-41,107,130)
+    end
+    local y=h*.849
+    if ready then r:glow(95,y-85,107) end
+    pot(r,95,y,i,127,seed and 1 or .58,q and 1-.51*q.left/95 or 1)
+    r:pill(95,y-8,107,info.plant,16)
+    r:pill(252,h*.674,186,seed and "采自"..seed.origin or (i<=3 and "海上 · " or "岛上 · ")..info.event,14)
+    local msg=seed and "浇水繁育 · 保留种源" or "完成奇遇解锁种源"
+    if q then
+        msg=ready and ("可采收 ×"..(q.fed and 3 or 2)) or "生长中  "..math.ceil(q.left).."秒"
+        if not ready then progress(r,h*.835,1-q.left/95,173,158) end
+    end
+    r:pill(252,h*.739,186,msg,16)
+    if q and not ready then r:pill(252,h*.796,175,q.fed and "已施肥 · 多收一份" or "施肥提速并增产",14) end
+    if ready then
+        r:tool("vtMain",174,h-54,"basket","采收",98,66)
+        r:hit("vtMain",95,y-76,121,150)
+    elseif q then
+        if not q.fed then r:tool("vtAlt",184,h-53,"feed","施肥 · 叶×2",123) end
+    else r:tool("vtMain",178,h-54,"water","浇水 ×1",99) end
+    r:tool("recipes",48,h-52,"book","花册",73,46)
+end
+local function cellar(r,h,d,q,i,info)
+    for j=1,3 do
+        local x=184+75*(j-2)
+        local v=V.lot(d.pins[j])
+        if v then
+            if v.id==U.lotId then r:glow(x,h*.254,50) end
+            r:art("bottle"..v.kind,x,h*.299-36,75)
+        else r:txt(x,h*.26,"+",28) end
+        r:hit("pin"..j,x,h*.299-36,75,88)
+    end
+    r:pill(180,h*.352,198,"陈列 "..#d.pins.."/3   ·   藏酒 "..#d.lots.."/24",15)
+    local lot=V.lot(U.lotId)
+    local y=h*.635
+    r:arrows(y,"vtPrev","vtNext")
+    r:glow(141,y,118)
+    nvgSave(r.vg_);nvgTranslate(r.vg_,137,y);nvgRotate(r.vg_,.22)
+    r:art("bottle"..i,0,0,213,213,lot and 1 or .56)
+    nvgRestore(r.vg_)
+    r:hit("recipes",137,y,183,209)
+    r:art("venue_tag",266,y+14,149,193)
+    r:txt(266,y-14,info.name,18,118,true)
+    if lot then
+        r:txt(266,y+10,V.titles[lot.rank].." · 第"..lot.id.."号",14,112,true)
+        r:txt(266,y+31,"陈藏 "..math.floor(lot.age).."/900秒",13,114,true)
+        r:txt(266,y+51,"第"..lot.day.."天",13,105,true)
+        r:txt(254,y+71,lot.origin,13,82,true)
+    else
+        r:txt(266,y+6,"尚未入窖",15,110,true)
+        r:txt(266,y+31,info.event,14,108,true)
+        r:txt(266,y+53,info.plant,14,97,true)
+    end
+    local pinned=lot and V.pinIndex(lot.id)
+    if lot and not pinned then
+        r:btn("vtAlt",193,h*.833,124,"售 "..V.price(lot).."金")
+    else
+        r:pill(180,h*.833,194,pinned and "展位 "..pinned.." · 撤下后可出售" or "在酿酒坊装瓶后入窖")
+    end
+    r:tool("recipes",44,h-51,"book","酒藏",68,48)
+    r:btn("exhibition",129,h-44,87,"办展","red",45)
+    r:btn("vtMain",224,h-44,97,pinned and "撤下" or "上架",lot and "gold" or "wood")
+end
+local function recipes(r,d)
+    local id=U.f.id
+    local plant=id=="botany"
+    local stored=id=="cellar"
+    local y=r:sheet(plant and "奇花图册" or stored and "珍酿收藏" or "海风酒谱",492)
+    local known,record=0,0
+    for j=1,6 do
+        if d.species[tostring(j)] then known=known+1 end
+        if d.record[tostring(j)] then record=record+1 end
+    end
+    r:txt(180,y+70,"种源 "..known.."/6    酒谱 "..record.."/6    藏酒 "..#d.lots.."/24",14,295,true)
+    for j,info in ipairs(V.flavors) do
+        local x=81+(j-1)%3*99
+        local cy=y+142+((j-1)//3)*133
+        local seed=d.species[tostring(j)]
+        local qty=d.herbs[j]
+        if stored then
+            qty=0
+            for _,lot in ipairs(d.lots) do if lot.kind==j then qty=qty+1 end end
         end
+        if U.kind==j then r:glow(x,cy,62) end
+        r:art((plant and "bloom" or "bottle")..j,x,cy,80,80,(qty>0 or seed) and 1 or .45)
+        r:txt(x,cy+51,plant and info.plant or info.name,15,96,true)
+        local best=d.record[tostring(j)]
+        local note=stored and ("×"..qty..(best and " · "..V.titles[best] or "")) or (seed and "花材 ×"..qty or info.event)
+        r:txt(x,cy+72,note,13,95,true)
+        r:hit("vtItem"..j,x,cy+17,96,128)
     end
-    return list,idx
+    r:txt(180,y+387,stored and "左右翻看不同批次的藏酒" or "点选品种查看详情",15,290,true)
+    r:btn("back",180,y+441,146,"返回")
 end
-local function buttonState(b,title,why)
-    b:SetVisible(title~=nil)
-    if title then b:SetText(title);b:SetDisabled(not not why,why) end
-end
-refresh=function()
-    local f=U.f
-    if not f then return end
-    local d,q,i=V.data(),f.job,U.kind
-    local info,seed=V.flavors[i],d.species[tostring(i)]
-    local isCellar=f.id=="cellar"
-    local plant=f.id=="botany"
-    local n,count=0,0
-    for j,cell in ipairs(U.cells) do
-        local key=tostring(j)
-        if d.species[key] then n=n+1 end
-        if d.record[key] then count=count+1 end
-        cell.bg:SetPreset(i==j and "cell_sel" or "cell")
-        cell.icon.key=(plant and "bloom" or "bottle")..j
-        cell.icon.dim=not (isCellar and d.record[key] or not isCellar and d.species[key])
-        local sum=0
-        if isCellar then for _,lot in ipairs(d.lots) do if lot.kind==j then sum=sum+1 end end end
-        cell.qty:SetText(isCellar and ("×"..sum) or d.species[key] and ("×"..d.herbs[j]) or "未发现")
-    end
-    U.title:SetText(names[f.id])
-    U.status:SetText("种源 "..n.."/6    酒谱 "..count.."/6    藏酒 "..#d.lots.."/24")
-    U.prev:SetVisible(isCellar);U.next:SetVisible(isCellar)
-    U.topic:SetVisible(isCellar);U.theme:SetVisible(isCellar);U.show:SetVisible(isCellar)
-    U.claim:SetVisible(seed and (seed.held or 0)>0 or false)
-    if isCellar then
-        local list,j=lots()
-        local lot=list[j]
-        U.name:SetText(info.name..(#list>0 and ("  "..j.."/"..#list) or ""))
-        U.prev:SetDisabled(#list<2,"仅有这一批");U.next:SetDisabled(#list<2,"仅有这一批")
-        local pinned=lot and V.pinIndex(lot.id)
+local function sheet(r,d)
+    if U.page=="recipes" then recipes(r,d);return end
+    if U.page=="sell" then
+        local lot=V.lot(U.confirm)
+        local y=r:sheet("出售藏酒",317)
         if lot then
-            U.lotId=lot.id
-            U.details:SetText(string.format("第%d天 · %s · %s · 第%d号",lot.day,lot.origin,V.titles[lot.rank],lot.id))
-            U.hint:SetText("陈藏 "..math.floor(lot.age).."/900秒  ·  最高 "..V.titles[d.record[tostring(i)] or lot.rank])
-        else
-            U.details:SetText("从"..info.event.."取得"..info.plant)
-            U.hint:SetText(d.record[tostring(i)] and ("历史最高 · "..V.titles[d.record[tostring(i)]]) or "在酿酒坊装瓶后收入酒窖")
+            r:art("bottle"..lot.kind,180,y+121,105)
+            r:txt(180,y+191,V.flavors[lot.kind].name.." · 第"..lot.id.."号",17,267,true)
+            r:txt(180,y+220,"售价 "..V.price(lot).." 金 · 售出后无法取回",14,280,true)
+            r:btn("sell",246,y+265,129,"确认出售","red")
         end
-        buttonState(U.main,pinned and "撤下" or "上架",not lot and "还没有这款酒")
-        buttonState(U.alt,lot and (U.confirm==lot.id and "确认出售" or "售 "..V.price(lot).."金") or nil,pinned and "先撤下展品")
+        r:btn("back",107,y+265,112,"取消")
+    elseif U.page=="show" then
         local s=V.suites[U.suite]
-        U.topic:SetText(s[1].." · "..(d.awards[s[1]] and "已获章" or "首展120金 + 精钢×2"))
-        U.theme:SetText(V.flavors[s[2]].name.." · "..V.flavors[s[3]].name.." · "..V.flavors[s[4]].name)
-        U.show:SetDisabled(d.awards[s[1]]==true,"已获此章")
-    else
-        U.name:SetText(plant and info.plant or info.name)
-        U.details:SetText((i<=3 and "海上" or "岛上").." · "..info.event.." · "..info.plant.." ×"..d.herbs[i])
-        if plant then
-            local ready=q and q.left<=0
-            U.hint:SetText(q and (ready and "花已盛开，可采收" or ("还有 "..math.ceil(q.left).." 秒 · "..(q.fed and "已施肥" or "施肥提速并增产"))) or
-                (seed and ("采自"..seed.origin.." · 浇水繁育，种源永久保留") or "先完成该奇遇，解锁种源"))
-            buttonState(U.main,ready and "采收" or q and "生长中" or "浇水×1",not seed and "尚未获得种源" or q and not ready and "正在生长")
-            buttonState(U.alt,q and not q.fed and not ready and "施肥 · 叶×2" or nil)
-            if not q and seed then U.details:SetText(info.plant.." ×"..d.herbs[i].." · 淡水杯 "..S.Count("cup_freshwater").."/1") end
-        elseif q then
-            if q.left then
-                U.details:SetText((q.left>0 and ("封桶 "..math.ceil(q.left).."秒") or "可装瓶").." · "..V.titles[V.rank(q)])
-                U.hint:SetText(d.itinerary>q.trip and "已有远航加成 · 品质 +1" or "装瓶前探索另一岛地标可加一星")
-                buttonState(U.main,"装瓶",q.left>0 and "封桶尚未完成")
-            else
-                U.details:SetText(steps[q.step].." "..q.step.."/3 · 金区命中 "..q.hits.." 次")
-                U.hint:SetText("指针进入金色区域时按下，每次命中加一星")
-                buttonState(U.main,steps[q.step])
+        local y=r:sheet(s[1],348)
+        for j=2,4 do
+            local x=180+96*(j-3)
+            local placed=false
+            for _,id in ipairs(d.pins) do
+                local lot=V.lot(id)
+                if lot and lot.kind==s[j] then placed=true end
             end
-            buttonState(U.alt,nil)
-        else
-            U.hint:SetText(C.Items[info.base].name.." "..S.Count(info.base).."/1 · 玻璃 "..S.Count("glass").."/1 · 花材 1 份")
-            buttonState(U.main,"开始调酿",d.herbs[i]<1 and "需要"..info.plant)
-            buttonState(U.alt,nil)
+            r:art("bottle"..s[j],x,y+117,82,82,placed and 1 or .43)
+            r:txt(x,y+171,V.flavors[s[j]].name,15,95,true)
+            r:txt(x,y+196,placed and "在展" or "待上架",13,90,true)
+        end
+        r:txt(180,y+239,d.awards[s[1]] and "已获主题章" or "首展 120 金 · 精钢 ×2",16,289,true)
+        r:btn("vtNextSet",111,y+292,121,"换主题")
+        r:btn("vtShow",249,y+292,120,"办展","gold")
+    elseif U.page=="travel" then
+        local y=r:sheet("船上场馆",309)
+        for j,id in ipairs({"botany","brewery","cellar"}) do
+            local cy=y+j*68+27
+            r:item(id,84,cy,57)
+            r:btn("vt"..id,216,cy,174,names[id],U.f.id==id and "gold" or "wood")
         end
     end
 end
-local Mini=UI.Widget:Extend("VintageIcon")
-function Mini:Init(props) UI.Widget.Init(self,props) end
-function Mini:Render(vg)
-    local l=self:GetAbsoluteLayout()
-    if self.key then Kit.Draw(vg,self.key,l.x,l.y,l.w,l.h,self.dim and .33 or 1) end
+local rooms={botany=garden,brewery=brewery,cellar=cellar}
+function U.draw(r,h)
+    local d,i=V.data(),U.kind
+    rooms[U.f.id](r,h,d,U.f.job,i,V.flavors[i])
+    r:btn("travel",315,h-44,73,"场馆")
+    local seed=d.species[tostring(i)]
+    if seed and (seed.held or 0)>0 then
+        local y=U.f.id=="brewery" and h*.22 or U.f.id=="cellar" and h*.41 or h*.15
+        r:btn("vtClaim",68,y,111,"取寄存 ×"..seed.held)
+    end
+    if U.page then sheet(r,d) end
 end
 function U.update(dt)
     if not U.f then return end
     U.time=U.time+dt
     local q=U.f.job
     if q then
-        if not q.left then q.t=q.t+dt
-        else
-            local before=math.ceil(q.left)
-            q.left=max(0,q.left-dt)
-            if math.ceil(q.left)~=before then refresh() end
-        end
+        if q.left then q.left=max(0,q.left-dt)
+        elseif not U.page then q.t=q.t+dt end
     end
 end
 function U.present(lot,card)
@@ -196,91 +267,76 @@ function U.present(lot,card)
         drawArt=function(vg,x,y,w,h) Kit.Draw(vg,"bottle"..lot.kind,x,y,w,h,1) end})
 end
 function U.build(make,label,open,toast,ink,current,switch,card)
-    local function line(size,h)
-        return label("",size,ink,true,false,{width="100%",height=h,textAlign="center",pointerEvents="none"})
-    end
-    local function row(kids,h)
-        return UI.Panel({width="100%",height=h or 40,flexShrink=0,flexDirection="row",alignItems="center",gap=5,children=kids})
-    end
-    local function btn(id,txt,fn,width,gold)
-        return Kit.Button({id="vt"..id,text=txt,variant=gold and "gold" or "wood",height=38,width=width,flexGrow=width and 0 or 1,flexBasis=not width and 0 or nil,fontSize=14,paddingHorizontal=4,onClick=fn})
-    end
-    local function apply(action)
-        if not U.f or U.time<U.lock then return end
-        local ok,msg,lot=action()
+    local function apply(fn,...)
+        if U.time<U.lock then return end
+        local ok,msg,lot=fn(...)
         U.lock=U.time+.21
         Sound.Play(ok and "pickup" or "deny",.7)
         if lot then
+            U.lotId=lot.id
             U.present(lot,card)
         else toast(msg,ok and "success" or "warning") end
-        refresh()
+        return ok
     end
-    local tabs={}
-    for _,id in ipairs({"botany","brewery","cellar"}) do
-        tabs[#tabs+1]=btn(id,names[id],function()
-            if U.f.id==id then return end
-            for _,f in pairs(S.data.raft.facilities) do
-                if f.id==id and V.valid(f) then switch(f);return end
+    function U.press(id)
+        local f,d=U.f,V.data()
+        local item=tonumber(id:match("^vtItem(%d+)$"))
+        local slot=tonumber(id:match("^pin(%d+)$"))
+        local dest=id:sub(3)
+        if id=="paper" then return
+        elseif id=="back" then U.page=nil;U.confirm=nil
+        elseif id=="travel" then U.page="travel"
+        elseif names[dest] then
+            if f.id==dest then U.page=nil;return end
+            for _,other in pairs(S.data.raft.facilities) do
+                if other.id==dest and V.valid(other) then switch(other);return end
             end
-            toast("请先建造或修复"..names[id],"warning")
-        end)
-    end
-    U.tabs=tabs;U.status=line(14,22)
-    U.cells={}
-    local list={}
-    for j=1,6 do
-        local icon=Mini({width=42,height=42,pointerEvents="none"})
-        local c={icon=icon,bg=Kit.NineSlice({preset="cell"}),qty=label("",11,C.UIColor.text,true,true,{height=16,textAlign="center"})}
-        list[j]=UI.Panel({id="vtItem"..j,height=67,flexGrow=1,flexBasis=0,alignItems="center",justifyContent="center",
-            children={c.bg,icon,c.qty},onClick=function()
-                if U.f.job then toast("请先完成当前批次");return end
-                selectKind(j);refresh()
-            end})
-        U.cells[j]=c
-    end
-    local function turn(delta)
-        local list,j=lots()
-        if #list>0 then U.lotId=list[(j-1+delta)%#list+1].id;U.confirm=nil;refresh() end
-    end
-    U.prev=btn("Prev","<",function()turn(-1)end,41)
-    U.next=btn("Next",">",function()turn(1)end,41)
-    U.name=label("",17,ink,true,false,{flexGrow=1,flexBasis=0,height=28,textAlign="center"})
-    U.details=line(14,23);U.hint=line(13,22);U.topic=line(13,21);U.theme=line(13,22)
-    U.main=btn("Main","调酿",function()
-        local f=U.f
-        U.confirm=nil
-        if f.id=="botany" then apply(function()return V.grow(f,U.kind)end)
-        elseif f.id=="cellar" then apply(function()return V.pin(f,U.lotId)end)
-        elseif not f.job then apply(function()return V.start(f,U.kind)end)
-        elseif not f.job.left then apply(function()return V.press(f)end)
-        else apply(function()return V.bottle(f)end) end
-    end,nil,true)
-    U.alt=btn("Alt","施肥",function()
-        if U.f.id=="botany" then apply(function()return V.grow(U.f,U.kind)end)
-        elseif U.confirm~=U.lotId then U.confirm=U.lotId;refresh()
-        else
-            apply(function()
-                local ok,msg=V.sell(U.f,U.lotId)
-                if ok then selectKind(U.kind) end
-                return ok,msg
-            end)
+            toast("请先建造或修复"..names[dest],"warning");return
+        elseif id=="recipes" then U.page="recipes"
+        elseif id=="exhibition" then U.page="show"
+        elseif id=="vtNextSet" then U.suite=U.suite%#V.suites+1
+        elseif id=="vtShow" then apply(V.show,f,U.suite);return
+        elseif id=="vtClaim" then apply(V.claim,U.kind);return
+        elseif item then
+            if f.job and f.job.i~=item then toast("请先完成当前批次");return end
+            choose(item);U.page=nil
+        elseif slot then
+            local lot=V.lot(d.pins[slot])
+            if lot then batch(lot) else U.page="recipes" end
+        elseif id=="vtPrev" or id=="vtNext" then
+            local _,at=V.lot(U.lotId)
+            if #d.lots>0 then
+                batch(d.lots[((at or (id=="vtNext" and 0 or 1))-1+(id=="vtNext" and 1 or -1))%#d.lots+1])
+            else choose((U.kind-1+(id=="vtNext" and 1 or -1))%6+1) end
+        elseif id=="sell" then
+            if U.confirm==U.lotId and apply(V.sell,f,U.confirm) then
+                U.page=nil;choose(U.kind)
+                if not U.lotId and #d.lots>0 then batch(d.lots[#d.lots]) end
+            end
+            return
+        elseif id=="vtAlt" and f.id=="cellar" then U.confirm=U.lotId;U.page="sell"
+        elseif id=="vtMain" or id=="vtAlt" then
+            if f.id=="botany" then
+                if id=="vtAlt" and (not f.job or f.job.left<=0) then return end
+                apply(V.grow,f,U.kind)
+            elseif f.id=="cellar" then apply(V.pin,f,U.lotId)
+            elseif not f.job then apply(V.start,f,U.kind)
+            elseif not f.job.left then apply(V.press,f)
+            else apply(V.bottle,f) end
+            return
         end
-    end)
-    U.claim=btn("Claim","取寄存",function()apply(function()return V.claim(U.kind)end)end,72)
-    U.show=btn("Show","办展",function()apply(function()return V.show(U.f,U.suite)end)end,nil,true)
-    U.suiteRow=row({btn("NextSet","换主题",function()U.suite=U.suite%#V.suites+1;refresh()end),U.show})
-    local manage=btn("Manage","管理",function()open("facility")end,65)
-    U.popup=make("vintage","海风酿酒坊",{row(tabs),U.status,Workshop({}),row(list,67),row({U.prev,U.name,U.next}),
-        U.details,U.hint,row({manage,U.claim,U.alt,U.main}),U.topic,U.theme,U.suiteRow},
-        {width="94%",paddingHorizontal=18,gap=5,onOpen=function()
-            U.f=current()
-            U.suite=U.suite or 1
-            U.lock=0;U.time=0
-            U.suiteRow:SetVisible(U.f.id=="cellar")
-            for i,id in ipairs({"botany","brewery","cellar"}) do U.tabs[i]:SetVariant(U.f.id==id and "gold" or "wood") end
-            selectKind(U.f.job and U.f.job.i or U.last or 1)
-            refresh()
-        end,onClose=function() U.last=U.kind;U.f=nil end})
-    U.title=U.popup.titleLbl
+        Room.click()
+    end
+    Room.attach(U,make,open,"vintage",function()
+        U.f=current()
+        U.suite,U.lock,U.time=U.suite or 1,0,0
+        local d=V.data()
+        local i=U.f.job and U.f.job.i or U.last or 1
+        if not U.f.job and U.f.id~="cellar" and not d.species[tostring(i)] then
+            for j=1,6 do if d.species[tostring(j)] then i=j;break end end
+        end
+        choose(i)
+        if U.f.id=="cellar" and not U.lotId and #d.lots>0 then batch(d.lots[#d.lots]) end
+    end,function() U.last=U.kind end)
 end
 return U

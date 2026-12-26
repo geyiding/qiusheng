@@ -236,6 +236,14 @@ C.DebrisOrder = { "plank", "crate", "barrel", "coconut", "leaves", "bottle", "me
 -- cat: mat(材料) | food(食物) | tool(工具) | seed(种子)
 -- ---------------------------------------------------------------------------
 C.Items = {
+    claw_part = {name="巨蟹钳",icon="arm_claw_part",cat="mat",stack=99,sell=12,weaponPart=true,desc="击败椰林浅滩的岩蟹获得"},
+    tusk_part = {name="山猪獠牙",icon="arm_tusk_part",cat="mat",stack=99,sell=12,weaponPart=true,desc="击败风铃高地的山猪获得"},
+    venom_part = {name="蛇毒囊",icon="arm_venom_part",cat="mat",stack=99,sell=12,weaponPart=true,desc="击败红树沼泽的红树蝮获得"},
+    jelly_part = {name="电母核心",icon="arm_jelly_part",cat="mat",stack=99,sell=12,weaponPart=true,desc="击败珊瑚彩礁和双潮环礁的电水母获得"},
+    magma_part = {name="熔岩核心",icon="arm_magma_part",cat="mat",stack=99,sell=12,weaponPart=true,desc="击败黑曜火山岛的熔甲蟹获得"},
+    frost_part = {name="霜狼牙",icon="arm_frost_part",cat="mat",stack=99,sell=12,weaponPart=true,desc="击败极光冰川岛的霜狼获得"},
+    thunder_part = {name="雷霆结晶",icon="arm_thunder_part",cat="mat",stack=99,sell=12,weaponPart=true,desc="击败风暴遗迹的雷石灵获得"},
+    star_part = {name="星陨金属",icon="arm_star_part",cat="mat",stack=99,sell=12,weaponPart=true,desc="击败星盘密藏岛的星石卫获得"},
     reef_gem = { name="珊瑚晶", icon="reef_gem", cat="mat", stack=30, sell=48, desc="水族馆用料 · 双潮环礁、珊瑚彩礁岛、极光冰川岛" },
     anchor_medal = { name="古锚章", icon="anchor_medal", cat="mat", stack=30, sell=55, desc="博物馆用料 · 灯塔礁、风铃高地、风暴失落遗迹" },
     -- 基础与加工材料
@@ -342,12 +350,12 @@ C.Items = {
     rod_2           = { name = "竹节鱼竿", icon = "rod_2",          cat = "tool", stack = 1,  sell = 18, desc = "拉杆成功率 +10% · 咬钩更快" },
     rod_3           = { name = "金属鱼竿", icon = "rod_3",          cat = "tool", stack = 1,  sell = 35, desc = "拉杆成功率 +20% · 易出海珍" },
     rod_4           = { name = "碳素鱼竿", icon = "rod_4",          cat = "tool", stack = 1,  sell = 60, desc = "拉杆成功率 +30% · 极速咬钩" },
-    spear           = { name = "防身鱼叉", icon = "spear",          cat = "tool", stack = 1,  sell = 20, desc = "击退靠近木筏的鲨鱼" },
+    spear           = { name = "防身鱼叉", icon = "spear",          cat = "tool", stack = 1,  sell = 20, desc = "可装备登岛，也能击退鲨鱼" },
     watering_can    = { name = "铜洒水壶", icon = "watering_can",   cat = "tool", stack = 1,  sell = 18, desc = "为种植箱作物浇水" },
     shovel          = { name = "海岛铁铲", icon = "shovel",         cat = "tool", stack = 1,  sell = 16, desc = "在岛上挖掘沙砾与宝藏X点" },
     telescope       = { name = "黄铜望远镜", icon = "telescope",    cat = "tool", stack = 1,  sell = 24, desc = "使用揭示大范围海图迷雾", use = { action = "telescope" } },
     radio_beacon    = { name = "远洋无线电", icon = "radio_beacon", cat = "tool", stack = 1,  sell = 48, desc = "追踪未探明岛屿与古灯塔", use = { action = "radio_beacon" } },
-    harpoon_steel   = { name = "精钢三叉戟", icon = "harpoon_steel",cat = "tool", stack = 1,  sell = 45, desc = "水下射叉翻倍且破甲大鱼" },
+    harpoon_steel   = { name = "精钢三叉戟", icon = "harpoon_steel",cat = "tool", stack = 1,  sell = 45, desc = "可装备登岛，水下射叉伤害翻倍" },
 
     -- 种子
     seed_potato     = { name = "土豆种子", icon = "seed_potato",    cat = "seed", stack = 30, sell = 2,  desc = "1级种植，3分收获可烤熟" },
@@ -360,6 +368,7 @@ C.Items = {
 }
 
 C.ItemOrder = {
+    "claw_part","tusk_part","venom_part","jelly_part","magma_part","frost_part","thunder_part","star_part",
     "reef_gem", "anchor_medal",
     "wood", "scrap", "coin", "leaf", "plastic", "plank", "nail", "rope", "cloth",
     "metal", "glass", "sand", "stone", "clay", "straw", "herb", "obsidian", "ice_crystal", "glow_kelp", "sulfur",
@@ -473,6 +482,10 @@ C.Builds = {
     { id = "sprinkler",    name = "自动灌溉", icon = "sprinkler",    cat = "home",     level = 12, w = 1, h = 1, xp = 45, comfort = 6,  cost = { { "metal", 3 }, { "plastic", 4 } },                   desc = "自动浇灌船上作物" },
     { id = "aquarium", name = "海洋水族馆", icon = "aquarium", cat = "home", level = 8, w = 1, h = 1, xp = 85, comfort = 16, cost = { {"reef_gem",2},{"glass",5},{"plank",6} }, desc = "环礁、彩礁或冰川采晶" },
     { id = "museum", name = "海洋博物馆", icon = "museum", cat = "home", level = 10, w = 1, h = 1, xp = 90, comfort = 18, cost = { {"anchor_medal",2},{"metal",4},{"plank",8} }, desc = "灯塔、风铃或风暴岛寻章" },
+    {id="armory",name="武器工坊",icon="armory",cat="facility",level=2,w=1,h=1,xp=30,comfort=3,cost={{"wood",6},{"scrap",3}},desc="制作武器，查看材料产地"},
+    {id="smithy",name="锻造台",icon="smithy",cat="facility",level=4,w=1,h=1,xp=40,comfort=4,cost={{"stone",6},{"metal",2},{"wood",3}},desc="强化至+5，+3可镶嵌"},
+    {id="arms_hall",name="武器陈列馆",icon="arms_hall",cat="home",level=6,w=1,h=1,xp=50,comfort=12,cost={{"plank",5},{"glass",3},{"metal",2}},desc="收藏与陈列武器"},
+    {id="ammo_bench",name="弹药台",icon="ammo_bench",cat="facility",level=3,w=1,h=1,xp=30,comfort=3,cost={{"plank",3},{"scrap",3}},desc="制作箭矢、弹丸和特种弹"},
     {id="brewery",name="海风酿酒坊",icon="brewery",cat="home",level=6,w=1,h=1,xp=55,comfort=8,cost={{"plank",6},{"metal",3},{"glass",3}},desc="用奇遇花材调制六款酒"},
     {id="botany",name="奇花暖房",icon="botany",cat="home",level=7,w=1,h=1,xp=60,comfort=10,cost={{"glass",5},{"wood",6},{"clay",2}},desc="繁育奇遇种源，收获花材"},
     {id="cellar",name="珍酿酒窖",icon="cellar",cat="home",level=8,w=1,h=1,xp=70,comfort=14,cost={{"plank",8},{"glass",4},{"metal",2}},desc="陈藏、品鉴与组合特展"},

@@ -15,7 +15,15 @@ args.add_argument("--frames", type=int, default=85)
 args.add_argument("--archipelago", action="store_true")
 args.add_argument("--galleries",action="store_true")
 args.add_argument("--field",action="store_true")
+args.add_argument("--arms",action="store_true")
 opts = args.parse_args()
+if opts.arms:
+    print("武器试玩 · 独立访客存档    0 继续")
+    print("1 熔岩战斧   2 冰霜长弓   3 雷霆重锤   4 霰弹枪   5 电击长鞭")
+    print("6 武器工坊   7 锻造台     8 弹药台     9 武器陈列馆")
+    print("WASD 移动  J 按住攻击  K 技能  L 翻滚  Q 切换  R 武库  空格 采集")
+    selection=input("输入编号后回车，默认熔岩战斧 > ").strip()
+    weapon=["resume","lava","frostbow","storm","shotgun","whip","armory","smithy","ammo_bench","arms_hall"][int(selection) if selection in list("0123456789") else 1]
 if opts.field:
     print("远航奇遇 · 独立访客档   0 继续奇遇档")
     print("1 海豚引航   2 沉船抢险   3 幼鲸解网")
@@ -42,6 +50,8 @@ for folder in (".project", "assets", "scripts"):
     shutil.copytree(root / folder, dest / folder, dirs_exist_ok=True)
 save = dest / "scripts/Game/Save.lua"
 prefix = f"palm_qa_{uuid.uuid4().hex}_" if opts.shot else ("voyage_trial_" if opts.voyage else "palm_trial_")
+if opts.arms and not opts.shot:
+    prefix = "combat_trial_"
 if opts.field and not opts.shot:
     prefix = "wine_gallery_" if int(field)>=7 else "event_trial_"
 if opts.galleries and not opts.shot:
@@ -54,6 +64,8 @@ prefs.write_text(prefs.read_text(encoding="utf-8").replace('"prefs.json"', '"' +
 with (dest / "scripts/main.lua").open("a",encoding="utf-8") as f:
     f.write("\n" + (root / "devtools/PalmTrial.lua").read_text(encoding="utf-8"))
 params = [runtime, "main.lua", f"-tapcode_dir={dest}", "-skip_login", "-p=Res", "-w", f"-width={opts.width}", f"-height={opts.height}"]
+if opts.arms:
+    params.append(f"-arms={weapon}")
 if opts.field:
     params.append(f"-field={field}")
 if opts.galleries:

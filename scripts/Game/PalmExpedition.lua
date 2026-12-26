@@ -2,6 +2,8 @@ local Map = require("Game/PalmMap")
 local State = require("Game/State")
 local Config = require("Game/Config")
 local DayNight = require("Game/DayNight")
+local Combat=require("Game/Combat")
+local Arsenal=require("Game/Arsenal")
 local Wildlife=require("Game/Wildlife")
 local Events=require("Game/Encounters")
 local Atlas=require("Game/Archipelago")
@@ -67,6 +69,7 @@ function E.enter(p,resume)
     E.player,E.crabs,E.time,E.swing,E.hurt,E.stride,E.moving=p,{},0,0,0,0,false
     E.goal,E.running,E.impact=nil,false,nil
     V.elapsed=0
+    Combat.enter(E)
     for i,a in ipairs(Map.crabs) do
         E.crabs[i]=Wildlife.spawn(Map,i,d.defeated[tostring(i)]==State.data.dayNight.day)
     end
@@ -107,20 +110,12 @@ function E.target()
     return Map.sites[1]
 end
 function E.enemy()
-    local best,dist=nil,2.85
-    for _,c in ipairs(E.crabs) do
-        if not c.dead then
-            local k=Map.dist(E.player,c)
-            if k<dist then best,dist=c,k end
-        end
-    end
-    return best
+    return Combat.target(E)
 end
 function E.canDig()
     return Map.id=="cache" and data().bearing and not V.log().done.cache and Map.dist(E.player,data().bearing)<=2
 end
 function E.primary(n)
-    if E.enemy() then return "fight","挥击","spear",E.swing<=0 end
     if Events.landAction(Map,E.player) then return Events.landAction(Map,E.player) end
     if E.canDig() then return "dig","挖宝","shovel",true end
     if not n then return "pace",E.running and "慢走" or "快跑","hiking_boot",false end
@@ -158,7 +153,8 @@ function E.walk(p,dt,mx,my)
         end
     end
     local x,z=p.x,p.y
-    if len>.06 then
+    if E.combat.evade>0 then Combat.rollMove(E,dt,move)
+    elseif len>.06 then
         p.face=math.atan(my,mx)
         for _=1,n do move(p,mx*speed,my*speed) end
     end
@@ -181,7 +177,7 @@ function E.walk(p,dt,mx,my)
 end
 function E.damage(amount,name,kind)
     local d=State.data
-    if E.hurt>0 or State.godMode or d.dead then return end
+    if E.combat.evade>0 or E.hurt>0 or State.godMode or d.dead then return end
     d.hp=max(0,d.hp-amount)
     if kind=="viper" then d.sickTimer=max(12,d.sickTimer or 0) end
     if kind=="jelly" or kind=="wolf" then E.slow=2.6 end
@@ -192,6 +188,7 @@ function E.damage(amount,name,kind)
 end
 function E.update(dt)
     E.time=E.time+dt
+    Combat.tick(E,dt)
     Events.tickLand(Map,E.player,dt)
     local burning=data().flame
     V.tick(Map,data(),dt)
@@ -205,7 +202,7 @@ function E.update(dt)
     E.slow=max(0,E.slow-dt)
     if Map.profile then Atlas.tick(Map,data(),E,dt) end
     for _,c in ipairs(E.crabs) do
-        if not c.dead then Wildlife.tick(Map,c,p,dt,move,E.damage) end
+        if not c.dead and (c.stun or 0)<=0 then Wildlife.tick(Map,c,p,dt,move,E.damage) end
     end
     for _,site in ipairs(Map.sites) do
         if site.camp and data().camps[site.id] and Map.dist(p,site)<4 then
@@ -220,26 +217,11 @@ function E.contact(n)
     E.swing=.39
     E.impact={x=n.x,y=n.y,at=E.time,kind=n.kind}
 end
-function E.strike()
-    local c=E.enemy()
-    if not c or E.swing>0 then return false end
-    E.contact(c)
-    c.hp=c.hp-(State.Count("spear")>0 and 2 or 1)
-    c.wind,c.cd=nil,1
-    if c.hp<=0 then
-        c.dead=true
-        data().defeated[tostring(c.id)]=State.data.dayNight.day
-        local id=c.spec.drop
-        if not State.CanAdd(id,1) then id="coin" end
-        local qty=id=="coin" and 4 or 1
-        State.AddItem(id,qty)
-        State.AddXP(8)
-        State.Emit("islandLoot",{{id,qty}},c,1)
-        State.Emit("palmNotice","击退"..c.spec.name.." · "..Config.Items[id].name.."×"..qty,"coin")
-    else
-        State.Emit("palmNotice",c.spec.name.." · 剩余体力 "..c.hp,"hit")
-    end
-    return true
+function E.strike(skill)
+    return Combat.attack(E,skill)
+end
+function E.dodge(mx,my)
+    return Combat.dodge(E,mx,my)
 end
 function E.useCamp(n,action)
     if not n or n.kind~="camp" or not E.player or Map.dist(n,E.player)>2.6 then return false,"请走近营地" end
@@ -294,7 +276,19 @@ function E.use(n,perform)
     elseif n.kind=="vault" and E.seals()<2 then
         return false,"还缺"..(data().seals.wreck and "瞭望峰的涨潮印" or "沉船湾的落潮印")
     else
-        if not State.CanStoreBatch(t.loot) then return false,"背包和暂存箱已满" end
+        local loot=t.loot
+        local weapon=Arsenal.current()
+        if (n.kind=="palm" or n.kind=="log") and weapon.kind=="axe" then
+            loot={}
+            local bonus=weapon.id=="lava" and 2 or 1
+            local found=false
+            for _,it in ipairs(t.loot) do
+                if it[1]=="wood" then found=true;loot[#loot+1]={"wood",it[2]+bonus}
+                else loot[#loot+1]=it end
+            end
+            if not found then loot[#loot+1]={"wood",bonus} end
+        end
+        if not State.CanStoreBatch(loot) then return false,"背包和暂存箱已满" end
         if t.box then
             local allowed,why=Atlas.openBox(Map,data(),t,n,E)
             if not allowed then
@@ -306,7 +300,7 @@ function E.use(n,perform)
         if t.task then data().steps[t.tag]=true end
         if n.kind=="vault" then data().vault=true end
         n.taken=true
-        for _,it in ipairs(t.loot) do
+        for _,it in ipairs(loot) do
             State.AddItem(it[1],it[2])
             if Config.Items[it[1]].relic then State.RecordRelic(it[1]) end
         end
@@ -319,7 +313,7 @@ function E.use(n,perform)
         State.AddXP(n.isChest and 35 or 12)
         State.RecordStat("gather",n.kind,1)
         if n.isChest or t.task or t.hall then State.Emit("palmSave") end
-        return true,t.loot,n
+        return true,loot,n
     end
     State.Emit("palmSave")
     return true,{},n

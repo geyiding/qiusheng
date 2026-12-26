@@ -25,8 +25,7 @@ local function restore()
     assert(S.Deserialize(Save.PeekLocal()))
 end
 local function click(id)
-    local w=assert(UI.Find(function(w) return w.props.id==id end),id)
-    UI.Click(w)
+    UI.TapScene(UIShop,id)
 end
 local function near(o)
     I.player.x,I.player.y=o.x,o.y-1
@@ -213,11 +212,33 @@ W.SetView(0,0,390,844)
 local x,y=B.GridToLocal(-1,1)
 H.HandleWorldTap(W.ToUI(W.raft.x+x,W.raft.y+y))
 assert(UIShop.f and UIShop.f.id=="brewery")
-click("vtItem1");click("vtMain")
+click("recipes");click("vtItem1");click("vtMain")
 assert(UIShop.f.job)
-click("vtcellar");assert(UIShop.f.id=="cellar")
-click("vtbotany");assert(UIShop.f.id=="botany")
-H.ClosePopup()
+local job=UIShop.f.job
+click("recipes");click("vtItem2");assert(UIShop.kind==1 and job==UIShop.f.job)
+click("back")
+for step=1,3 do
+    UIShop.update(.4)
+    align(job,true)
+    click("vtMain")
+    assert(job.hits==step)
+end
+assert(job.left==45)
+click("travel");click("vtcellar");assert(UIShop.f.id=="cellar")
+click("pin2");assert(UIShop.lotId==2)
+click("vtNext");click("vtNext");assert(UIShop.lotId==4)
+click("vtAlt");assert(UIShop.page=="sell")
+click("back");assert(V.lot(4))
+click("vtAlt");click("sell");assert(not V.lot(4))
+click("exhibition");click("vtNextSet");assert(UIShop.suite==2)
+click("back")
+click("travel");click("vtbotany");assert(UIShop.f.id=="botany")
+click("vtItem1");click("vtMain");assert(UIShop.f.job)
+UIShop.update(.3);click("vtAlt");assert(UIShop.f.job.fed)
+local before=V.data().herbs[1]
+UIShop.update(96);click("vtMain")
+assert(not UIShop.f.job and V.data().herbs[1]==before+3)
+click("close")
 assert(not H.IsBlocking())
 -- Full backpack and overflow: preserve every rescue reward. A pending
 -- delivery must not mark subsequent successful deliveries as held.

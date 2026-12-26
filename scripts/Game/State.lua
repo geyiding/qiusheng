@@ -38,6 +38,7 @@ local function DefaultTiles()
 end
 
 local BAG_EXEMPT = {
+    claw_part=true,tusk_part=true,venom_part=true,jelly_part=true,magma_part=true,frost_part=true,thunder_part=true,star_part=true,
     reef_gem = true, anchor_medal = true,
     coin = true,
     deep_pearl = true,
@@ -135,6 +136,7 @@ local function FreshData()
             krakenRepels = 0,
         },
         blueprints = {
+            armory=true, smithy=true, arms_hall=true, ammo_bench=true,
             aquarium = true, museum = true, brewery=true, botany=true, cellar=true,
             foundation = true, chest = true, purifier = true, grill = true,
             planter = true, sail = true, workbench = true, net = true, anchor = true,
@@ -253,7 +255,7 @@ function State.UsedSlots()
     local d = State.data.inv
     local used = 0
     for id, count in pairs(d) do
-        if count and count > 0 and id ~= "coin" then
+        if count and count > 0 and id ~= "coin" and not (Config.Items[id] and Config.Items[id].weaponPart) then
             local def = Config.Items[id]
             local st = (def and def.stack) or 99
             used = used + math.ceil(count / st)
@@ -298,7 +300,7 @@ function State.CanStoreBatch(items)
         local cur = stored[id] or State.Count(id)
         if cur > 0 or BAG_EXEMPT[id] or used < State.Capacity() then
             local stack = Config.Items[id].stack or 99
-            if id ~= "coin" then used = used + math.ceil((cur+n)/stack) - math.ceil(cur/stack) end
+            if id ~= "coin" and not Config.Items[id].weaponPart then used = used + math.ceil((cur+n)/stack) - math.ceil(cur/stack) end
             stored[id] = cur+n
         elseif not staged[id] then
             extra = extra+1

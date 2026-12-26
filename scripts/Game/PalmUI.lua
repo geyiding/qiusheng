@@ -7,6 +7,7 @@ local Map=E.map
 local R=require("Game/PalmScene")
 local Island=require("Game/Island")
 local DayNight=require("Game/DayNight")
+local CombatFX=require("Game/CombatFX")
 local Finds=require("Game/FindFX")
 local P={}
 local Events=require("Game/Encounters")
@@ -314,8 +315,7 @@ function P.overlay(vg,l)
         end
         nvgStrokeColor(vg,color(0xdcffff,134)); nvgStrokeWidth(vg,1.5); nvgStroke(vg)
     end
-    local enemy=E.enemy()
-    local near=not enemy and Island.NearestNode()
+    local near=Island.NearestNode()
     if E.impact then
         local hit=E.impact
         local k=(t-hit.at)/.55
@@ -372,9 +372,16 @@ function P.overlay(vg,l)
                     nvgStrokeColor(vg,color(0xff4115)); nvgStrokeWidth(vg,2.5); nvgStroke(vg)
                 else warning(c.aim,c.radius) end
             end
-            text(vg,u,v-16,c.wind and "快躲开" or c.spec.name.." · "..c.hp,14,0xffdf99,0x812613)
+            local status=c.wind and "快躲开" or (c.stun or 0)>.2 and "定身" or c.dotTime and "持续伤害" or c.broken and "破甲"
+            local label=(c.elite and "★" or "")..c.spec.name
+            text(vg,u,v-18,status or label,14,c.elite and 0xffcc49 or 0xffdf99,0x812613)
+            nvgBeginPath(vg);nvgRect(vg,u-26,v-9,52,7)
+            nvgFillColor(vg,color(0x441923));nvgFill(vg)
+            nvgBeginPath(vg);nvgRect(vg,u-25,v-8,50*c.hp/c.maxHp,5)
+            nvgFillColor(vg,color(c.elite and 0xff9629 or 0xff5355));nvgFill(vg)
         end
     end
+    CombatFX.render(vg,l,E,R)
     Finds.draw(vg,l,R.project,text,glow,color)
     local goal=E.target()
     local d=E.data()

@@ -19,7 +19,9 @@ function W.spawn(m,i,dead)
     local a=m.crabs[i]
     local k=habitats[m.id]
     local s=types[k]
-    return {x=a[1],y=a[2],id=i,hp=s.hp,cd=.7,dead=dead,kind=k,spec=s,radius=s.radius}
+    local elite=i==#m.crabs
+    local hp=s.hp*(elite and 20 or 10)
+    return {x=a[1],y=a[2],id=i,hp=hp,maxHp=hp,elite=elite,cd=.7,dead=dead,kind=k,spec=s,radius=s.radius}
 end
 function W.tick(m,c,p,dt,move,hit)
     local s=c.spec

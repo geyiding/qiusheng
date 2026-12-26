@@ -36,7 +36,7 @@ local AdminAccess = require("Game/AdminAccess")
 local DevConsole = require("Game/DevConsole")
 local CardReveal = require("Game/CardReveal")
 
-local Hud = {Events=require("Game/Encounters"), Vintage=require("Game/Vintage"), VintageUI=require("Game/VintageUI")}
+local Hud = {Arms=require("Game/Arsenal"), ArmsUI=require("Game/ArsenalUI"), Events=require("Game/Encounters"), Vintage=require("Game/Vintage"), VintageUI=require("Game/VintageUI")}
 
 local UC = Config.UIColor
 local U = Config.UI
@@ -394,11 +394,12 @@ local function MakePopup(name, titleText, body, opts)
         UIKit.NineSlice({ preset = "panel_bamboo" }),
         ribbon,
     }
+    if opts.venue then children = {} end
     for _, c in ipairs(body) do children[#children + 1] = c end
     if not opts.noClose then children[#children + 1] = closeBtn end
 
     local card = UI.Panel({
-        width = opts.width or U.popupWidth, maxWidth = 480,
+        width = opts.width or U.popupWidth, maxWidth = opts.venue and 720 or 480,
         height = opts.height,
         paddingHorizontal = opts.paddingHorizontal or 22, paddingTop = opts.paddingTop or 18, paddingBottom = opts.paddingBottom or 20,
         flexDirection = "column", alignItems = "stretch", gap = opts.gap or 8,
@@ -418,7 +419,7 @@ local function MakePopup(name, titleText, body, opts)
     overlay:Hide()
     local p = {
         name = name, overlay = overlay, card = card,
-        titleLbl = titleLbl, onOpen = opts.onOpen, onClose = opts.onClose,
+        titleLbl = titleLbl, onOpen = opts.onOpen, onClose = opts.onClose, close = ClosePopup,
     }
     popups_[name] = p
     return p
@@ -609,7 +610,7 @@ local function BuildBag()
     local capRow = UI.Panel({
         width = "100%", height = 30, flexShrink = 0,
         flexDirection = "row", alignItems = "center", justifyContent = "flex-end", gap = 6,
-        children = { bag_.capLbl, bag_.claimBtn },
+        children = { UIKit.Button({id="bagWeapons",text="武库",variant="wood",width=68,height=28,fontSize=13,onClick=function() Hud.ArmsUI.open(nil) end}),bag_.capLbl, bag_.claimBtn },
     })
 
     local gridPanel, cells = MakePureGrid(4, 3, function(slotIdx)
@@ -1049,6 +1050,9 @@ local function RefreshFacilityPopup()
         fac_.status:SetText(string.format("设施受损 · 修复需 木材%d/1", State.Count("wood")))
         fac_.mainBtn:SetText("修复")
         fac_.mainBtn:SetDisabled(State.Count("wood") < 1, "木材不足(0/1)")
+    elseif Hud.Arms.stations[f.id] then
+        fac_.status:SetText(def.desc)
+        fac_.mainBtn:SetText("进入")
     elseif Hud.Vintage.isShop(f) then
         fac_.status:SetText(f.job and "本批尚未收取，请先完成" or def.desc)
         fac_.mainBtn:SetText("进入")
@@ -1377,6 +1381,7 @@ local function BuildFacilityPopup()
                 RefreshFacilityPopup()
                 return
             end
+            if Hud.Arms.stations[f.id] then Hud.ArmsUI.open(f);return end
             if Hud.Vintage.isShop(f) then OpenPopup("vintage");return end
             if Exhibits.isHall(f) then
                 OpenPopup("exhibit")
@@ -1533,7 +1538,6 @@ end
 
 local function PalmAction(node)
     if Hud.IsBlocking() or State.data.dead then return end
-    if Palm.enemy() then Palm.strike(); return end
     if Hud.Events.landAction(Palm.map,Island.player) then
         local e=Hud.Events.land(Palm.map)
         Hud.Events.interact(Palm.map,Island.player)
@@ -3878,6 +3882,7 @@ local function HandleWorldTap(ux, uy)
                 end
                 return
             end
+            if Hud.Arms.stations[fac.id] then Hud.ArmsUI.open(fac);return end
             if Hud.Vintage.isShop(fac) then
                 activeFac_=fac
                 OpenPopup("vintage")
@@ -3916,7 +3921,7 @@ local function HandleWorldTap(ux, uy)
     elseif World.mode == "island" then
         if World.OnPalm() then
             local node = PalmUI.pick(ux, uy)
-            if node or Palm.enemy() then PalmAction(node) end
+            if node then PalmAction(node) end
             return
         end
         local wx, wy = World.UIToWorld(ux, uy)
@@ -3965,6 +3970,11 @@ function Hud.Init(cb, worldView)
     pcall(function()
         UI.Theme.SetTheme(UI.Theme.ExtendTheme(UI.Theme.GetTheme(), { colors = Config.ThemeColors }))
     end)
+    Hud.ArmsUI.build(Hud,MakePopup,Text,function(f)
+        if not Hud.Arms.ready(f) then return end
+        activeFac_=f
+        OpenPopup("facility")
+    end,UC.ink)
     BuildBag()
     BuildBuild()
     BuildFacilityPopup()
@@ -4002,12 +4012,13 @@ function Hud.Init(cb, worldView)
     joy_:SetInputEnabled(false)
     fx_ = Widgets.FxLayer({})
 
+    Hud.seaActions=BuildBottomRight()
     local inner = UI.Panel({
         flexGrow = 1,
         pointerEvents = "box-none",
         flexDirection = "column",
         children = {
-            joy_, BuildTopLeft(), BuildStatusBadges(), BuildTopRight(), BuildQuest(), BuildDiveBar(), BuildGuideBar(), BuildDeckSwitcher(), BuildBottomRight(),
+            joy_, BuildTopLeft(), BuildStatusBadges(), BuildTopRight(), BuildQuest(), BuildDiveBar(), BuildGuideBar(), BuildDeckSwitcher(), Hud.seaActions, Hud.ArmsUI.pad(Text,PerformInteract,PalmAction),
             buildBar_, fishUI_.bar,
         },
     })
@@ -4030,6 +4041,7 @@ function Hud.Init(cb, worldView)
     children[#children + 1] = popups_.palmCamp.overlay
     children[#children + 1] = popups_.exhibit.overlay
     children[#children + 1] = popups_.vintage.overlay
+    children[#children + 1] = popups_.arsenal.overlay
     for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status", "statusGuide", "handbook", "vesselUp" }) do
         children[#children + 1] = popups_[name].overlay
     end
@@ -4157,6 +4169,7 @@ end
 function Hud.Update(dt)
     clock_ = clock_ + dt
     HandleKeys()
+    Hud.ArmsUI.update(dt)
     ExhibitUI.update(dt)
     if not cardReveal_ or not cardReveal_:Busy() then Hud.VintageUI.update(dt) end
     local d = State.data

@@ -306,10 +306,6 @@ function A.hero(root,mat)
         m=Mesh.new(body,"Sleeve")
         m:gem(0,-.12,0,.166,.22,.2,ivory,6)
         m:gem(0,-.39,.07,.15,.19,.15,0xffb978,6)
-        if i==2 then
-            m:beam(0,-.55,-.16,0,-.26,.52,.048,bark)
-            m:box(0,-.2,.53,.12,.38,.25,0x9ebfc7)
-        end
         arms[i]=m:finish(mat)
         arms[i].position=Vector3(x*.46,1.09,0)
     end

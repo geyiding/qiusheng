@@ -8,6 +8,7 @@ local EventView=require("Game/EncounterView")
 local Mesh=require("Game/PalmMesh")
 local Models=require("Game/PalmModels")
 local Art=require("Game/IslandArt")
+local WeaponArt=require("Game/WeaponArt")
 local R={}
 local sin,cos,abs,min,max,floor=math.sin,math.cos,math.abs,math.min,math.max,math.floor
 local span=12
@@ -286,7 +287,7 @@ function R.close(canvas)
     R.scene,R.hero,R.cam,R.camera,R.viewport,R.zone,R.mat,R.sun=nil,nil,nil,nil,nil,nil,nil,nil
     R.tiles,R.nodes,R.fixed,R.crabs,R.ix,R.iz,R.phase=nil,nil,nil,nil,nil,nil,nil
     R.loading,R.worker=nil,nil
-    R.gulls,R.loot,R.field=nil,nil,nil
+    R.gulls,R.loot,R.field,R.missiles=nil,nil,nil,nil
 end
 local function lighting()
     local phase=DayNight.GetPhase()
@@ -345,12 +346,12 @@ function R.update(cam)
     local hero=R.hero
     local step=E.moving and sin(E.stride) or 0
     hero.body.position=Vector3(p.x,Map.floor(p.x,p.y)+abs(step)*.096,p.y)
-    hero.body.rotation=Quaternion(0,90-p.face*180/math.pi+sin(E.swing*8)*40,step*3)
     for i=1,2 do
         local side=i==1 and 1 or -1
         hero.legs[i].rotation=Quaternion(side*step*37,0,0)
         hero.arms[i].rotation=Quaternion(-side*step*32-(i==2 and sin(E.swing*8)*103 or 0),0,0)
     end
+    WeaponArt.update(R,E,step)
     for i,c in ipairs(E.crabs) do
         local node=R.crabs[i]
         node.enabled=not c.dead
@@ -358,6 +359,9 @@ function R.update(cam)
             local flying=c.kind=="bee" or c.kind=="bat" or c.kind=="wraith" or c.kind=="jelly"
             local rise=flying and .64+.21*sin(E.time*5+i) or .065*abs(sin(E.time*8))
             node.position=Vector3(c.x,Map.floor(c.x,c.y)+rise,c.y)
+            local scale=c.elite and 1.3 or 1
+            local flash=(c.flash or 0)*1.65
+            node.scale=Vector3(scale+flash,scale-flash,scale+flash)
             node.rotation=Quaternion(c.wind and -20 or 0,(c.face or 0)*180/math.pi,sin(E.time*9)*4)
         end
     end

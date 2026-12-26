@@ -467,6 +467,10 @@ local TEX_ALIAS = {
 }
 
 Icons.KINDS = DRAW
+for _,kind in ipairs({"armory","smithy","arms_hall","ammo_bench"}) do DRAW[kind]=DRAW.hammer end
+for key in pairs(require("Game/UIKitManifest").images) do
+    if key:match("^icon_arm_") then DRAW[key:sub(6)]=DRAW.metal end
+end
 Icons.KINDS.brewery=DRAW.stew_pot
 Icons.KINDS.botany=DRAW.greenhouse
 Icons.KINDS.cellar=DRAW.chest

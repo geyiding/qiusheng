@@ -1,9 +1,74 @@
 -- Appended only to a local preview copy. Never shipped in the game or in a save.
 local startGame=Start
+local armsFrame,armsRoute
+local function armTrial(route)
+    local A=require("Game/Arsenal")
+    local E=require("Game/PalmExpedition")
+    local B=require("Game/Build")
+    if route=="resume" and Save.status.hasSave then return end
+    if World.OnPalm() then World.LeaveIsland() end
+    local d=A.data()
+    if not d.trial then
+        d.trial=true
+        State.data.level=18
+        State.data.quest=16
+        State.data.guideDismissed=true
+        for _,id in ipairs({"wood","scrap","metal","stone","plank","glass","rope","leaf","cloth","obsidian","sulfur","glow_kelp","deep_pearl","ice_crystal","coral_alloy","steam_core"}) do State.AddItem(id,35,true) end
+        State.AddItem("coin",1500)
+        for id in pairs(A.sites) do State.AddItem(id,8,true);d.learned[id]=true end
+        for _,v in ipairs({{"armory",-1,1},{"smithy",1,1},{"ammo_bench",-1,-1},{"arms_hall",1,-1}}) do assert(B.Place(v[1],v[2],v[3])) end
+        for _,id in ipairs({"claw","whip","lava","frostbow","shotgun","storm","star","ghost","repeater","staff"}) do d.owned[id]=true end
+        d.plus.lava=3
+        d.ammo={arrow=80,round=60,fire=24,shock=12}
+        d.pins={"lava","frostbow","star"}
+        d.slots={"lava","frostbow"}
+        d.manual=true
+    end
+    armsRoute,armsFrame=route,0
+    if A.stations[route] or route=="ship" then
+        World.raft.x,World.raft.y=12,60
+        World.cam.x,World.cam.y=12,60
+        return
+    end
+    local w=A.byId[route]
+    if not w then w=A.byId.lava end
+    d.slots={w.id,w.id=="frostbow" and "lava" or "frostbow"}
+    d.active=1
+    World.raft.x,World.raft.y=12,60
+    State.data.world.raftX,State.data.world.raftY=12,60
+    require("Game/Voyage").log().closed=nil
+    World.EnterIsland("near_1")
+    Island.player.x,Island.player.y=0,-58
+    World.cam.x,World.cam.y=0,-58
+    for i,v in ipairs({{-2.72,-57.1},{2.72,-57.1},{.1,-54.92}}) do
+        local c=E.crabs[i]
+        c.x,c.y,c.dead,c.cd=v[1],v[2],false,2.5
+        c.stun=1.2
+        c.hp,c.maxHp,c.elite=110,110,true
+        E.map.crabs[i]={c.x,c.y}
+    end
+end
 local walkTest,polarFrame
 local hallFrame,hallRoute
-local fieldFrame,fieldChoice
+local fieldFrame,fieldChoice,venueShot
+-- Drive the same scaled hit targets used on the touch screen, only in the
+-- isolated guest runtime created by island_trial.py.
+local function venueTap(owner,id)
+    local view=owner.view
+    for i=view.count_,1,-1 do
+        local a=view.regions_[i]
+        if a.id==id then
+            view:tap({x=view.left_+a.x*view.scale_,y=view.top_+a.y*view.scale_})
+            return
+        end
+    end
+    error("No visible venue control "..id)
+end
 local function prepareField(choice,shot)
+    if shot and choice>=15 then
+        venueShot=choice
+        choice=({[15]=7,[16]=9,[17]=9,[18]=8,[19]=9})[choice] or choice
+    end
     local B=require("Game/Build")
     local A=require("Game/Encounters")
     local V=require("Game/Vintage")
@@ -61,6 +126,7 @@ local function prepareField(choice,shot)
         end
         if shot and choice==10 then assert(V.start(B.GetFacility(-1,1),1)) end
         if shot and choice==8 then assert(V.grow(B.GetFacility(1,-1),1)) end
+        if venueShot==18 then B.GetFacility(1,-1).job.left=0 end
         fieldFrame,fieldChoice=0,choice
     end
     Save.SaveLocal()
@@ -105,6 +171,10 @@ end
 function Start()
     Save.IsCloudAvailable=function() return false end
     startGame()
+    for _,arg in ipairs(GetArguments()) do
+        local trial=arg:match("^%-arms=(.+)") or arg:match("^%-palmshot=arms_(.+)")
+        if trial then Hud.StartVoyage();armTrial(trial);return end
+    end
     for _,arg in ipairs(GetArguments()) do
         local pick=arg:match("^%-field=(%d+)$") or arg:match("^%-palmshot=field(%d+)$")
         if pick then
@@ -221,8 +291,60 @@ end
 local updateGame=HandleUpdate
 function HandleUpdate(kind,event)
     updateGame(kind,event)
+    if armsFrame then
+        armsFrame=armsFrame+1
+        local A=require("Game/Arsenal")
+        local E=require("Game/PalmExpedition")
+        if armsFrame==45 and A.stations[armsRoute] then
+            for _,f in pairs(State.data.raft.facilities) do
+                if f.id==armsRoute then
+                    local x,y=require("Game/Build").GridToLocal(f.gx,f.gy)
+                    WorldRender.onTap(World.ToUI(World.raft.x+x,World.raft.y+y))
+                    assert(Hud.IsBlocking(),"missing weapon station "..armsRoute)
+                end
+            end
+        end
+        if armsFrame==80 and armsRoute=="kit" then Hud.ArmsUI.open(nil) end
+        if armsRoute=="hold" then
+            local pad=Hud.ArmsUI.buttons.attack.icon
+            if armsFrame==72 then
+                A.data().slots[1]="repeater"
+                A.data().ammo.arrow=12
+                pad.props.onPointerDown({pointerId=7})
+            elseif armsFrame==126 then
+                pad.props.onPointerUp({pointerId=7})
+                local d=A.data()
+                assert(d.ammo.arrow<11 and d.ammo.arrow>0,"hold did not fire repeatedly")
+                armsRoute="released_"..d.ammo.arrow
+            end
+        elseif armsRoute:match("^released_") and armsFrame==166 then
+            local left=tonumber(armsRoute:match("%d+"))
+            assert(A.data().ammo.arrow==left,"input persisted after release")
+            assert(Save.SaveLocal())
+            local snapshot=assert(Save.PeekLocal())
+            assert(snapshot.arsenal.ammo.arrow==left and snapshot.arsenal.slots[1]=="repeater")
+        end
+        if armsFrame==98 and armsRoute=="fx" then assert(E.strike(true)) end
+        if armsFrame==98 and armsRoute=="crit" then
+            A.data().owned.pistol=true; A.data().slots[1]="pistol";assert(E.strike(true))
+        end
+        if armsFrame==98 and armsRoute=="roll" then E.dodge(1,0) end
+        if armsRoute=="models" and armsFrame>=75 and armsFrame<175 and armsFrame%5==0 then
+            local w=A.list[(armsFrame-75)//5+1]
+            if w.legacy then State.AddItem(w.id,1,true) else A.data().owned[w.id]=true end
+            A.data().slots[1]=w.id
+        end
+        return
+    end
     if fieldFrame then
         fieldFrame=fieldFrame+1
+        if venueShot and fieldFrame==72 then
+            local id=({[15]="recipes",[16]="exhibition",[17]="vtNext",[19]="travel"})[venueShot]
+            if id then venueTap(require("Game/VintageUI"),id) end
+        end
+        if venueShot==17 and (fieldFrame==77 or fieldFrame==82 or fieldFrame==87) then
+            venueTap(require("Game/VintageUI"),fieldFrame==87 and "vtAlt" or "vtNext")
+        end
         if fieldFrame==65 and fieldChoice==14 then
             local V=require("Game/Vintage")
             local f=require("Game/Build").GetFacility(-1,1)
@@ -267,7 +389,10 @@ function HandleUpdate(kind,event)
     end
     if hallFrame then
         hallFrame=hallFrame+1
-        if hallFrame==70 and hallRoute=="hall_inspect" then require("Game/ExhibitUI").inspect="relic_sextant" end
+        if hallFrame==70 then
+            local id=({hall_inspect="inspect",hall_catalog="catalog",hall_feed="hallFeed"})[hallRoute]
+            if id then venueTap(require("Game/ExhibitUI"),id) end
+        end
         if hallFrame==36 and World.mode=="ocean" then
             local B=require("Game/Build")
             local gx,gy=-1,1

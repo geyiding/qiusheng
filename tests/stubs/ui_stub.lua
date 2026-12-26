@@ -248,15 +248,30 @@ function UI.FindAll(pred, w, out)
 end
 
 --- 模拟点击：调用 onClick(widget, event)，期间统计是否有 ClearChildren / SetRoot / Destroy
-function UI.Click(w)
+function UI.Click(w,x,y)
     local fn = w.props.onClick
     if not fn then error("widget has no onClick") end
     local before = UI.log.clearChildren + UI.log.destroy + UI.log.setRoot
     UI.inCallback = true
-    fn(w, { x = 0, y = 0, pointerId = 0, StopPropagation = function() end })
+    fn(w, { x = x or 0, y = y or 0, pointerId = 0, StopPropagation = function() end })
     UI.inCallback = false
     local after = UI.log.clearChildren + UI.log.destroy + UI.log.setRoot
     if after ~= before then error("ClearChildren/Destroy/SetRoot called inside onClick") end
+end
+
+-- Exercise the actual rendered hit list, including sheet occlusion and scaling.
+function UI.TapScene(owner,id)
+    local w=owner.view
+    w.layout={x=12,y=7,w=390,h=844}
+    w:Render(UI)
+    for i=w.count_,1,-1 do
+        local a=w.regions_[i]
+        if a.id==id then
+            UI.Click(w,w.left_+a.x*w.scale_,w.top_+a.y*w.scale_)
+            return
+        end
+    end
+    error("No visible target: "..id)
 end
 
 return UI

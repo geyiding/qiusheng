@@ -99,6 +99,15 @@ local function block(o,r)
         end
     end
 end
+function M.blockedShot(x,z,nodes)
+    local list=M.cells[cell(x,z)]
+    if list then
+        for _,o in ipairs(list) do
+            if (x-o.x)^2+(z-o.y)^2<o.r*o.r and not (o.id and nodes[o.id] and nodes[o.id].taken) then return true end
+        end
+    end
+    return false
+end
 function M.walkable(x,z,nodes)
     if abs(x)<=1.27 and z>=-72.7 and z<=-62 then return true end
     if M.shore(x,z)<.42 or M.lake(x,z)<.35 then return false end
