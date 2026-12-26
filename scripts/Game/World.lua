@@ -1,5 +1,5 @@
 -- ============================================================================
--- Game/World.lua · 2D 俯视海面与登岛世界逻辑（纯 Lua）
+-- Game/World.lua · 海面、潜水、三维椰林浅滩和其他群岛世界逻辑
 -- ============================================================================
 
 local Config = require("Game/Config")
@@ -10,6 +10,7 @@ local Fishing = require("Game/Fishing")
 local Facilities = require("Game/Facilities")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local Palm = require("Game/PalmExpedition")
 local Dive = require("Game/Dive")
 
 local World = {}
@@ -959,13 +960,18 @@ function World.StartFishing()
     return ok, reason
 end
 
-function World.EnterIsland(id)
+function World.OnPalm()
+    return World.mode == "island" and Island.IsPalm()
+end
+
+function World.EnterIsland(id, resume)
     World.mode = "island"
-    Island.Enter(id)
+    Island.Enter(id, resume)
     World.cam.x, World.cam.y = Island.player.x, Island.player.y
 end
 
 function World.LeaveIsland()
+    if World.OnPalm() then Palm.leave() end
     World.mode = "ocean"
     World.cam.x, World.cam.y = World.raft.x, World.raft.y
 end
@@ -1004,6 +1010,7 @@ function World.GetPrimaryAction()
         return "dive_harpoon", "射叉", "dive_harpoon", (Dive.FindAimFish() ~= nil)
     end
     if World.mode == "island" then
+        if Island.IsPalm() then return Palm.primary(Island.NearestNode()) end
         local lm = Island.NearestLandmark and Island.NearestLandmark()
         if lm then
             return "landmark", lm.cta or "互动", lm.icon or "anchor", true
@@ -1023,6 +1030,7 @@ function World.GetInteractAction()
         return "surface", "上浮", "sail", (Dive.diver.y >= -3.6 or Dive.TotalHaulCount() >= 6)
     end
     if World.mode == "island" then
+        if Island.IsPalm() and not Island.NearDock() then return "island_map", "岛图", "compass", true end
         return "leave_island", "返航", "sail", Island.NearDock()
     end
     if Shark.IsThreat() then return "shark", "赶鲨", "spear", true end
@@ -1427,7 +1435,14 @@ function World.Update(dt, mx, my, playing)
         return
     end
     if World.mode == "island" then
-        UpdateIslandWalk(dt, mx or 0, my or 0)
+        if playing then
+            if Island.IsPalm() then
+                Palm.walk(Island.player, dt, mx or 0, my or 0)
+                DayNight.Update(dt, true)
+            else
+                UpdateIslandWalk(dt, mx or 0, my or 0)
+            end
+        end
         UpdateCamera(dt)
         return
     end

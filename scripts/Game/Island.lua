@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Game/Island.lua · 大型多区域可探索海岛、海上商人、订单板、载具与橘猫
--- 空间布局（26m × 22m，中心 0,0，海岸半径 ~11.5m）：
+-- 首岛 near_1 使用 PalmMap / PalmExpedition，以下 26m × 22m 布局供其余岛屿使用。
 --   · 南岸泊船木栈桥 (0, -7.8)：停靠玩家竹木筏，走回栈桥可「返航」
 --   · 东侧椰林坡地 (x > +3.5)：椰子树与漂流木
 --   · 西侧礁石采石滩 (x < -3.5)：岩石矿脉与沙黏土堆
@@ -10,6 +10,7 @@
 
 local Config = require("Game/Config")
 local State = require("Game/State")
+local Palm = require("Game/PalmExpedition")
 
 local Island = {}
 
@@ -18,6 +19,10 @@ Island.PIER = { x = 0, y = -8.4, w = 2.6, h = 2.4 }
 Island.POND = { x = -2.4, y = 4.2, r = 1.65 }
 Island.player = { x = 0, y = -6.8, face = math.pi * 0.5 }
 Island.activeId = "near_1"
+
+function Island.IsPalm()
+    return Island.activeId == Palm.map.id
+end
 
 -- 保留兼容性空表字段（新潜水主逻辑已移至 Game/Dive.lua）
 Island.dive = { active = false, wreckIdx = 1, timer = 0, spots = {} }
@@ -89,11 +94,13 @@ function Island.ClampPlayer(x, y)
 end
 
 function Island.GetObstacles()
+    if Island.IsPalm() then return Palm.map.blocks end
     return OBSTACLES
 end
 
 function Island.NearDock()
     local p = Island.player
+    if Island.IsPalm() then return math.abs(p.x) <= 1.35 and p.y <= -65.5 end
     return p.y <= -6.2 and math.abs(p.x) <= 2.6
 end
 
@@ -171,10 +178,7 @@ function Island.EnsureNodes(id)
     local iid = id or Island.activeId or "near_1"
     local isl = State.data.island
     isl.byId = isl.byId or {}
-    -- 兼容旧档：将尚未按岛分桶的 nodes 迁移到近海椰林小岛
-    if iid == "near_1" and not isl.byId[iid] and isl.nodes and #isl.nodes >= #NODE_TEMPLATES and (isl.resetAt or 0) > now then
-        isl.byId[iid] = { nodes = isl.nodes, resetAt = isl.resetAt }
-    end
+    if iid == Palm.map.id then return Palm.ensure(isl, now) end
     local def = GetIslandDef(iid)
     local bType = (def and def.biomeType) or "beach"
     local bucket = isl.byId[iid]
@@ -235,14 +239,15 @@ function Island.NearestLandmark(maxDist)
     return best
 end
 
-function Island.Enter(id)
+function Island.Enter(id, resume)
     Island.activeId = id or "near_1"
     Island.EnsureNodes(Island.activeId)
     State.data.island.discovered[Island.activeId] = true
-    if State.RecordStat then State.RecordStat("island_visit", Island.activeId, 1) end
+    if not resume then State.RecordStat("island_visit", Island.activeId, 1) end
     -- 总是出生在南岸泊船木栈桥上、面朝北面岛屿腹地，位置关系一目了然
     Island.player.x, Island.player.y = 0, -7.2
     Island.player.face = math.pi * 0.5
+    if Island.IsPalm() then Palm.enter(Island.player, resume) end
     Island.lightningRing.active = false
     Island.lightningRing.t = 0
 end
@@ -405,6 +410,7 @@ function Island.InteractLandmark(lm, forceFree)
 end
 
 function Island.Update(dt)
+    if Island.IsPalm() then return Palm.update(dt) end
     local prof = Island.GetActiveProfile()
     if prof.biomeType ~= "ruins" or (State.data.world and State.data.world.puzzles and State.data.world.puzzles.ruins_vault) then
         Island.lightningRing.active = false
@@ -465,9 +471,22 @@ end
 
 function Island.GatherNode(n)
     if not n or n.taken then return false, "taken" end
+    if Island.IsPalm() then
+        if not Palm.player or State.data.island.nodes[n.id] ~= n or Palm.map.dist(n, Island.player) > 2.6 then return false, "far" end
+        if n.kind ~= "clue" then return Palm.use(n) end
+    end
     n.taken = true
     -- 潮塘式赶海挖沙线索点：有几率挖出航海奇物遗珍、鲜活海产、金币或空沙坑
     if n.kind == "clue" then
+        if n.buried then
+            local it = n.buried
+            if not State.CanStoreBatch({it}) then n.taken = false; return false, "背包和暂存箱已满" end
+            n.buried = nil
+            State.AddItem(it[1], it[2])
+            State.AddXP(it[3])
+            State.RecordStat("gather", "clue", 1)
+            return true, { { it[1], it[2] } }, n
+        end
         local hasShovel = State.Count("shovel") > 0
         local r = math.random()
         local emptyCut = hasShovel and 0.08 or 0.15
@@ -493,13 +512,21 @@ function Island.GatherNode(n)
             local seaPool = { "fish_lobster", "crab_lava", "fish_seabream", "deep_pearl" }
             local pick = seaPool[math.random(1, #seaPool)]
             local qty = (pick == "deep_pearl") and 1 or (hasShovel and 2 or 1)
-            State.AddItem(pick, qty, true)
+            if Island.IsPalm() and not State.CanAdd(pick, qty) then
+                n.taken, n.buried = false, {pick, qty, 22}
+                return false, "背包和暂存箱已满"
+            end
+            State.AddItem(pick, qty, not Island.IsPalm())
             granted[#granted + 1] = { pick, qty }
             State.AddXP(22)
         else
             local miscPool = { { "coin", 14 }, { "sand", 3 }, { "clay", 2 }, { "glass", 1 } }
             local pick = miscPool[math.random(1, #miscPool)]
-            State.AddItem(pick[1], pick[2], true)
+            if Island.IsPalm() and not State.CanAdd(pick[1], pick[2]) then
+                n.taken, n.buried = false, {pick[1], pick[2], 18}
+                return false, "背包和暂存箱已满"
+            end
+            State.AddItem(pick[1], pick[2], not Island.IsPalm())
             granted[#granted + 1] = { pick[1], pick[2] }
             State.AddXP(18)
         end

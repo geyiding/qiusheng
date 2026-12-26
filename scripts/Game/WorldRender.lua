@@ -31,6 +31,7 @@ local Fishing = require("Game/Fishing")
 local Facilities = require("Game/Facilities")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local PalmUI = require("Game/PalmUI")
 local Dive = require("Game/Dive")
 
 local WR = {}
@@ -3766,6 +3767,10 @@ end
 
 function WorldView:Render(nvg)
     local l = self:GetAbsoluteLayout()
+    if World.OnPalm() then
+        PalmUI.overlay(nvg, l)
+        return
+    end
     local c = WR.canvas
     if c and c.physW and c.physW > 0 then
         World.ui.ox, World.ui.oy, World.ui.s = l.x, l.y, c.k * l.w / c.physW

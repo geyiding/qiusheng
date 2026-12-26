@@ -23,6 +23,8 @@ local Facilities = require("Game/Facilities")
 local DayNight = require("Game/DayNight")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local Palm = require("Game/PalmExpedition")
+local PalmUI = require("Game/PalmUI")
 local Dive = require("Game/Dive")
 local Save = require("Game/Save")
 local UpdateNotes = require("Game/UpdateNotes")
@@ -91,6 +93,7 @@ function toast_.computeTop()
     if openPopup_ == popups_.facility then return 236 end
     if openPopup_ ~= nil then return 48 end
     if World.mode == "dive" then return 152 end
+    if World.OnPalm() then return 216 end
     if statusBadgeBox_ and statusBadgeBox_:IsVisible() then return 316 end
     if guideBar_ and guideBar_:IsVisible() then return 236 end
     return 192
@@ -261,17 +264,19 @@ end
 
 function toast_.handleGather(ok, loot, node, relicId, isNewRelic, isEmpty)
     if not ok then
+        if World.OnPalm() and loot ~= "far" and loot ~= "taken" then Toast(loot, "warning"); return end
         Toast("附近没有可采集资源")
         return
     end
+    if World.OnPalm() and node then Palm.contact(node) end
     if node and node.kind == "clue" then
-        WorldRender.SpawnMudBurst(node.x, node.y, 1.3)
+        if not World.OnPalm() then WorldRender.SpawnMudBurst(node.x, node.y, 1.3) end
         if isEmpty then
             Audio.Play("dig")
             Toast("挖开个空沙坑，换处试试", "info")
         elseif relicId then
             Audio.Play("bigwin")
-            WorldRender.SpawnPillar(node.x, node.y, 4)
+            if not World.OnPalm() then WorldRender.SpawnPillar(node.x, node.y, 4) end
             toast_.showRelicReveal(relicId, "赶海挖沙", isNewRelic)
         elseif loot and loot[1] then
             Audio.Play("shell_pop")
@@ -282,6 +287,12 @@ function toast_.handleGather(ok, loot, node, relicId, isNewRelic, isEmpty)
     end
     if loot and loot[1] then
         Audio.Play("harvest")
+        if World.OnPalm() then
+            local parts = {}
+            for _, it in ipairs(loot) do parts[#parts+1] = Config.Items[it[1]].name .. "×" .. it[2] end
+            Toast(table.concat(parts, "  "), "success")
+            return
+        end
         Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
     end
 end
@@ -1450,7 +1461,24 @@ local function OpenJournalTab(tabIdx)
     OpenPopup("journal")
 end
 
+local function PalmAction(node)
+    if Hud.IsBlocking() or State.data.dead then return end
+    if Palm.enemy() then Palm.strike(); return end
+    node = node or Island.NearestNode()
+    if not node then
+        Palm.running = not Palm.running
+    elseif Palm.map.dist(node, Island.player) > 2.6 then
+        Toast("走近" .. node.name .. "再操作")
+    elseif node.kind == "camp" then
+        if node ~= Island.NearestNode() then Toast("再靠近营地一点"); return end
+        OpenPopup("palmCamp")
+    else
+        toast_.handleGather(Island.GatherNode(node))
+    end
+end
+
 local function PerformInteract()
+    if PalmUI.loading() then return end
     local kind = World.GetInteractAction()
     if kind == "surface" then
         World.LeaveDive("manual")
@@ -1474,8 +1502,13 @@ local function PerformInteract()
                 Toast((rKind == "giant") and "剪网救下巨鲸！获龙涎香鲸油" or "救下遇险船员！获丰厚谢礼", "success")
             end
         end
+    elseif kind == "island_map" then
+        OpenPopup("palmMap")
     elseif kind == "leave_island" then
+        if World.OnPalm() and not Island.NearDock() then return end
+        local savePalm = World.OnPalm()
         World.LeaveIsland()
+        if savePalm then Save.SaveLocal() end
         Toast("已返回木筏")
     elseif kind == "shark" then
         local ok, res = Shark.Hit()
@@ -3014,7 +3047,9 @@ local function BuildTopRight()
         children = children,
     })
     btnGear_ = Widgets.RoundButton({ kind = "gear", size = 38, redDot = true, onClick = function() OpenPopup("settings") end })
-    btnMap_ = Widgets.RoundButton({ kind = "compass", size = 36, onClick = function() OpenJournalTab(2) end })
+    btnMap_ = Widgets.RoundButton({ kind = "compass", size = 36, onClick = function()
+        if World.OnPalm() then OpenPopup("palmMap") else OpenJournalTab(2) end
+    end })
     local kids = {
         pill,
         UI.Panel({ flexDirection = "row", gap = 8, children = { btnMap_, btnGear_ } }),
@@ -3261,6 +3296,7 @@ local function BuildBottomRight()
             return
         end
         if World.mode == "island" then
+            if World.OnPalm() then PalmAction(); return end
             local lm = Island.NearestLandmark and Island.NearestLandmark()
             if lm then
                 local ok, res = Island.InteractLandmark(lm)
@@ -3403,28 +3439,30 @@ end
 -- ---------------------------------------------------------------------------
 -- 标题页（透出大海与竹筏 + 暖木金按钮 + 快捷设置）
 -- ---------------------------------------------------------------------------
+function Hud.StartVoyage()
+    if not titleOpen_ then return end
+    titleOpen_ = false
+    Audio.Play("click")
+    Audio.StartBgm()
+    State.playing = true
+    if joy_ then joy_:SetInputEnabled(openPopup_ == nil) end
+    local ok = pcall(function()
+        title_:Animate({
+            keyframes = { [0] = { opacity = 1 }, [1] = { opacity = 0 } },
+            duration = 0.35,
+            onComplete = function()
+                if not titleOpen_ then title_:Hide() end
+            end,
+        })
+    end)
+    if not ok then title_:Hide() end
+    print("[Hud] start drifting")
+end
+
 local function BuildTitle()
     titleStartBtn_ = UIKit.Button({
         text = TX.start, variant = "gold", width = 220, height = 52, fontSize = 20,
-        onClick = function()
-            if not titleOpen_ then return end
-            titleOpen_ = false
-            Audio.Play("click")
-            Audio.StartBgm()
-            State.playing = true
-            if joy_ then joy_:SetInputEnabled(openPopup_ == nil) end
-            local ok = pcall(function()
-                title_:Animate({
-                    keyframes = { [0] = { opacity = 1 }, [1] = { opacity = 0 } },
-                    duration = 0.35,
-                    onComplete = function()
-                        if not titleOpen_ then title_:Hide() end
-                    end,
-                })
-            end)
-            if not ok then title_:Hide() end
-            print("[Hud] start drifting")
-        end,
+        onClick = Hud.StartVoyage,
     })
     titleGearBtn_ = Widgets.RoundButton({
         kind = "gear", size = 42, redDot = true,
@@ -3780,6 +3818,11 @@ local function HandleWorldTap(ux, uy)
             return
         end
     elseif World.mode == "island" then
+        if World.OnPalm() then
+            local node = PalmUI.pick(ux, uy)
+            if node or Palm.enemy() then PalmAction(node) end
+            return
+        end
         local wx, wy = World.UIToWorld(ux, uy)
         local node = Island.FindNodeAt(wx, wy, 1.8)
         if node then
@@ -3842,6 +3885,7 @@ function Hud.Init(cb, worldView)
     BuildHandbook()
     BuildVesselShowcase()
     BuildPlacementAndFishingBars()
+    PalmUI.build(MakePopup, Text, ClosePopup, Toast, UC.ink)
 
     joy_ = Widgets.Joystick({
         position = "absolute", left = 0, bottom = 0, width = "54%", height = "40%",
@@ -3873,6 +3917,8 @@ function Hud.Init(cb, worldView)
     -- 标题页必须排在弹窗之前，否则全屏覆盖会挡住并吞掉弹窗的点击
     local titlePanel = BuildTitle()
     children[#children + 1] = titlePanel
+    children[#children + 1] = popups_.palmMap.overlay
+    children[#children + 1] = popups_.palmCamp.overlay
     for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status", "statusGuide", "handbook", "vesselUp" }) do
         children[#children + 1] = popups_[name].overlay
     end
@@ -3911,7 +3957,7 @@ end
 -- 每帧
 -- ---------------------------------------------------------------------------
 function Hud.IsBlocking()
-    return titleOpen_ or openPopup_ ~= nil or (cardReveal_ ~= nil and cardReveal_:Busy())
+    return titleOpen_ or PalmUI.loading() or openPopup_ ~= nil or (cardReveal_ ~= nil and cardReveal_:Busy())
 end
 
 function Hud._GetRoot()
@@ -3968,6 +4014,7 @@ local function HandleKeys()
         elseif World.mode == "dive" then
             RunDivePrimaryAction()
         elseif World.mode == "island" then
+            if World.OnPalm() then PalmAction(); return end
             local lm = Island.NearestLandmark and Island.NearestLandmark()
             if lm then
                 Island.InteractLandmark(lm)
@@ -4112,6 +4159,9 @@ function Hud.Update(dt)
     -- 昼夜/季节/天气标签按变化刷新
     local sName = DayNight.GetSeasonName and DayNight.GetSeasonName() or "晴季"
     local dtStr = string.format("第%d天·%s·%s·%s", d.dayNight.day or 1, sName, DayNight.GetPhaseName(), DayNight.GetWeatherName())
+    if World.OnPalm() then
+        dtStr = string.format("%s · 第%d天 · %s", Palm.map.region(Island.player.x,Island.player.y), d.dayNight.day, DayNight.GetPhaseName())
+    end
     if dtStr ~= dayText_ then
         dayText_ = dtStr
         dayLabel_:SetText(dtStr)
@@ -4227,7 +4277,7 @@ function Hud.Update(dt)
         end
     end
     if questPanel_ then
-        local showQ = not inDive
+        local showQ = not inDive and not World.OnPalm()
         if showQ and not questPanel_:IsVisible() then questPanel_:Show()
         elseif not showQ and questPanel_:IsVisible() then questPanel_:Hide() end
     end
@@ -4241,7 +4291,9 @@ function Hud.Update(dt)
         else
             if not leftActionCol_:IsVisible() then leftActionCol_:Show() end
             if not bagCol_:IsVisible() then bagCol_:Show() end
-            if not buildCol_:IsVisible() then buildCol_:Show() end
+            if World.OnPalm() then
+                if buildCol_:IsVisible() then buildCol_:Hide() end
+            elseif not buildCol_:IsVisible() then buildCol_:Show() end
             if World.mode ~= "island" then
                 if not fishCol_:IsVisible() then fishCol_:Show() end
             else
@@ -4256,7 +4308,7 @@ function Hud.Update(dt)
     end
 
     if guideBar_ then
-        local showGuide = (not titleOpen_) and (openPopup_ == nil) and (not inDive) and (d.quest <= 7) and (not d.guideDismissed)
+        local showGuide = (not titleOpen_) and (openPopup_ == nil) and (not inDive) and not World.OnPalm() and (d.quest <= 7) and (not d.guideDismissed)
         if showGuide and not guideBar_:IsVisible() then guideBar_:Show()
         elseif not showGuide and guideBar_:IsVisible() then guideBar_:Hide() end
     end

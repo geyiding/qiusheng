@@ -545,6 +545,41 @@ Icons.KINDS.relic_dragon_astrolabe = Icons.KINDS.relic_dragon_astrolabe or DRAW.
 Icons.KINDS.relic_sapphire_chalice = Icons.KINDS.relic_sapphire_chalice or DRAW.coin
 Icons.KINDS.relic_gold_galleon = Icons.KINDS.relic_gold_galleon or DRAW.sail
 
+-- Hiking boot and speed lines, using the same palette as the raft HUD.
+local bootPixels = {
+    "     #######    ",
+    "    #yyyyo#     ",
+    "    #oooob#     ",
+    " ww #robww#     ",
+    "   #rrobob#     ",
+    "www#robbww#     ",
+    "  #broooob##    ",
+    "  #brrobbbbo##  ",
+    " #bbrrooooyyyo# ",
+    " #wwbrrrooooob# ",
+    " #bbwwwwwwwwww# ",
+    " ###bb########  ",
+    "    ##  ##  ##  ",
+}
+local bootInk = { ["#"]=C(71,34,25), b=C(117,57,39), r=C(199,75,39),
+    o=C(232,137,49), y=C(255,211,88), w=C(255,246,204) }
+function DRAW.hiking_boot(vg,cx,cy,s)
+    local k=s/16
+    nvgSave(vg)
+    if nvgShapeAntiAlias then nvgShapeAntiAlias(vg,0) end
+    for symbol,paint in pairs(bootInk) do
+        nvgBeginPath(vg)
+        for i,row in ipairs(bootPixels) do
+            for j=1,#row do
+                if row:sub(j,j)==symbol then nvgRect(vg,cx+(j-9)*k,cy+(i-7.5)*k,k,k) end
+            end
+        end
+        nvgFillColor(vg,paint)
+        nvgFill(vg)
+    end
+    nvgRestore(vg)
+end
+
 function Icons.Draw(vg, kind, x, y, w, h, alpha)
     if not kind then return end
     local s = math.min(w, h)

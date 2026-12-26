@@ -249,15 +249,15 @@ for _ = 1, 3 do
 end
 Check(repelled and State.Count("shark_meat") >= 1, "shark repelled and dropped meat")
 
--- 登岛采集（大型 5 分区 14 资源点 + 南岸木栈桥）
+-- 首岛使用三维大地图，其他群岛仍用原有生态
 World.EnterIsland("near_1")
 Check(World.mode == "island", "entered island mode")
 Check(Island.NearDock(), "spawn at south pier near dock")
-Check(#State.data.island.nodes == 19 and #Island.GetObstacles() == 5, "19 spatial nodes (14 + 5 beach clues) & 5 obstacles initialized")
+Check(#State.data.island.nodes >= 80 and #Island.GetObstacles() > 300, "first island has distributed resources and colliders")
 RenderAll("island walk")
-Island.player.x, Island.player.y = 0.8, 8.0 -- 遗迹木箱旁
+Island.player.x, Island.player.y = -45.5, -18.9 -- 沉船湾木箱旁
 local okG, lootG, gNode = Island.GatherNearest()
-Check(okG and #lootG > 0 and gNode and gNode.taken, "island ruins chest gathered and marked taken")
+Check(okG and #lootG > 0 and gNode and gNode.isChest and gNode.taken, "wreck chest gathered and marked taken")
 World.LeaveIsland()
 Check(World.mode == "ocean", "returned to raft from island")
 

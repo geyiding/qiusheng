@@ -197,11 +197,12 @@ function DayNight.SkipNight()
     State.Emit("dayPhase", dn.day, dn.weather)
 end
 
-function DayNight.Update(dt)
+function DayNight.Update(dt, ashore)
     local dn = State.data.dayNight
     local prevPhase = DayNight.GetPhase()
     dn.time = (dn.time or 0.2) + dt / Config.DayNight.cycleSec
-    if dn.time >= 1.0 then
+    local nextDay = dn.time >= 1.0
+    if nextDay then
         dn.time = dn.time - 1.0
         dn.day = (dn.day or 1) + 1
         dn.weather = RollWeather(dn.day)
@@ -213,7 +214,7 @@ function DayNight.Update(dt)
         end
     end
     local newPhase = DayNight.GetPhase()
-    if newPhase ~= prevPhase then
+    if newPhase ~= prevPhase or (ashore and nextDay) then
         State.Emit("dayPhase", dn.day, newPhase)
     end
 
@@ -236,6 +237,7 @@ function DayNight.Update(dt)
         + 0.15 * math.cos(gustClock_ * 5.3)
     )
 
+    if ashore then return end
     if wid == "storm" then
         stormTimer_ = stormTimer_ - dt
         if stormTimer_ <= 0 then

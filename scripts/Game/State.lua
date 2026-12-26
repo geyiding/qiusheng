@@ -285,6 +285,28 @@ function State.CanAdd(id, n)
     return #ov < (Config.Survival.overflowCap or 12)
 end
 
+-- Reserve room for a whole find before consuming the world object. Mirrors
+-- AddItem's existing stack and overflow rules, including exempt items.
+function State.CanStoreBatch(items)
+    local used, extra = State.UsedSlots(), #(State.data.overflow or {})
+    local stored, staged = {}, {}
+    for _, slot in ipairs(State.data.overflow or {}) do staged[slot.id] = true end
+    for _, it in ipairs(items) do
+        local id, n = it[1], it[2]
+        local cur = stored[id] or State.Count(id)
+        if cur > 0 or BAG_EXEMPT[id] or used < State.Capacity() then
+            local stack = Config.Items[id].stack or 99
+            if id ~= "coin" then used = used + math.ceil((cur+n)/stack) - math.ceil(cur/stack) end
+            stored[id] = cur+n
+        elseif not staged[id] then
+            extra = extra+1
+            staged[id] = true
+            if extra > (Config.Survival.overflowCap or 12) then return false end
+        end
+    end
+    return true
+end
+
 function State.PushOverflow(id, n)
     if not id or (n or 0) <= 0 then return 0 end
     State.data.overflow = State.data.overflow or {}

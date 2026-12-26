@@ -1,5 +1,5 @@
 -- ============================================================================
--- 海上求生 · 入口（2D 俯视像素海面 + 像素航海暖木风 UI）
+-- 海上求生 · 像素海面与三维登岛场景入口
 -- ============================================================================
 
 local UI = require("urhox-libs/UI")
@@ -14,6 +14,7 @@ local PixelCanvas = require("Game/PixelCanvas")
 local Save = require("Game/Save")
 local AdService = require("Game/AdService")
 local Island = require("Game/Island")
+local PalmScene = require("Game/PalmScene")
 local AdminAccess = require("Game/AdminAccess")
 local DevConsole = require("Game/DevConsole")
 
@@ -44,10 +45,13 @@ function Start()
     scene_ = Scene()
     Audio.Init(scene_)
 
+    local boldPath = "Fonts/MiSans-Bold.ttf"
+    local checked, available = pcall(function() return cache:Exists(boldPath) end)
+    if not checked or not available then boldPath = "Fonts/MiSans-Regular.ttf" end
     UI.Init({
         theme = "default-dark",
         fonts = {
-            { family = "sans", weights = { normal = "Fonts/MiSans-Regular.ttf", bold = "Fonts/MiSans-Bold.ttf" } },
+            { family = "sans", weights = { normal = "Fonts/MiSans-Regular.ttf", bold = boldPath } },
         },
         scale = UI.Scale.DEFAULT,
     })
@@ -197,7 +201,20 @@ function Start()
         end
     end)
 
+    State.On("palmSave", function() Save.SaveLocal() end)
+    State.On("palmNotice", function(message, sound)
+        Audio.Play(sound, .76)
+        Hud.Toast(message, sound == "hit" and "warning" or "success")
+    end)
     ApplyQuestGuide()
+    State.On("reset", function()
+        if State.data.island.palm and State.data.island.palm.position then
+            World.Init()
+            World.EnterIsland("near_1", true)
+        elseif World.OnPalm() then
+            World.Init()
+        end
+    end)
     Save.StartupSync()
 
     SubscribeToEvent("Update", "HandleUpdate")
@@ -236,11 +253,13 @@ function HandleUpdate(eventType, eventData)
     Audio.SyncWeather(State.data.dayNight.weather, World.mode, dt, State.playing and not blocking)
     Audio.Update(dt)
     Hud.Update(dt)
+    if World.OnPalm() and renderer and Quaternion then PalmScene.update(World.cam)
+    else PalmScene.close(canvas_) end
 end
 
 function HandleWorldDraw()
     local c = canvas_
-    if not c then return end
+    if not c or PalmScene.scene then return end
     c:Begin()
     WorldRender.DrawWorld(c.low, c.width, c.height)
     c:Finish()
@@ -252,6 +271,7 @@ end
 
 function Stop()
     if State.playing then Save.SaveLocal() end
+    PalmScene.close(canvas_)
     if canvas_ then
         canvas_:Dispose()
         canvas_ = nil
