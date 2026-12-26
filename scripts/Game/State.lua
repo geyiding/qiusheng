@@ -38,6 +38,7 @@ local function DefaultTiles()
 end
 
 local BAG_EXEMPT = {
+    reef_gem = true, anchor_medal = true,
     coin = true,
     deep_pearl = true,
     steam_core = true,
@@ -134,6 +135,7 @@ local function FreshData()
             krakenRepels = 0,
         },
         blueprints = {
+            aquarium = true, museum = true,
             foundation = true, chest = true, purifier = true, grill = true,
             planter = true, sail = true, workbench = true, net = true, anchor = true,
             bed = true, rain_catcher = true, lantern = true, shark_fence = true,

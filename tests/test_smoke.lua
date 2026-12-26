@@ -1080,15 +1080,16 @@ do
         Check(State.BiomeAt(-760, 680) == "glacier", "BiomeAt(-760,680) is glacier")
         Check(State.BiomeAt(120, 980) == "storm_grave", "BiomeAt(120,980) is storm_grave")
 
-        -- 2. 全 9 座海岛登岛与地标交互/解谜
+        -- 2. 11 座公开岛登岛与地标交互，密藏岛另由 test_voyage 覆盖
         local islands = Config.World.islands or {}
-        Check(#islands == 9, "Config.World.islands has 9 islands")
+        Check(#islands == 11, "9 original islands and 2 chart islands before unlock")
         for _, isl in ipairs(islands) do
             World.EnterIsland(isl.id)
             local prof = Island.GetActiveProfile()
             local lms = Island.GetLandmarks()
             Check(prof and prof.id == isl.id, "Island profile active for " .. isl.id)
-            if isl.id ~= "near_1" then
+            Check(Island.Supports3D(isl.id), "3D scene for "..isl.id)
+            if isl.id~="near_1" and isl.id~="wind" and isl.id~="reef" then
                 Check(lms and #lms >= 1, "Island has >=1 landmark for " .. isl.id)
             end
             if isl.id == "kelp_mangrove" then

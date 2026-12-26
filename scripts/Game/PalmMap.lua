@@ -1,5 +1,8 @@
 -- 椰林浅滩。平面坐标为东、北，单位米。渲染、行走、海图共用同一份地形。
-local M = { id = "near_1", pier = { x = 0, y = -68 }, nodes = {}, objects = {}, blocks = {}, cells = {} }
+local Atlas=require("Game/Archipelago")
+local Voyage=require("Game/Voyage")
+local function build(id)
+local M = { id = id, name="椰林浅滩", pier = { x = 0, y = -68 }, nodes = {}, objects = {}, blocks = {}, cells = {} }
 local sin,cos,sqrt,abs,min,max = math.sin,math.cos,math.sqrt,math.abs,math.min,math.max
 local function clamp(v) return min(1,max(0,v)) end
 local function smooth(v) v=clamp(v); return v*v*(3-2*v) end
@@ -18,6 +21,10 @@ function M.height(x,z)
     local h=.66+hill(x,z,8,43,32)*6.5+hill(x,z,42,12,25)*4.4
         +hill(x,z,-40,25,22)*3.8+hill(x,z,-22,-24,17)*2.3
         +.38*sin(x*.21)*cos(z*.19)+.16*sin(z*.5+x*.12)
+    if M.relief then h=M.relief(x,z)
+    elseif id=="wind" then h=.8+hill(x,z,8,33,38)*9+hill(x,z,-26,-5,25)*5
+    elseif id=="reef" then h=.69+.11*sin(x*.5)*cos(z*.32)
+    elseif id=="cache" then h=.9+hill(x,z,22,34,32)*4+hill(x,z,-32,16,27)*4 end
     h=.58+.14*min(1,max(0,bank))+(h-.72)*smooth((bank-1)/4)
     if bank<0 then h=.58+max(-1,bank*.32) end
     return min(coast*.14,.64)+smooth((coast-5)/6)*(h-.64)
@@ -38,12 +45,14 @@ M.trails={
     {{-25,15},{-33,28},{-26,39},{-14,43},{5,35}},{{42,12},{42,27},{32,38},{19,40},{7,47}},
 }
 local paths={}
+local function indexPaths()
 for _,line in ipairs(M.trails) do
     for i=2,#line do
         local a,b=line[i-1],line[i]
         local dx,dz=b[1]-a[1],b[2]-a[2]
         paths[#paths+1]={a[1],a[2],dx,dz,1/(dx*dx+dz*dz)}
     end
+end
 end
 function M.trail(x,z)
     local best=99
@@ -123,6 +132,44 @@ local function add(kind,x,z,name,tag,loot)
     if d[3] then block(o,d[3]) end
     return o
 end
+if id~="near_1" then
+    local region=Atlas.profiles[id] and Atlas or Voyage
+    region.layout(M)
+    indexPaths()
+    region.populate(M,add,function(kind,x,z,s,r,a)
+        local o={kind=kind,x=x,y=z,s=s,a=a or 0}
+        M.objects[#M.objects+1]=o
+        if r then block(o,r) end
+    end)
+    -- Add after scattering so old saves retain every existing node ID.
+    local sources={
+        reef={"reef_gem",40,19,"fish_seabream"}, near_2={"reef_gem",-16,23,"fish_grouper"},
+        glacier_1={"reef_gem",-37,19,"fish_ice_cod"},
+        calm_lighthouse={"anchor_medal",-18,33,"relic_sextant"},
+        wind={"anchor_medal",27,-16,"relic_spyglass"},
+        storm_1={"anchor_medal",23,30,"relic_anchor_seal"},
+    }
+    local src=sources[id]
+    if src then
+        local gem=src[1]=="reef_gem"
+        for j=0,240 do
+            local x,z=src[2]+math.sqrt(j)*cos(j*2.4),src[3]+math.sqrt(j)*sin(j*2.4)
+            local free=M.shore(x,z)>2 and M.lake(x,z)>2 and M.walkable(x,z)
+            for _,n in ipairs(M.nodes) do if (x-n.x)^2+(z-n.y)^2<14 then free=false;break end end
+            if free then
+                local node=add(gem and "rock" or "chest",x,z,gem and "珊瑚晶簇" or "古船遗箱","hall",{{src[1],1},{src[4],1}})
+                node.hall=src[1]
+                node.icon=src[1]
+                node.cta=gem and "采晶" or "取章"
+                M.find=node
+                break
+            end
+        end
+        assert(M.find,"Missing island exhibit material")
+    end
+    return M
+end
+indexPaths()
 -- Preserve the original resource IDs. Slot 14 now holds a separate puzzle
 -- reward, saved permanently with the two seals.
 add("palm",-3.8,-59); add("palm",4.1,-54); add("palm",16,-31); add("palm",27,-15)
@@ -215,3 +262,14 @@ for i=1,770 do
     end
 end
 return M
+
+end
+local maps,active=setmetatable({},{__mode="v"}),nil
+local api={}
+function api.supports(id) return Atlas.profiles[id]~=nil or id=="near_1" or id=="wind" or id=="reef" or id=="cache" end
+function api.select(id)
+    maps[id]=maps[id] or build(id)
+    active=maps[id]
+end
+api.select("near_1")
+return setmetatable(api,{__index=function(_,k) return active[k] end})

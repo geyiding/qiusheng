@@ -1,6 +1,15 @@
 -- Auto-generated & tuned UIKit asset manifest (paths omit assets/ prefix)
 return {
     images = {
+        icon_aquarium = { file = "image/icons/aquarium.png", w = 128, h = 128, density = 1, filter = "smooth" },
+        icon_museum = { file = "image/icons/museum.png", w = 128, h = 128, density = 1, filter = "smooth" },
+        icon_reef_gem = { file = "image/icons/reef_gem.png", w = 128, h = 128, density = 1, filter = "smooth" },
+        icon_anchor_medal = { file = "image/icons/anchor_medal.png", w = 128, h = 128, density = 1, filter = "smooth" },
+        tank_view = { file = "image/icons/tank_view.png", w = 640, h = 320, density = 1, filter = "smooth" },
+        relic_view = { file = "image/icons/relic_view.png", w = 640, h = 320, density = 1, filter = "smooth" },
+        icon_fish_seabream = { file = "image/icons/fish_seabream.png", w = 96, h = 96, density = 1, filter = "smooth" },
+        icon_fish_grouper = { file = "image/icons/fish_grouper.png", w = 96, h = 96, density = 1, filter = "smooth" },
+        icon_fish_lantern = { file = "image/icons/dive_fish_lantern.png", w = 64, h = 64, density = 1, filter = "smooth" },
         avatar_frame   = { file = "image/ui/avatar_frame.png",   w = 96,  h = 96,  density = 1,   filter = "smooth" },
         btn_gold       = { file = "image/ui/btn_gold.png",       w = 192, h = 64,  nine = { 26, 18, 26, 20 }, density = 1.6, filter = "smooth" },
         btn_red        = { file = "image/ui/btn_red.png",        w = 192, h = 64,  nine = { 26, 18, 26, 20 }, density = 1.6, filter = "smooth" },
@@ -224,7 +233,10 @@ return {
         icon_radio_beacon        = { file = "image/icons/radio_beacon.png",        w = 64, h = 64, density = 1, filter = "nearest" },
         icon_harpoon_steel       = { file = "image/icons/harpoon_steel.png",       w = 64, h = 64, density = 1, filter = "nearest" },
         icon_equip_thermal_suit  = { file = "image/icons/equip_thermal_suit.png",  w = 64, h = 64, density = 1, filter = "nearest" },
-        icon_icebreaker_kit      = { file = "image/icons/icebreaker_kit.png",      w = 64, h = 64, density = 1, filter = "nearest" },
+        icon_icebreaker_kit      = { file = "image/icons/icebreaker_ram.png", w = 320, h = 320, density = 1, filter = "smooth" },
+        polar_case               = { file = "image/icons/polar_case.png", w = 256, h = 256, density = 1, filter = "smooth" },
+        polar_open               = { file = "image/icons/polar_open.png", w = 256, h = 256, density = 1, filter = "smooth" },
+        ice_splinters            = { file = "image/icons/ice_splinters.png", w = 112, h = 112, density = 1, filter = "smooth" },
         icon_lighthouse_lens     = { file = "image/icons/lighthouse_lens.png",     w = 64, h = 64, density = 1, filter = "nearest" },
         icon_crab_lava           = { file = "image/icons/crab_lava.png",           w = 64, h = 64, density = 1, filter = "nearest" },
         icon_fish_ice_cod        = { file = "image/icons/fish_ice_cod.png",        w = 64, h = 64, density = 1, filter = "nearest" },

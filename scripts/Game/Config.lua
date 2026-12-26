@@ -236,6 +236,8 @@ C.DebrisOrder = { "plank", "crate", "barrel", "coconut", "leaves", "bottle", "me
 -- cat: mat(材料) | food(食物) | tool(工具) | seed(种子)
 -- ---------------------------------------------------------------------------
 C.Items = {
+    reef_gem = { name="珊瑚晶", icon="reef_gem", cat="mat", stack=30, sell=48, desc="水族馆用料 · 双潮环礁、珊瑚彩礁岛、极光冰川岛" },
+    anchor_medal = { name="古锚章", icon="anchor_medal", cat="mat", stack=30, sell=55, desc="博物馆用料 · 灯塔礁、风铃高地、风暴失落遗迹" },
     -- 基础与加工材料
     wood            = { name = "木材",     icon = "wood",           cat = "mat",  stack = 99, sell = 1,  desc = "扩建木筏与制作基础材料" },
     scrap           = { name = "废料",     icon = "scrap",          cat = "mat",  stack = 99, sell = 2,  desc = "可锻造成钉子与金属工具" },
@@ -358,6 +360,7 @@ C.Items = {
 }
 
 C.ItemOrder = {
+    "reef_gem", "anchor_medal",
     "wood", "scrap", "coin", "leaf", "plastic", "plank", "nail", "rope", "cloth",
     "metal", "glass", "sand", "stone", "clay", "straw", "herb", "obsidian", "ice_crystal", "glow_kelp", "sulfur",
     "ambergris", "sunstone", "abyssal_relic", "lighthouse_lens", "whale_oil", "chart_piece", "message_note",
@@ -455,7 +458,7 @@ C.Builds = {
     { id = "planter",      name = "种植箱",   icon = "planter",      cat = "home",     level = 2, w = 1, h = 1, xp = 25, comfort = 4,  cost = { { "wood", 8 }, { "leaf", 4 } },                       desc = "甲板种菜收获食材" },
     { id = "sail",         name = "船帆",     icon = "sail",         cat = "base",     level = 2, w = 1, h = 1, xp = 35, comfort = 3,  cost = { { "wood", 6 }, { "leaf", 8 } },                       desc = "大幅提升航速 +40%" },
     { id = "workbench",    name = "工作台",   icon = "workbench",    cat = "facility", level = 2, w = 1, h = 1, xp = 35, comfort = 3,  cost = { { "wood", 6 }, { "scrap", 4 } },                      desc = "解锁工具与高级制作" },
-    { id = "net",          name = "打捞网",   icon = "net",          cat = "base",     level = 3, w = 1, h = 1, xp = 30, comfort = 2,  edgeOnly = true, cost = { { "rope", 4 }, { "plank", 2 } },       desc = "每30秒自动收漂流物" },
+    { id = "net",          name = "打捞网",   icon = "net",          cat = "base",     level = 3, w = 1, h = 1, xp = 30, comfort = 2,  edgeOnly = true, cost = { { "rope", 4 }, { "plank", 2 } },       desc = "自动收集，可选打捞目标" },
     { id = "anchor",       name = "船锚",     icon = "anchor",       cat = "base",     level = 3, w = 1, h = 1, xp = 30, comfort = 2,  cost = { { "scrap", 6 }, { "rope", 2 } },                      desc = "停泊抗流不再漂移" },
     { id = "bed",          name = "简易床",   icon = "bed",          cat = "home",     level = 4, w = 1, h = 1, xp = 30, comfort = 8,  cost = { { "plank", 4 }, { "cloth", 3 } },                     desc = "夜晚休息天亮回血" },
     { id = "rain_catcher", name = "集雨桶",   icon = "rain_catcher", cat = "facility", level = 4, w = 1, h = 1, xp = 30, comfort = 3,  cost = { { "plank", 4 }, { "cloth", 2 } },                     desc = "雨天自动收集淡水" },
@@ -464,10 +467,12 @@ C.Builds = {
     { id = "smelter",      name = "熔炉",     icon = "smelter",      cat = "facility", level = 6, w = 1, h = 1, xp = 45, comfort = 3,  cost = { { "stone", 8 }, { "clay", 4 } },                      desc = "把废料沙子炼锭玻璃" },
     { id = "loom",         name = "织布机",   icon = "loom",         cat = "facility", level = 5, w = 1, h = 1, xp = 35, comfort = 4,  cost = { { "plank", 4 }, { "rope", 4 } },                      desc = "棕榈叶编织布料" },
     { id = "stew_pot",     name = "炖锅",     icon = "stew_pot",     cat = "facility", level = 4, w = 1, h = 1, xp = 45, comfort = 5,  cost = { { "metal", 3 }, { "plank", 2 } },                     desc = "熬煮浓汤、炖菜与解毒热茶" },
-    { id = "coop",         name = "鸡舍",     icon = "coop",         cat = "home",     level = 10, w = 1, h = 1, xp = 50, comfort = 10, cost = { { "plank", 8 }, { "nail", 6 }, { "straw", 4 } },       desc = "定时产出新鲜鸡蛋" },
-    { id = "beehive",      name = "蜂箱",     icon = "beehive",      cat = "home",     level = 11, w = 1, h = 1, xp = 50, comfort = 10, cost = { { "plank", 6 }, { "leaf", 6 } },                      desc = "定时酿造香甜蜂蜜" },
+    { id = "coop",         name = "鸡舍",     icon = "coop",         cat = "home",     level = 10, w = 1, h = 1, xp = 50, comfort = 10, cost = { { "plank", 8 }, { "nail", 6 }, { "straw", 4 } },       desc = "自动产蛋，喂蔬菜多产1枚" },
+    { id = "beehive",      name = "蜂箱",     icon = "beehive",      cat = "home",     level = 11, w = 1, h = 1, xp = 50, comfort = 10, cost = { { "plank", 6 }, { "leaf", 6 } },                      desc = "自动产蜜，可给同层作物授粉" },
     { id = "greenhouse",   name = "温室",     icon = "greenhouse",   cat = "home",     level = 14, w = 1, h = 1, xp = 60, comfort = 14, cost = { { "glass", 6 }, { "metal", 4 } },                     desc = "作物生长加速30%" },
-    { id = "sprinkler",    name = "自动灌溉", icon = "sprinkler",    cat = "home",     level = 12, w = 1, h = 1, xp = 45, comfort = 6,  cost = { { "metal", 3 }, { "plastic", 4 } },                   desc = "自动浇灌周边作物" },
+    { id = "sprinkler",    name = "自动灌溉", icon = "sprinkler",    cat = "home",     level = 12, w = 1, h = 1, xp = 45, comfort = 6,  cost = { { "metal", 3 }, { "plastic", 4 } },                   desc = "自动浇灌船上作物" },
+    { id = "aquarium", name = "海洋水族馆", icon = "aquarium", cat = "home", level = 8, w = 1, h = 1, xp = 85, comfort = 16, cost = { {"reef_gem",2},{"glass",5},{"plank",6} }, desc = "环礁、彩礁或冰川采晶" },
+    { id = "museum", name = "海洋博物馆", icon = "museum", cat = "home", level = 10, w = 1, h = 1, xp = 90, comfort = 18, cost = { {"anchor_medal",2},{"metal",4},{"plank",8} }, desc = "灯塔、风铃或风暴岛寻章" },
     { id = "hammock",      name = "海风吊床", icon = "hammock",      cat = "home",     level = 6,  w = 1, h = 1, xp = 25, comfort = 12, cost = { { "cloth", 3 }, { "rope", 4 } },                      desc = "家园舒适度大幅提升" },
     { id = "parasol",      name = "遮阳伞",   icon = "parasol",      cat = "home",     level = 5,  w = 1, h = 1, xp = 20, comfort = 8,  cost = { { "wood", 4 }, { "cloth", 2 } },                      desc = "舒适海滩遮阳装扮" },
 }

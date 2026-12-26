@@ -467,6 +467,10 @@ local TEX_ALIAS = {
 }
 
 Icons.KINDS = DRAW
+Icons.KINDS.aquarium = DRAW.fish_sardine
+Icons.KINDS.museum = DRAW.chest
+Icons.KINDS.reef_gem = DRAW.diamond
+Icons.KINDS.anchor_medal = DRAW.anchor
 Icons.KINDS.dive_o2 = Icons.KINDS.dive_o2 or DRAW.chest
 Icons.KINDS.dive_clam = Icons.KINDS.dive_clam or DRAW.chest
 Icons.KINDS.dive_clam_closed = Icons.KINDS.dive_clam_closed or DRAW.chest

@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Game/Island.lua · 大型多区域可探索海岛、海上商人、订单板、载具与橘猫
--- 首岛 near_1 使用 PalmMap / PalmExpedition，以下 26m × 22m 布局供其余岛屿使用。
+-- 十二岛使用 PalmMap / PalmExpedition，以下 26m × 22m 为旧版布局与兼容数据。
 --   · 南岸泊船木栈桥 (0, -7.8)：停靠玩家竹木筏，走回栈桥可「返航」
 --   · 东侧椰林坡地 (x > +3.5)：椰子树与漂流木
 --   · 西侧礁石采石滩 (x < -3.5)：岩石矿脉与沙黏土堆
@@ -20,8 +20,9 @@ Island.POND = { x = -2.4, y = 4.2, r = 1.65 }
 Island.player = { x = 0, y = -6.8, face = math.pi * 0.5 }
 Island.activeId = "near_1"
 
+Island.Supports3D=Palm.map.supports
 function Island.IsPalm()
-    return Island.activeId == Palm.map.id
+    return Palm.map.supports(Island.activeId)
 end
 
 -- 保留兼容性空表字段（新潜水主逻辑已移至 Game/Dive.lua）
@@ -157,6 +158,7 @@ local LANDMARK_SPECS = {
     },
 }
 
+require("Game/Archipelago").landmarks=LANDMARK_SPECS
 Island.lightningRing = { active = false, x = 0, y = 0, r = 2.2, t = 0 }
 
 function Island.GetActiveProfile()
@@ -178,7 +180,7 @@ function Island.EnsureNodes(id)
     local iid = id or Island.activeId or "near_1"
     local isl = State.data.island
     isl.byId = isl.byId or {}
-    if iid == Palm.map.id then return Palm.ensure(isl, now) end
+    if Palm.map.supports(iid) then Palm.map.select(iid); return Palm.ensure(isl, now) end
     local def = GetIslandDef(iid)
     local bType = (def and def.biomeType) or "beach"
     local bucket = isl.byId[iid]
@@ -271,11 +273,12 @@ function Island.InteractLandmark(lm, forceFree)
         State.Emit("lighthouseLit", { id = "lh_calm", name = "珊瑚浅滩灯塔" })
         return true, "lighthouse"
     elseif lm.kind == "coral_altar" then
+        local first = not lm.done
         d.hp = Config.Survival.max
         d.water = Config.Survival.max
         d.world.coralBuffUntil = os.time() + 180
         lm.done = true
-        State.AddXP(65)
+        if first then State.AddXP(65) end
         State.Emit("landmarkInteract", "coral_altar")
         return true, "coral_altar"
     elseif lm.kind == "totem" then
@@ -473,8 +476,9 @@ function Island.GatherNode(n)
     if not n or n.taken then return false, "taken" end
     if Island.IsPalm() then
         if not Palm.player or State.data.island.nodes[n.id] ~= n or Palm.map.dist(n, Island.player) > 2.6 then return false, "far" end
-        if n.kind ~= "clue" then return Palm.use(n) end
+        if n.kind ~= "clue" then return Palm.use(n, Island.InteractLandmark) end
     end
+    if not Island.IsPalm() then Palm.voyage.visit(Island.activeId) end
     n.taken = true
     -- 潮塘式赶海挖沙线索点：有几率挖出航海奇物遗珍、鲜活海产、金币或空沙坑
     if n.kind == "clue" then

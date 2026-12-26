@@ -1,4 +1,4 @@
--- Perspective viewport for the first island. Render a moving window of terrain
+-- Perspective viewport shared by all twelve islands. Render a moving window of terrain
 -- chunks. Everything outside that window stays as plain map data.
 local E=require("Game/PalmExpedition")
 local Map=E.map
@@ -6,9 +6,12 @@ local State=require("Game/State")
 local DayNight=require("Game/DayNight")
 local Mesh=require("Game/PalmMesh")
 local Models=require("Game/PalmModels")
+local Art=require("Game/IslandArt")
 local R={}
 local sin,cos,abs,min,max,floor=math.sin,math.cos,math.abs,math.min,math.max,math.floor
 local span=12
+-- Keep the terrain and interactable streaming margins in step with the camera.
+local distanceScale=1.30
 local function hash(x,z,i)
     local n=(x*317+z*7121+i*5101)&0x7fffffff
     n=((n~(n>>13))*1274126177)&0x7fffffff
@@ -18,6 +21,24 @@ local function paint(x,z)
     local shore,lake=Map.shore(x,z),Map.lake(x,z)
     local path=Map.trail(x,z)
     local r=hash(x,z,7)
+    if Map.profile then
+        local p=Map.profile.palette
+        if shore<4 or lake<1 then return p[4],false end
+        if path<1.62 then return p[3],false end
+        local grass=Map.profile.terrain=="pasture" or Map.profile.terrain=="marsh" or Map.profile.terrain=="cape"
+        return r+.28*sin(x*.46+z*.22)>.48 and p[1] or p[2],grass
+    end
+    if Map.id=="wind" then
+        if shore<4 or lake<1 then return 0x9f988b,false end
+        if path<1.7 then return 0xd9aa71,false end
+        return z>20 and (r>.55 and 0xacb8ae or 0xbac2ac) or (r>.5 and 0x9d993f or 0x899635),true
+    elseif Map.id=="reef" then
+        if path<1.35 then return 0xf8b797,false end
+        return r>.4 and 0xf9deaa or 0xffe7bd,false
+    elseif Map.id=="cache" then
+        if path<1.4 then return 0xc89765,false end
+        return r>.44 and 0x538879 or 0x497873,true
+    end
     if shore<0 or lake<.7 then return 0xe7b66b,false end
     if shore<5.6+sin(x*.57+z*.19)+r then return r>.4 and 0xffdb90 or 0xffe6ab,false end
     if path<1.05+r*.48 then return r>.4 and 0xf3c473 or 0xe5ad5c,false end
@@ -50,6 +71,8 @@ local function chunk(cx,cz)
             local d=min(edge,lake)
             local wh=lake<edge and .58 or 0
             local cur={v=Vector3(x,h,z),c=col,w=Vector3(x,wh,z),wc=water(d,r),d=d}
+            if Map.id=="volcano_1" and lake<edge then cur.wc=d> -1 and 0xffc330 or (r>.6 and 0xff4f12 or 0xbd2217) end
+            if Map.id=="kelp_mangrove" and lake<edge then cur.wc=r>.5 and 0x268479 or 0x216f6c end
             row[z]=cur
             if x>originX and z>originZ then
                 local a,b,c=prev[z-1],row[z-1],prev[z]
@@ -63,15 +86,18 @@ local function chunk(cx,cz)
                 end
             end
             if x<originX+span and z<originZ+span then
-                if z>=41 and z<=51 and x>=5 and x<=9 and r<.85 then
+                if Map.id=="deep_bazaar" and d>.8 then
+                    if z%2==0 then m:box(x,h+.017,z,1.005,.028,.053,0x995531) end
+                    if r>.8 then m:disc(x,h+.015,z,.047,.028,0x805134,5) end
+                elseif Map.id=="near_1" and z>=41 and z<=51 and x>=5 and x<=9 and r<.85 then
                     m:box(x,h+.02,z,.91,.14,.91,r<.45 and 0x93ac94 or 0x79a095,.04*sin(z))
-                elseif lake>0 and lake<1.85 and r>.45 then
+                elseif Map.id~="volcano_1" and Map.id~="glacier_1" and lake>0 and lake<1.85 and r>.45 then
                     for j=1,4 do
                         local dx,dz=.13*cos(j*2),.13*sin(j*2)
                         m:beam(x+dx,h-.12,z+dz,x+2*dx,h+.4+j*.083,z+2*dz,.023,0x678f2b)
                         if j==2 then m:disc(x+2*dx,h+.5,z+2*dz,.066,.32,0xae572c,5) end
                     end
-                elseif lake< -1.65 and r>.942 then
+                elseif Map.id~="volcano_1" and Map.id~="glacier_1" and lake< -1.65 and r>.942 then
                     m:disc(x,.595,z,.34,.025,0x39ac59,8)
                     m:disc(x+.43,.593,z+.23,.17,.025,0x70c451,7)
                     if r>.975 then m:gem(x,.7,z,.16,.11,.17,0xff8f99,6) end
@@ -108,8 +134,9 @@ local function stream(x,z,aspect)
     local ix,iz=floor(x/6),floor(z/6)
     if R.ix==ix and R.iz==iz and R.aspect==aspect then return end
     R.ix,R.iz,R.aspect=ix,iz,aspect
-    local width=max(13,aspect*14)
-    local back,front=max(12,7.6/aspect),max(18,14/aspect)
+    local width=max(13,aspect*14)*distanceScale
+    local back,front=max(12,7.6/aspect)*distanceScale,max(18,14/aspect)*distanceScale
+    R.side,R.rear,R.ahead=width+5,back+5,front+5
     local x1,x2=floor((x-width-4)/span),floor((x+width+4)/span)
     local z1,z2=floor((z-back-6)/span),floor((z+front+6)/span)
     for i=x1,x2 do for j=z1,z2 do
@@ -128,6 +155,10 @@ local function stream(x,z,aspect)
         if active and not R.fixed[o] then
             local n=Models.object(R.scene,R.mat,o)
             n.position=Vector3(o.x,(o.kind=="dock" or o.kind=="wreck") and 0 or Map.floor(o.x,o.y),o.y)
+            if o.kind=="brazier" then
+                local flame=Models.fire(n,R.mat)
+                flame.position=Vector3(0,1.62,0)
+            end
             R.fixed[o]=n
             coroutine.yield()
         elseif not active and R.fixed[o] then R.fixed[o]:Remove(); R.fixed[o]=nil end
@@ -145,7 +176,7 @@ local function props(p)
         end
     end
     for o,n in pairs(R.fixed) do
-        if o.kind=="tree" or o.kind=="palm" or o.kind=="tower" or o.kind=="wreck" or o.kind=="ruins" then
+        if (o.kind=="awning" and o.a<1.1) or o.kind=="ice" or o.kind=="basalt" or o.kind=="orchard" or o.kind=="mangrove" or o.kind=="fir" or o.kind=="obelisk" or o.kind=="tree" or o.kind=="palm" or o.kind=="tower" or o.kind=="wreck" or o.kind=="ruins" then
             local hide=foreground(o,p)
             if o.kind=="ruins" then hide=p.y>o.y+3 and p.y<o.y+10 and abs(p.x-o.x)<5.1 end
             local scale=hide and .15 or 1
@@ -156,17 +187,30 @@ local function props(p)
         local n=State.data.island.nodes[i]
         local model=R.nodes[i]
         local built=E.camp(n)
-        local visible=abs(t.x-p.x)<max(17,19*R.aspect) and t.y>p.y-21 and t.y<p.y+max(27,17/R.aspect)
+        local lit=t.landmark and State.data.island.landmarks[t.landmark].done
+        local visible=abs(t.x-p.x)<R.side and t.y>p.y-R.rear and t.y<p.y+R.ahead
         if n.taken and (t.kind=="log" or t.kind=="clue" or t.kind=="sand") then visible=false end
-        if model and (not visible or model.taken~=n.taken or model.built~=built) then
+        if model and (not visible or model.taken~=n.taken or model.built~=built or model.lit~=lit) then
             model.obj:Remove()
             R.nodes[i],model=nil,nil
         end
         if visible and not model then
-            local obj=Models.object(R.scene,R.mat,t,n.taken,built)
+            local obj=Models.object(R.scene,R.mat,t,n.taken,built,lit)
             obj.position=Vector3(t.x,Map.floor(t.x,t.y),t.y)
-            model={obj=obj,built=built,taken=n.taken}
-            if built then model.fire=Models.fire(obj,R.mat) end
+            model={obj=obj,built=built,taken=n.taken,lit=lit}
+            if t.structure=="obsidian_forge" then
+                model.fire=Models.fire(obj,R.mat)
+                model.fire.position=Vector3(0,1,-.31)
+            end
+            if t.structure=="windmill" then model.rotor=Art.rotor(obj,R.mat) end
+            if built or (t.device=="wind" and n.taken) then model.fire=Models.fire(obj,R.mat) end
+            if t.device=="reef" then
+                local tide=Mesh.new(obj,"Tidal basin")
+                tide:disc(0,0,0,1,.045,0x87e6d9,18)
+                tide:disc(0,.045,0,.92,.045,0x27b9ca,18)
+                tide:disc(0,.09,0,.69,.045,0x138eb4,18)
+                model.water=tide:finish(R.mat,false)
+            end
             R.nodes[i]=model
         end
         if model then
@@ -175,7 +219,19 @@ local function props(p)
                 local scale=hide and .19 or 1
                 if model.obj.scale.y~=scale then model.obj.scale=Vector3(1,scale,1) end
             end
+            if model.rotor then model.rotor.rotation=Quaternion(0,0,E.time*51) end
+            if t.structure then
+                local behind=p.y>t.y and p.y<t.y+6.5 and abs(p.x-t.x)<1.8
+                model.obj.scale=Vector3(1,behind and .22 or 1,1)
+            end
+            if model.water then
+                local low,sec=E.voyage.low(E.data(),t.tag)
+                local size=(low and 1.35 or 4.25)+.13*sin(E.time*3)
+                model.water.scale=Vector3(size,1,size*.87)
+                model.water.position=Vector3(0,low and -.075 or .19,0)
+            end
             if model.fire then
+                if t.device=="wind" then model.fire.position=Vector3(0,1.55,0) end
                 model.fire.scale=Vector3(1,.95+.16*sin(E.time*13),1)
                 model.fire.rotation=Quaternion(0,E.time*77,0)
             end
@@ -214,7 +270,9 @@ local function open()
     R.tiles,R.fixed,R.nodes,R.crabs={},{},{},{}
     R.hero=Models.hero(scene,R.mat)
     R.gulls={Models.gull(scene,R.mat),Models.gull(scene,R.mat)}
-    for i=1,#E.crabs do R.crabs[i]=Models.crab(scene,R.mat) end
+    for i,c in ipairs(E.crabs) do
+        R.crabs[i]=c.kind=="crab" and Models.crab(scene,R.mat) or Art.animal(scene,R.mat,c)
+    end
     R.loading=true
 end
 function R.close(canvas)
@@ -227,7 +285,7 @@ function R.close(canvas)
     R.scene,R.hero,R.cam,R.camera,R.viewport,R.zone,R.mat,R.sun=nil,nil,nil,nil,nil,nil,nil,nil
     R.tiles,R.nodes,R.fixed,R.crabs,R.ix,R.iz,R.phase=nil,nil,nil,nil,nil,nil,nil
     R.loading,R.worker=nil,nil
-    R.gulls=nil
+    R.gulls,R.loot=nil,nil
 end
 local function lighting()
     local phase=DayNight.GetPhase()
@@ -244,9 +302,9 @@ function R.update(cam)
     if not R.scene then open() end
     local p=E.player
     local aspect=graphics:GetWidth()/max(1,graphics:GetHeight())
-    local rot=Quaternion(52,0,0)
-    local dist=max(20,15.85/aspect)
-    local look=Vector3(cam.x,Map.floor(cam.x,cam.y)+.68,cam.y+1.6)
+    local rot=Quaternion(55,0,0)
+    local dist=max(20,15.85/aspect)*distanceScale
+    local look=Vector3(cam.x,Map.floor(cam.x,cam.y)+.68,cam.y+1.6*distanceScale)
     R.cam.rotation=rot
     R.cam.position=look-rot*Vector3(0,0,1)*dist
     if not R.worker and (R.ix~=floor(cam.x/6) or R.iz~=floor(cam.y/6) or R.aspect~=aspect) then
@@ -266,6 +324,13 @@ function R.update(cam)
     end
     lighting()
     props(p)
+    if Map.id=="cache" and E.voyage.log().done.cache and not R.loot then
+        local v=E.data().bearing
+        if v then
+            R.loot=Models.object(R.scene,R.mat,{kind="vault"},true)
+            R.loot.position=Vector3(v.x,Map.floor(v.x,v.y),v.y)
+        end
+    end
     for i,bird in ipairs(R.gulls) do
         local a=E.time*.43+i*.54
         local x,z=cos(a)*9,-69+sin(a)*5
@@ -288,7 +353,9 @@ function R.update(cam)
         local node=R.crabs[i]
         node.enabled=not c.dead
         if not c.dead then
-            node.position=Vector3(c.x,Map.floor(c.x,c.y)+.047*abs(sin(E.time*8)),c.y)
+            local flying=c.kind=="bee" or c.kind=="bat" or c.kind=="wraith" or c.kind=="jelly"
+            local rise=flying and .64+.21*sin(E.time*5+i) or .065*abs(sin(E.time*8))
+            node.position=Vector3(c.x,Map.floor(c.x,c.y)+rise,c.y)
             node.rotation=Quaternion(c.wind and -20 or 0,(c.face or 0)*180/math.pi,sin(E.time*9)*4)
         end
     end

@@ -20,10 +20,13 @@ local Build = require("Game/Build")
 local Craft = require("Game/Craft")
 local Fishing = require("Game/Fishing")
 local Facilities = require("Game/Facilities")
+local Exhibits = require("Game/Exhibits")
+local ExhibitUI = require("Game/ExhibitUI")
 local DayNight = require("Game/DayNight")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
 local Palm = require("Game/PalmExpedition")
+local FindFX = require("Game/FindFX")
 local PalmUI = require("Game/PalmUI")
 local Dive = require("Game/Dive")
 local Save = require("Game/Save")
@@ -93,7 +96,7 @@ function toast_.computeTop()
     if openPopup_ == popups_.facility then return 236 end
     if openPopup_ ~= nil then return 48 end
     if World.mode == "dive" then return 152 end
-    if World.OnPalm() then return 216 end
+    if World.OnPalm() then return 258 end
     if statusBadgeBox_ and statusBadgeBox_:IsVisible() then return 316 end
     if guideBar_ and guideBar_:IsVisible() then return 236 end
     return 192
@@ -268,7 +271,13 @@ function toast_.handleGather(ok, loot, node, relicId, isNewRelic, isEmpty)
         Toast("附近没有可采集资源")
         return
     end
-    if World.OnPalm() and node then Palm.contact(node) end
+    if World.OnPalm() and node then
+        Palm.contact(node)
+        if loot and loot[1] and not relicId then
+            FindFX.show(loot,Palm.map.nodes[node.id],nil,Hud.ShowCardReveal)
+            return
+        end
+    end
     if node and node.kind == "clue" then
         if not World.OnPalm() then WorldRender.SpawnMudBurst(node.x, node.y, 1.3) end
         if isEmpty then
@@ -287,12 +296,6 @@ function toast_.handleGather(ok, loot, node, relicId, isNewRelic, isEmpty)
     end
     if loot and loot[1] then
         Audio.Play("harvest")
-        if World.OnPalm() then
-            local parts = {}
-            for _, it in ipairs(loot) do parts[#parts+1] = Config.Items[it[1]].name .. "×" .. it[2] end
-            Toast(table.concat(parts, "  "), "success")
-            return
-        end
         Toast("采集 " .. Config.Items[loot[1][1]].name, "success")
     end
 end
@@ -1002,7 +1005,7 @@ end
 local fac_ = {}
 
 local SEED_PICK_LIST = { "seed_potato", "seed_carrot", "seed_pumpkin", "seed_tomato", "seed_watermelon", "seed_strawberry", "sapling_coconut" }
-local GRILL_PICK_LIST = { "fish_sardine", "fish_mackerel", "fish_seabream", "fish_grouper", "fish_salmon", "fish_lobster", "shark_meat", "potato" }
+local GRILL_PICK_LIST = Facilities.GrillList
 local SHORT_SEED_NAME = {
     seed_potato = "土豆", seed_carrot = "胡萝卜", seed_pumpkin = "南瓜",
     seed_tomato = "番茄", seed_watermelon = "西瓜", seed_strawberry = "草莓", sapling_coconut = "椰苗",
@@ -1046,6 +1049,9 @@ local function RefreshFacilityPopup()
         fac_.status:SetText(string.format("设施受损 · 修复需 木材%d/1", State.Count("wood")))
         fac_.mainBtn:SetText("修复")
         fac_.mainBtn:SetDisabled(State.Count("wood") < 1, "木材不足(0/1)")
+    elseif Exhibits.isHall(f) then
+        fac_.status:SetText(string.format("在展 %d/%d · 点击进入管理藏品",#(f.exhibits or {}),Exhibits.capacity(f)))
+        fac_.mainBtn:SetText("进入")
     elseif f.id == "planter" or f.id == "greenhouse" then
         if not f.crop then
             local sel = fac_.selSeed
@@ -1089,11 +1095,11 @@ local function RefreshFacilityPopup()
             local crop = Config.Crops[f.crop]
             local cname = crop and crop.name or "作物"
             if p >= 1 then
-                fac_.status:SetText(cname .. "已成熟 · 点击收获！")
+                fac_.status:SetText(cname .. (f.pollinated and "已授粉 · 收成 +1" or "已成熟 · 点击收获！"))
                 fac_.mainBtn:SetText("收获")
                 fac_.mainBtn:SetDisabled(false)
             else
-                fac_.status:SetText(string.format("%s 生长中 %d%%%s", cname, math.floor(p * 100), f.watered and "" or " (需浇水)"))
+                fac_.status:SetText(string.format("%s 生长中 %d%%%s", cname, math.floor(p * 100), f.watered and (f.pollinated and " 已授粉" or "") or " (需浇水)"))
                 fac_.mainBtn:SetText(f.watered and "等待中" or "浇水")
                 fac_.mainBtn:SetDisabled(f.watered, "作物生长中，稍候或催熟")
                 fac_.adBtn:SetVisible(true)
@@ -1101,7 +1107,7 @@ local function RefreshFacilityPopup()
         end
     elseif f.state == "ready" then
         local outDef = f.output and Config.Items[f.output]
-        fac_.status:SetText("已完成：" .. (outDef and outDef.name or "产出"))
+        fac_.status:SetText("已完成 · " .. (outDef and outDef.name or "产出").."×"..(f.outputCount or 1))
         fac_.mainBtn:SetText("收取")
         fac_.mainBtn:SetDisabled(false)
     elseif f.state == "working" then
@@ -1109,6 +1115,21 @@ local function RefreshFacilityPopup()
         fac_.status:SetText(string.format("运转中…… %d%%", k))
         fac_.mainBtn:SetText("加工中")
         fac_.mainBtn:SetDisabled(true, "设施运转中，请稍候")
+    elseif f.id=="coop" or f.id=="beehive" then
+        local coop=f.id=="coop"
+        local left=math.ceil((coop and 120 or 150)-(f.timer or 0))
+        local feed=State.Count("potato")>0 and "土豆" or "胡萝卜"
+        local crop=not coop and Facilities.PollenTarget(f)
+        local info=coop and ("喂"..feed.."×1 多产1蛋") or (crop and Config.Crops[crop.crop].name.."授粉增产" or "同层种植可授粉")
+        fac_.status:SetText(left.."秒后产"..(coop and "蛋" or "蜜").." · "..(f.tended and "本轮已照料" or info))
+        fac_.mainBtn:SetText(f.tended and "已照料" or (coop and "喂食" or "授粉"))
+        local reason=f.tended and "本轮已照料" or (coop and State.Count("potato")+State.Count("carrot")==0 and "需要土豆或胡萝卜") or (not coop and not crop and "同层需要生长中的作物")
+        fac_.mainBtn:SetDisabled(not not reason,reason)
+    elseif f.id=="net" then
+        local mode=Facilities.NetMode(f)
+        fac_.status:SetText(f.pendingCatch and "背包已满 · 物资留在网中" or string.format("%s · 每%d秒 1 件 · 还剩%d秒",mode[1],mode[2],math.ceil(mode[2]-f.timer)))
+        fac_.mainBtn:SetText("换目标")
+        fac_.mainBtn:SetDisabled(f.pendingCatch~=nil,"请先腾出背包")
     elseif f.id == "purifier" then
         local sw, wd, ec = State.Count("cup_seawater"), State.Count("wood"), State.Count("cup_empty")
         fac_.status:SetText(string.format("海水杯%d/1 · 木材%d/1 · 空杯%d", sw, wd, ec))
@@ -1123,12 +1144,16 @@ local function RefreshFacilityPopup()
         fac_.subBtn:SetDisabled(ec <= 0, "缺空水杯(0/1)，请在建造制作")
     elseif f.id == "grill" then
         local sel = fac_.selGrill
-        if not sel or State.Count(sel) <= 0 then
+        if not sel then
             for _, gid in ipairs(GRILL_PICK_LIST) do
                 if State.Count(gid) > 0 then sel = gid; break end
             end
             fac_.selGrill = sel or "fish_sardine"
+            for j,key in ipairs(GRILL_PICK_LIST) do if key==fac_.selGrill then fac_.grillPage=math.ceil(j/8) end end
         end
+        local page=fac_.grillPage or 1
+        fac_.subBtn:SetVisible(true)
+        fac_.subBtn:SetText(page==1 and "下页" or "上页")
         local gCost = { { fac_.selGrill, 1 }, { "wood", 1 } }
         fac_.status:SetText("烤制需 " .. toast_.formatCostHave(gCost))
         fac_.mainBtn:SetText("烤制")
@@ -1137,11 +1162,11 @@ local function RefreshFacilityPopup()
             fac_.pickBox:SetVisible(true)
             hasPick = true
             for i, btn in ipairs(fac_.pickBtns) do
-                local gid = GRILL_PICK_LIST[i]
+                local gid = GRILL_PICK_LIST[(page-1)*8+i]
                 if gid then
                     local nmS = Config.Items[gid] and Config.Items[gid].name or gid
                     btn:SetVisible(true)
-                    btn:SetText(string.sub(nmS, 1, 6) .. State.Count(gid))
+                    btn:SetText(nmS .. "×" .. math.min(99,State.Count(gid)))
                     btn:SetPreset((fac_.selGrill == gid) and "btn_gold" or "btn_wood")
                 else
                     btn:SetVisible(false)
@@ -1174,20 +1199,33 @@ local function RefreshFacilityPopup()
                 end
             end
         end
-    elseif f.id == "smelter" then
-        local mCost = { { "scrap", 3 }, { "wood", 1 } }
-        local glCost = { { "sand", 4 }, { "wood", 1 } }
-        fac_.status:SetText(string.format("废料%d/3 · 沙%d/4 · 木材%d/1", State.Count("scrap"), State.Count("sand"), State.Count("wood")))
+    elseif f.id=="smelter" or f.id=="loom" then
+        local qty=Facilities.Batch(f)
+        hasPick=true
+        fac_.pickBox:SetVisible(true)
+        for j,btn in ipairs(fac_.pickBtns) do
+            local q=({1,3,5})[j]
+            btn:SetVisible(q~=nil)
+            if q then
+                btn:SetText(q.."份 · "..(f.id=="loom" and 8 or 14)*q.."秒")
+                btn:SetPreset(q==qty and "btn_gold" or "btn_wood")
+            end
+        end
+        if f.id=="loom" then
+            local cost={{"leaf",4*qty}}
+            fac_.status:SetText("织布需 "..toast_.formatCostHave(cost))
+            fac_.mainBtn:SetText("织布×"..qty)
+            fac_.mainBtn:SetDisabled(not State.HasCost(cost),toast_.missingCost(cost))
+        else
+        local mCost = { { "scrap", 3*qty }, { "wood", qty } }
+        local glCost = { { "sand", 4*qty }, { "wood", qty } }
+        fac_.status:SetText(string.format("废料%d/%d · 沙%d/%d · 木材%d/%d",State.Count("scrap"),3*qty,State.Count("sand"),4*qty,State.Count("wood"),qty))
         fac_.mainBtn:SetText("炼金属")
         fac_.mainBtn:SetDisabled(not State.HasCost(mCost), toast_.missingCost(mCost))
         fac_.subBtn:SetVisible(true)
         fac_.subBtn:SetText("炼玻璃")
         fac_.subBtn:SetDisabled(not State.HasCost(glCost), toast_.missingCost(glCost))
-    elseif f.id == "loom" then
-        local lCost = { { "leaf", 4 } }
-        fac_.status:SetText("织布需 " .. toast_.formatCostHave(lCost))
-        fac_.mainBtn:SetText("编织")
-        fac_.mainBtn:SetDisabled(not State.HasCost(lCost), toast_.missingCost(lCost))
+        end
     elseif f.id == "bed" then
         fac_.status:SetText("夜晚休息可跳过黑夜并回满体力")
         fac_.mainBtn:SetText("睡觉")
@@ -1217,7 +1255,10 @@ local function RefreshFacilityPopup()
     end
 
     if popups_.facility and popups_.facility.card then
-        popups_.facility.card:SetStyle({ height = hasPick and 270 or 200 })
+        local oneRow=hasPick and (f.id=="loom" or f.id=="smelter" or (f.id=="grill" and fac_.grillPage==2))
+        fac_.pickBox:SetStyle({height=oneRow and 30 or 64})
+        fac_.pickSecond:SetVisible(not oneRow)
+        popups_.facility.card:SetStyle({height=oneRow and 236 or hasPick and 270 or 200})
     end
 end
 
@@ -1227,6 +1268,7 @@ local function SortedFacilities()
         list[#list + 1] = f
     end
     table.sort(list, function(a, b)
+        if (a.deck or 1)~=(b.deck or 1) then return (a.deck or 1)<(b.deck or 1) end
         if a.gy ~= b.gy then return a.gy > b.gy end
         return a.gx < b.gx
     end)
@@ -1242,6 +1284,8 @@ local function CycleFacility(delta)
     end
     idx = ((idx - 1 + delta) % #list) + 1
     activeFac_ = list[idx]
+    fac_.selGrill=nil
+    fac_.grillPage=1
     RefreshFacilityPopup()
 end
 
@@ -1276,7 +1320,10 @@ local function BuildFacilityPopup()
         onClick = function()
             local f = activeFac_
             if not f then return end
-            if f.id == "purifier" then
+            if f.id=="grill" then
+                fac_.grillPage=fac_.grillPage==2 and 1 or 2
+                fac_.selGrill=GRILL_PICK_LIST[1+(fac_.grillPage-1)*8]
+            elseif f.id == "purifier" then
                 if Facilities.ScoopSeawater() then Audio.Play("splash"); Toast("已舀海水", "success") else Toast("缺空水杯(0/1)", "warning") end
             elseif f.id == "smelter" then
                 if Facilities.StartSmelter(f, "glass") then Audio.Play("build"); Toast("开始烧制玻璃", "success") else Toast(toast_.missingCost({ { "sand", 4 }, { "wood", 1 } }), "warning") end
@@ -1327,7 +1374,17 @@ local function BuildFacilityPopup()
                 RefreshFacilityPopup()
                 return
             end
-            if f.id == "planter" or f.id == "greenhouse" then
+            if Exhibits.isHall(f) then
+                OpenPopup("exhibit")
+                return
+            elseif f.id=="net" then
+                Facilities.ChangeNet(f)
+                Audio.Play("click")
+            elseif (f.id=="coop" or f.id=="beehive") and f.state=="idle" then
+                local ok,msg=Facilities.Tend(f)
+                Toast(msg,ok and "success" or "warning")
+                Audio.Play(ok and "harvest" or "deny")
+            elseif f.id == "planter" or f.id == "greenhouse" then
                 if not f.crop then
                     local seed = fac_.selSeed or "seed_potato"
                     local ok, reason = Facilities.Plant(f, seed)
@@ -1343,13 +1400,14 @@ local function BuildFacilityPopup()
                     if ok then
                         Audio.Play("harvest")
                         Toast("收获 " .. Config.Items[cid].name .. "×" .. qty, "success")
+                    elseif cid=="full" then Toast("背包和暂存箱已满","warning")
                     elseif Facilities.Water(f) then
                         Audio.Play("splash"); Toast("已浇水", "success")
                     end
                 end
             elseif f.state == "ready" then
-                local ok, out = Facilities.Collect(f)
-                if ok then Audio.Play("pickup"); Toast("收取 " .. Config.Items[out].name, "success") end
+                local ok, out, qty = Facilities.Collect(f)
+                if ok then Audio.Play("pickup"); Toast("收取 " .. Config.Items[out].name.."×"..qty, "success") elseif out=="full" then Toast("背包和暂存箱已满","warning") end
             elseif f.id == "purifier" then
                 if Facilities.StartPurifier(f) then Audio.Play("splash"); Toast("开始蒸馏淡水", "success") else Toast(TX.lack, "warning") end
             elseif f.id == "grill" then
@@ -1388,7 +1446,9 @@ local function BuildFacilityPopup()
                 if f.id == "planter" or f.id == "greenhouse" then
                     fac_.selSeed = SEED_PICK_LIST[i]
                 elseif f.id == "grill" then
-                    fac_.selGrill = GRILL_PICK_LIST[i]
+                    fac_.selGrill = GRILL_PICK_LIST[((fac_.grillPage or 1)-1)*8+i]
+                elseif f.id == "smelter" or f.id=="loom" then
+                    f.batch=({1,3,5})[i] or 1
                 elseif f.id == "stew_pot" then
                     fac_.selRecipe = i
                 end
@@ -1399,12 +1459,13 @@ local function BuildFacilityPopup()
         fac_.pickBtns[i] = btn
         if i <= 4 then rowA[#rowA + 1] = btn else rowB[#rowB + 1] = btn end
     end
+    fac_.pickSecond=UI.Panel({width="100%",height=30,flexDirection="row",gap=4,children=rowB})
     fac_.pickBox = UI.Panel({
         width = "100%", height = 64, flexShrink = 0, visible = false,
         flexDirection = "column", gap = 4,
         children = {
             UI.Panel({ width = "100%", height = 30, flexDirection = "row", gap = 4, children = rowA }),
-            UI.Panel({ width = "100%", height = 30, flexDirection = "row", gap = 4, children = rowB }),
+            fac_.pickSecond,
         },
     })
 
@@ -1420,7 +1481,12 @@ local function BuildFacilityPopup()
                 return
             end
             fac_.demConfirm = false
-            Build.Demolish(f.gx, f.gy, f.deck)
+            local ok,reason=Build.Demolish(f.gx, f.gy, f.deck)
+            if not ok then
+                fac_.demBtn:SetText("拆除")
+                Toast(reason=="exhibits" and "请先取回全部展品" or reason=="full" and "请先腾出背包存放返材" or "请先收取产出","warning")
+                return
+            end
             Audio.Play("build")
             Toast("已拆除并返还一半材料")
             ClosePopup()
@@ -1443,7 +1509,7 @@ local function BuildFacilityPopup()
         justifyContent = "flex-end",
         overlayPaddingBottom = 18,
         overlayColor = { 8, 24, 42, 68 },
-        onOpen = function() fac_.demConfirm = false; RefreshFacilityPopup() end,
+        onOpen = function() fac_.demConfirm = false; fac_.grillPage=1; fac_.selGrill=nil; RefreshFacilityPopup() end,
         onClose = function() AdService.CancelActive("popup_close") end,
     })
 end
@@ -1464,6 +1530,7 @@ end
 local function PalmAction(node)
     if Hud.IsBlocking() or State.data.dead then return end
     if Palm.enemy() then Palm.strike(); return end
+    if Palm.canDig() then Palm.voyage.complete("cache"); return end
     node = node or Island.NearestNode()
     if not node then
         Palm.running = not Palm.running
@@ -1502,6 +1569,8 @@ local function PerformInteract()
                 Toast((rKind == "giant") and "剪网救下巨鲸！获龙涎香鲸油" or "救下遇险船员！获丰厚谢礼", "success")
             end
         end
+    elseif kind == "closed_island" then
+        Toast("先去另一座岛探索，再回这里","warning")
     elseif kind == "island_map" then
         OpenPopup("palmMap")
     elseif kind == "leave_island" then
@@ -3343,13 +3412,17 @@ local function BuildPlacementAndFishingBars()
         text = "放置", flexGrow = 1, flexBasis = 0, height = 36, variant = "gold", fontSize = 13,
         onClick = function()
             if demolishMode_ then
+                if Build.GetFacility(Build.mode.gx, Build.mode.gy, 1) then
+                    Toast("点设施确认拆除后再拆地基","warning")
+                    return
+                end
                 local ok, reason = Build.Demolish(Build.mode.gx, Build.mode.gy, 1)
                 if ok then
                     Audio.Play("build")
-                    Toast("已拆地基返还木材×2", "success")
+                    Toast(reason=="facility" and "已拆除设施" or "已拆地基返还木材×2", "success")
                 else
                     Audio.Play("deny")
-                    local msg = (reason == "has_facility" and "请先拆除格子上的设施")
+                    local msg = (reason == "full" and "请先腾出背包存放返材") or (reason == "has_facility" and "请先拆除格子上的设施")
                         or (reason == "disconnected" and "拆除此格会导致甲板断裂")
                         or "核心 3×3 地基受保护"
                     Toast(msg, "warning")
@@ -3793,11 +3866,17 @@ local function HandleWorldTap(ux, uy)
                 end
                 return
             end
+            if Exhibits.isHall(fac) then
+                activeFac_=fac
+                OpenPopup("exhibit")
+                return
+            end
             if fac.state == "ready" then
-                local ok, out = Facilities.Collect(fac)
+                local ok, out, amount = Facilities.Collect(fac)
+                if not ok and out=="full" then Toast("背包和暂存箱已满","warning");return end
                 if ok and out then
                     Audio.Play("pickup")
-                    Toast("收取 " .. Config.Items[out].name, "success")
+                    Toast("收取 " .. Config.Items[out].name.."×"..amount, "success")
                     return
                 end
             elseif (fac.id == "planter" or fac.id == "greenhouse") and fac.crop and Facilities.GetCropProgress(fac) >= 1 then
@@ -3872,6 +3951,13 @@ function Hud.Init(cb, worldView)
     BuildBag()
     BuildBuild()
     BuildFacilityPopup()
+    ExhibitUI.build(MakePopup,Text,OpenPopup,Toast,UC.ink,function() return activeFac_ end,function(other)
+        if not Exhibits.ready(other) then return end
+        ClosePopup()
+        activeFac_=other
+        State.SetActiveDeck(other.deck or 1)
+        OpenPopup("exhibit")
+    end)
     BuildJournal()
     BuildMerchant()
     BuildSettings()
@@ -3919,6 +4005,7 @@ function Hud.Init(cb, worldView)
     children[#children + 1] = titlePanel
     children[#children + 1] = popups_.palmMap.overlay
     children[#children + 1] = popups_.palmCamp.overlay
+    children[#children + 1] = popups_.exhibit.overlay
     for _, name in ipairs({ "bag", "build", "facility", "journal", "merchant", "settings", "updateNotes", "redeem", "reset1", "reset2", "cloudFail", "dead", "status", "statusGuide", "handbook", "vesselUp" }) do
         children[#children + 1] = popups_[name].overlay
     end
@@ -3999,6 +4086,10 @@ end
 
 local function HandleKeys()
     if not input then return end
+    if cardReveal_ and cardReveal_:Busy() then
+        if KeyPress(KEY_SPACE) or KeyPress(KEY_ESCAPE) then cardReveal_:Tap() end
+        return
+    end
     if KEY_F9 ~= nil and KeyPress(KEY_F9) and AdminAccess.IsAdmin() then
         if openPopup_ == popups_.devConsole then ClosePopup() else OpenPopup("devConsole") end
         return
@@ -4042,6 +4133,7 @@ end
 function Hud.Update(dt)
     clock_ = clock_ + dt
     HandleKeys()
+    ExhibitUI.update(dt)
     local d = State.data
     local mx = Config.Survival.max
     local eff = State.GetEffects()
@@ -4099,6 +4191,7 @@ function Hud.Update(dt)
     end
     fx_:Step(dt)
     if cardReveal_ then cardReveal_:Update(dt) end
+    FindFX.update(dt)
 
     -- 主动式分阶段危急状态提醒（30% 危急 / 50% 过半 / 扣血前兆每次触发均带冷却横幅 + 音效）
     if (not titleOpen_) and (not d.dead) and openPopup_ ~= popups_.dead then

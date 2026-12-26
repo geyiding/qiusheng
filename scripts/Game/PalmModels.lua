@@ -1,4 +1,5 @@
 local Mesh=require("Game/PalmMesh")
+local Art=require("Game/IslandArt")
 local A={}
 local sin,cos,pi=math.sin,math.cos,math.pi
 local bark,wood,oak,rope=0x75402c,0xb66a36,0xdb9651,0xffd783
@@ -174,10 +175,37 @@ local function ruins(m)
         m:box(i*1.19,6.4,3.28,.53,.32,.18,i==0 and jade or gold)
     end
 end
-function A.object(root,mat,o,taken,built)
+function A.object(root,mat,o,taken,built,lit)
     local m=Mesh.new(root,o.kind)
     local k,s,a=o.kind,o.s or 1,o.a or (o.id or 0)*2.41
-    if k=="dock" then dock(m)
+    if Art.prop(m,o,s,a,lit or taken) then return m:finish(mat) end
+    if k=="fir" then
+        m:disc(0,-.35,0,.23*s,2*s,bark,6)
+        for i=1,3 do m:loft(0,(i-.35)*s,0,7,i==1 and 0x175554 or i==2 and 0x267365 or 0x439376,{{0,(1.65-i*.26)*s},{2.1*s,.05}},a) end
+    elseif k=="coral" then
+        local c=a<2 and 0xea5970 or a<4 and 0xfe8d42 or 0x9867bc
+        for i=-2,2 do
+            m:beam(0,-.13,0,i*.34*s,.72*s,0,.1*s,c)
+            m:beam(i*.34*s,.72*s,0,i*.34*s,(1.15+.25*sin(i+a))*s,.11,.09*s,c)
+        end
+    elseif k=="obelisk" then
+        m:loft(0,-.45,0,5,steel,{{0,.62*s},{2.5*s,.41*s},{3.3*s,.01}},a)
+        m:disc(0,1.65*s,0,.53*s,.14,mint,5)
+    elseif o.device=="wind" or k=="brazier" then
+        m:loft(0,-.3,0,8,steel,{{0,.87},{1.6,.44},{1.89,1.07}})
+        m:disc(0,1.59,0,1.08,.14,gold)
+        m:disc(0,1.74,0,.94,.05,ink)
+        pennant(m,-1,0,0,3)
+    elseif o.device=="reef" then
+        for i=-3,3 do m:gem(i*.24,.29,.32,.25,.83-.04*i*i,.28,i%2==0 and 0xff887d or ivory,6) end
+        m:gem(0,.16,-.2,1,.24,.75,0xce5c94,8)
+        if not taken then m:gem(0,.69,-.28,.37,.39,.37,ivory,9) end
+    elseif o.device=="cache" then
+        m:disc(0,0,0,1.2,.65,steel,12)
+        m:disc(0,.65,0,1.24,.1,gold,12)
+        for i=1,8 do m:box(0,.8,0,2,.1,.08,mint,i*pi/8) end
+        m:gem(0,1.38,0,.37,.61,.37,mint,6)
+    elseif k=="dock" then dock(m)
     elseif k=="palm" then
         if taken then m:loft(0,0,0,7,bark,{{-.25,.39},{.43,.28},{.46,.25,nil,0,0,oak}})
         else palm(m,s,a) end
@@ -187,14 +215,15 @@ function A.object(root,mat,o,taken,built)
         m:gem(0,.38*s,0,s,1.02*s,.88*s,k=="rock" and 0x53617a or 0x828894,6,a)
         m:gem(-.65*s,.16*s,.19*s,.56*s,.54*s,.62*s,0x9c9e9c,6,a*.4)
         if k=="rock" and not taken then
-            for i=-1,1 do m:gem(i*.36,.91+.23*cos(i*2),-.47,.22,.52,.19,i==0 and mint or 0x3ad2d1,5) end
+            for i=-1,1 do m:gem(i*.36,.91+.23*cos(i*2),-.47,.22,.52,.19,Art.tint(o,i==0 and mint or 0x3ad2d1),5) end
         end
     elseif k=="bush" then
         for i=1,5 do
             local u,v=cos(i*2.5),sin(i*2.5)
             m:gem(u*.46,.42,v*.45,.6,.42,.54,i%2==0 and 0x4f9a28 or 0x2c8748,6)
-            if not taken then m:gem(u*.73,.78,v*.73,.16,.19,.16,coral,6) end
+            if not taken then m:gem(u*.73,.78,v*.73,.16,.19,.16,Art.tint(o,coral),6) end
         end
+    elseif o.box then Art.box(m,o,taken)
     elseif k=="chest" or k=="vault" then chest(m,taken,k=="vault")
     elseif k=="camp" then camp(m,built)
     elseif k=="seal" then

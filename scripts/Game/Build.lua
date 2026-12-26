@@ -204,12 +204,15 @@ function Build.Demolish(gx, gy, deck)
     local key = Build.Key(gx, gy, dk)
     local fac = State.data.raft.facilities[key]
     if fac then
+        if fac.exhibits and #fac.exhibits>0 then return false,"exhibits" end
+        if fac.output or fac.pendingCatch or fac.state=="working" or fac.state=="ready" then return false,"busy" end
         local def = Build.FindDef(fac.id)
-        if def and def.cost then
-            for _, c in ipairs(def.cost) do
-                State.AddItem(c[1], math.max(1, math.floor(c[2] * 0.5)))
-            end
+        local refund={}
+        for _,c in ipairs(def and def.cost or {}) do
+            refund[#refund+1]={c[1],math.max(1,math.floor(c[2]*.5))}
         end
+        if not State.CanStoreBatch(refund) then return false,"full" end
+        for _,c in ipairs(refund) do State.AddItem(c[1],c[2]) end
         State.data.raft.facilities[key] = nil
         State.Emit("raft")
         return true, "facility"
@@ -221,6 +224,7 @@ function Build.Demolish(gx, gy, deck)
         if not IsFoundationConnectedAfterRemoval(gx, gy) then
             return false, "disconnected"
         end
+        if not State.CanAdd("wood",2) then return false,"full" end
         State.data.raft.tiles[Build.Key(gx, gy, 1)] = nil
         State.AddItem("wood", 2)
         State.Emit("raft")

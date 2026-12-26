@@ -7,6 +7,7 @@ local Map=E.map
 local R=require("Game/PalmScene")
 local Island=require("Game/Island")
 local DayNight=require("Game/DayNight")
+local Finds=require("Game/FindFX")
 local P={}
 local max,min,sin,cos,pi=math.max,math.min,math.sin,math.cos,math.pi
 local function color(c,a) return nvgRGBA(c>>16,(c>>8)&255,c&255,a or 255) end
@@ -53,6 +54,11 @@ local function chartPos(l)
     return l.x+l.w*.5,l.y+l.h*.5,min(l.w,l.h)/173
 end
 local offsets={{0,15},{0,-15},{-7,15},{25,12},{-27,-11},{16,17},{-8,-15},{0,-16}}
+local function labelOffset(i)
+    if not Map.profile or i<3 then return offsets[i][1],offsets[i][2] end
+    local o=Map.sites[i]
+    return 0,(o.y>20 or (Map.id=="kelp_mangrove" and i==3)) and -17 or 17
+end
 local function sitePos(l,i)
     local v=Map.sites[i]
     local x,y,s=chartPos(l)
@@ -69,7 +75,8 @@ function Chart:Init(props)
         for i=1,#Map.sites do
             local x,y=sitePos(l,i)
             local dx,dy=event.x-x,event.y-y
-            local r=min(dx*dx+dy*dy,(dx-offsets[i][1])^2+(dy-offsets[i][2])^2)
+            local ox,oy=labelOffset(i)
+            local r=min(dx*dx+dy*dy,(dx-ox)^2+(dy-oy)^2)
             if r<dist then best,dist=i,r end
         end
         if best then props.selectSite(best) end
@@ -78,7 +85,7 @@ end
 function Chart:Render(vg)
     local l=self:GetAbsoluteLayout()
     local x,y,s=chartPos(l)
-    local d=State.data.island.palm
+    local d=E.data()
     if not d or not E.player then return end
     nvgSave(vg)
     nvgScissor(vg,l.x,l.y,l.w,l.h)
@@ -100,10 +107,16 @@ function Chart:Render(vg)
             local u,v=x+r*cos(a),y-r*sin(a)
             if k==0 then nvgMoveTo(vg,u,v) else nvgLineTo(vg,u,v) end
         end
-        nvgClosePath(vg); nvgFillColor(vg,color(pair[2])); nvgFill(vg)
+        nvgClosePath(vg); nvgFillColor(vg,color(Map.profile and i>=3 and Map.profile.palette[i-2] or pair[2])); nvgFill(vg)
     end
-    nvgBeginPath(vg); nvgEllipse(vg,x-12*s,y-4*s,10*s,8*s)
-    nvgFillColor(vg,color(0x40c9cd)); nvgFill(vg)
+    nvgBeginPath(vg)
+    if Map.profile then
+        for _,pool in ipairs(Map.profile.water) do nvgEllipse(vg,x+pool[1]*s,y-pool[2]*s,pool[3]*s,pool[4]*s) end
+    elseif Map.id=="reef" then nvgEllipse(vg,x,y,24*s,21*s)
+    elseif Map.id=="wind" then nvgEllipse(vg,x+5*s,y+s,5*s,13*s)
+    elseif Map.id=="cache" then nvgCircle(vg,x-25*s,y+9*s,8*s); nvgCircle(vg,x+27*s,y-10*s,7*s)
+    else nvgEllipse(vg,x-12*s,y-4*s,10*s,8*s) end
+    nvgFillColor(vg,color(Map.id=="volcano_1" and 0xff6534 or 0x40c9cd)); nvgFill(vg)
     for _,line in ipairs(Map.trails) do
         nvgBeginPath(vg)
         for j,v in ipairs(line) do
@@ -118,7 +131,13 @@ function Chart:Render(vg)
         if E.target()==v then circle(vg,u,w,10,0xffda4b) end
         circle(vg,u,w,7,0x5e392a)
         circle(vg,u,w,4.6,done and 0x7ef1ce or 0xffecb2)
-        text(vg,u+offsets[i][1],w+offsets[i][2],v.name,13,0xfff8de,0x3b3327)
+        local ox,oy=labelOffset(i)
+        text(vg,u+ox,w+oy,v.name,13,0xfff8de,0x3b3327)
+    end
+    if Map.find and not State.data.island.nodes[Map.find.id].taken then
+        local u,w=x+Map.find.x*s,y-Map.find.y*s
+        circle(vg,u,w,11,0x664626)
+        Kit.Draw(vg,"icon_"..Map.find.hall,u-10,w-10,20,20,1)
     end
     local p=E.player
     arrow(vg,x+p.x*s,y-p.y*s,cos(p.face),-sin(p.face),10)
@@ -132,15 +151,43 @@ function P.build(makePopup,label,close,toast,ink)
         close()
         toast("已标记 · "..Map.sites[i].name,"success")
     end})
-    makePopup("palmMap","椰林浅滩",{
+    local mission=label("",13,ink,false,false,{textAlign="center"})
+    local find=Kit.Button({text="寻找馆材",variant="wood",height=41,flexGrow=1,flexBasis=0,onClick=function()
+        if Map.find and not State.data.island.nodes[Map.find.id].taken then
+            E.goal="hall"; close(); toast("已标记 · "..Map.find.name)
+        end
+    end})
+    local chartPopup
+    chartPopup=makePopup("palmMap","椰林浅滩",{
         notes,chart,
         label("点地名指路 · 金箭头是你",14,ink,true,false,{textAlign="center"}),
-        label("沉船湾与瞭望峰各藏着一枚潮印",13,ink,false,false,{textAlign="center"}),
-        Kit.Button({text="指向码头",variant="gold",height=41,onClick=function() E.goal=1; close() end}),
+        mission,
+        label("驻岛满两天撤离，探索别岛后重开",13,ink,false,false,{textAlign="center"}),
+        UI.Panel({width="100%",height=41,flexDirection="row",gap=6,children={
+            find,Kit.Button({text="指向码头",variant="gold",height=41,flexGrow=1,flexBasis=0,onClick=function() E.goal=1; close() end})}}),
     },{width="90%",gap=8,onOpen=function()
+        find:SetVisible(Map.find~=nil)
+        if Map.find then
+            local taken=State.data.island.nodes[Map.find.id].taken
+            find:SetText(taken and "已采集" or (Map.find.hall=="reef_gem" and "找珊瑚晶" or "找古锚章"))
+            find:SetDisabled(taken,"资源刷新后可再采集")
+        end
         local seen=0
-        for _,v in ipairs(Map.sites) do if State.data.island.palm.seen[v.id] then seen=seen+1 end end
-        notes:SetText("足迹 "..seen.."/8     潮印 "..E.seals().."/2     "..(State.data.island.palm.vault and "秘藏已取" or "北上寻宝"))
+        for _,v in ipairs(Map.sites) do if E.data().seen[v.id] then seen=seen+1 end end
+        local log=E.voyage.log()
+        local count=(log.done.wind and 1 or 0)+(log.done.reef and 1 or 0)
+        chartPopup.titleLbl:SetText(Map.name)
+        notes:SetText("足迹 "..seen.."/"..#Map.sites.."    残图 "..count.."/2    "..math.ceil(E.voyage.remaining(Map.id)*24).."时后撤离")
+        local hints={near_1="沉船湾和瞭望峰各有一印",wind="引火后依次跑向山脊、云顶",reef="各贝床潮时不同，退潮时采珠",cache="校准星盘，沿距离缩短方向挖宝"}
+        local id,lap,step=E.voyage.survey()
+        if Map.profile and not E.data().reward then
+            mission:SetText(Map.profile.hint)
+        elseif id then
+            local dest=E.voyage.next()
+            mission:SetText("巡测 "..step.."/4 · "..dest.name.." · 到站静止3秒")
+        else
+            mission:SetText((log.done[Map.id] or E.data().reward) and "已完成，回码头继续航行" or hints[Map.id])
+        end
     end})
     local hint=label("",15,ink,true,false,{textAlign="center"})
     local function use(action)
@@ -191,7 +238,7 @@ function P.overlay(vg,l)
     if R.loading then
         nvgBeginPath(vg); nvgRect(vg,x,y,w,h)
         nvgFillColor(vg,color(0x17667b)); nvgFill(vg)
-        text(vg,x+w*.5,y+h*.5,"椰林浅滩 · 正在靠岸",20,0xffecb1)
+        text(vg,x+w*.5,y+h*.5,Map.name.." · 正在靠岸",20,0xffecb1)
         nvgRestore(vg)
         return
     end
@@ -199,7 +246,7 @@ function P.overlay(vg,l)
     if DayNight.GetPhase()=="night" then
         local u,v=x+w*.5,y+h*.53
         for _,site in ipairs(Map.sites) do
-            if site.camp and State.data.island.palm.camps[site.id] and Map.dist(site,p)<9 then
+            if site.camp and E.data().camps[site.id] and Map.dist(site,p)<9 then
                 u,v=R.project(site,l,.38)
                 break
             end
@@ -207,6 +254,18 @@ function P.overlay(vg,l)
         nvgBeginPath(vg); nvgRect(vg,x,y,w,h)
         nvgFillPaint(vg,nvgRadialGradient(vg,u,v,w*.13,w*.77,color(0x122155,4),color(0x102757,137)))
         nvgFill(vg)
+    end
+    if Map.id=="kelp_mangrove" then
+        nvgBeginPath(vg); nvgRect(vg,x,y,w,h)
+        nvgFillPaint(vg,nvgRadialGradient(vg,x+w*.5,y+h*.53,w*.24,w*.94,color(0xb8f7d9,0),color(0x9dddc3,152)))
+        nvgFill(vg)
+    elseif Map.id=="glacier_1" or Map.id=="volcano_1" then
+        local cold=Map.id=="glacier_1"
+        for j=1,44 do
+            local px=x+(j*113.4+sin(t+j)*14+t*14)%w
+            local py=y+(j*397.3+t*(cold and 47 or -68))%h
+            circle(vg,px,py,1.1+j%3*.49,cold and 0xffffff or 0xffad27)
+        end
     end
     if E.hurt>0 then
         nvgBeginPath(vg); nvgRect(vg,x,y,w,h)
@@ -245,25 +304,84 @@ function P.overlay(vg,l)
             end
         end
     end
+    local function warning(point,radius)
+        local cx,cy=R.project(point,l,.09)
+        local edge=R.project({x=point.x+radius,y=point.y},l,.09)
+        nvgBeginPath(vg); nvgEllipse(vg,cx,cy,edge-cx,(edge-cx)*.8)
+        nvgFillColor(vg,color(0xff3714,60)); nvgFill(vg)
+        nvgStrokeColor(vg,color(0xff5b26)); nvgStrokeWidth(vg,3); nvgStroke(vg)
+    end
+    if E.bolt then
+        warning(E.bolt,E.bolt.radius)
+        local bx,by=R.project(E.bolt,l,.5)
+        text(vg,bx,by-60,"落雷",17,0xffda50,0x602444)
+    end
     for _,c in ipairs(E.crabs) do
-        if not c.dead and Map.dist(p,c)<8 then
-            local u,v=R.project(c,l,1.2)
+        if not c.dead and Map.dist(p,c)<10 then
+            local u,v=R.project(c,l,1.95)
             if c.wind then
-                local cx,cy=R.project(c,l,.08)
-                local edge=R.project({x=c.x+2.35,y=c.y},l,0)
-                nvgBeginPath(vg); nvgEllipse(vg,cx,cy,edge-cx,(edge-cx)*.8)
-                nvgFillColor(vg,color(0xff3714,53)); nvgFill(vg)
-                nvgStrokeColor(vg,color(0xff5b26)); nvgStrokeWidth(vg,3); nvgStroke(vg)
+                if c.spec.attack=="rush" then
+                    -- One continuous capsule projects the swept hit area.
+                    local a=math.atan(c.uz,c.ux)
+                    nvgBeginPath(vg)
+                    for side=0,1 do
+                        for j=0,12 do
+                            local phi=a+pi*(.5+j/12+side)
+                            local point={x=c.x+side*c.range*c.ux+cos(phi)*c.radius,
+                                y=c.y+side*c.range*c.uz+sin(phi)*c.radius}
+                            local px,py=R.project(point,l,.1)
+                            if side+j==0 then nvgMoveTo(vg,px,py) else nvgLineTo(vg,px,py) end
+                        end
+                    end
+                    nvgClosePath(vg); nvgFillColor(vg,color(0xff5314,51)); nvgFill(vg)
+                    nvgStrokeColor(vg,color(0xff4115)); nvgStrokeWidth(vg,2.5); nvgStroke(vg)
+                else warning(c.aim,c.radius) end
             end
-            text(vg,u,v-20,c.wind and "快躲开" or (c.hp==1 and "再击一次" or "岩蟹"),14,0xffdf99,0x812613)
+            text(vg,u,v-16,c.wind and "快躲开" or c.spec.name.." · "..c.hp,14,0xffdf99,0x812613)
         end
     end
+    Finds.draw(vg,l,R.project,text,glow,color)
     local goal=E.target()
+    local d=E.data()
+    local extra
+    if Map.profile then
+        if Island.NearDock() then extra=d.reward and "秘藏已取" or Map.profile.hint
+        elseif d.exposure and d.exposure>0 then extra=(Map.id=="glacier_1" and "失温 " or "灼热 ")..math.floor(d.exposure).."%"
+        elseif E.slow>0 then extra="移动减速"
+        end
+    elseif Island.NearDock() and Map.id~="near_1" and not E.voyage.log().done[Map.id] then
+        extra=({wind="接力传火 · 取得西半图",reef="退潮采珠 · 取得东半图",cache="校准星盘 · 追踪秘藏"})[Map.id]
+    elseif d.flame then extra="火种剩余 "..math.ceil(d.flame).." 秒"
+    elseif Map.id=="reef" and not E.voyage.log().done.reef then
+        local tag=near and Map.nodes[near.id].tag or goal.id
+        if tag=="west" or tag=="north" or tag=="east" then
+            local low,sec=E.voyage.low(d,tag)
+            extra=(low and "退潮可采 " or "距退潮 ")..sec.." 秒"
+        end
+    elseif Map.id=="cache" and d.bearing and not E.voyage.log().done.cache and not E.goal and E.voyage.remaining(Map.id)>.25 then
+        goal=d.bearing
+        local r=Map.dist(p,goal)
+        if r<30 then
+            local px,py=R.project(p,l,.12)
+            local k=(t*(1.4+3*(1-r/30)))%1
+            nvgBeginPath(vg); nvgEllipse(vg,px,py,25+42*k,18+30*k)
+            nvgStrokeColor(vg,color(0xffda61,math.floor(220*(1-k)))); nvgStrokeWidth(vg,3); nvgStroke(vg)
+        end
+
+        extra="移动测距 · 两米内挖掘"
+    end
+    local station=E.voyage.station(Map)
+    if station and station==goal then
+        extra="巡测 · 到站静止 "..math.ceil(3-(E.voyage.elapsed or 0)).." 秒"
+    end
+    local left=E.voyage.remaining(Map.id)
+    if left<.25 then extra="撤离倒计时 "..math.ceil(left*600).." 秒" end
     local cx=x+w*.5
     local cy=y+math.max(160,min(h*.18,190))
-    local name=goal.name.."  "..math.floor(Map.dist(p,goal)+.5).."米"
+    local name=(goal.name or "秘藏").."  "..math.floor(Map.dist(p,goal)+.5).."米"
+    if extra then text(vg,cx,cy+31,extra,16,0xffe86b,0x462b20) end
     Kit.Nine(vg,"hud_pill",cx-93,cy-18,186,36,1)
-    arrow(vg,cx-59,cy,goal.x-p.x,p.y-goal.y,9)
+    if goal==d.bearing then glow(vg,cx-59,cy,7) else arrow(vg,cx-59,cy,goal.x-p.x,p.y-goal.y,9) end
     text(vg,cx+11,cy,name,15,0xfff7d1,0x5f361d)
     nvgRestore(vg)
 end

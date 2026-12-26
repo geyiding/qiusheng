@@ -31,6 +31,7 @@ local Fishing = require("Game/Fishing")
 local Facilities = require("Game/Facilities")
 local Shark = require("Game/Shark")
 local Island = require("Game/Island")
+local Voyage = require("Game/Voyage")
 local PalmUI = require("Game/PalmUI")
 local Dive = require("Game/Dive")
 
@@ -2854,7 +2855,12 @@ local function DrawIslandHint(vg)
     WR.hints = {}
     if World.mode ~= "ocean" then return end
     local list = {}
-    if WR.showIslandHint then
+    local dest=Voyage.next()
+    if dest and (State.data.level>=2 or State.data.island.active3d or Voyage.log().closed) then
+        local arrow=ProjectEdgeBeacon(dest.x,dest.y,10*ppm_,P.gold,"island",dest.name.." ")
+        if arrow then list[#list+1]=arrow end
+    end
+    if WR.showIslandHint and not dest then
         local nearI, bestD2 = ISL, 1e12
         for _, I in ipairs(Config.World.islands or { ISL }) do
             local d2 = (I.x - World.raft.x)^2 + (I.y - World.raft.y)^2

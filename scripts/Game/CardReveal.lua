@@ -10,6 +10,8 @@
 
 local UI = require("urhox-libs/UI")
 local Icons = require("Game/Icons")
+local UIKit = require("Game/UIKit")
+local POLAR_TIMING = { intro = 1.68, ready = 2.28 }
 
 local CardReveal = {}
 CardReveal.__index = CardReveal
@@ -443,10 +445,14 @@ function CardReveal.New(rootPanel, opts)
         onPointerUp = function()
             if self.downArmed then
                 self.downArmed = false
+                self.pointerTapped = true
                 self:Tap()
             end
         end,
-        onClick = function() self:Tap() end,
+        onClick = function()
+            if not self.pointerTapped then self:Tap() end
+            self.pointerTapped = false
+        end,
     })
     overlay.Render = function(panel, vg) self:Render(panel, vg) end
     self.overlay = overlay
@@ -461,11 +467,13 @@ local function startEntry(self, item)
     self.t = 0
     self.closing = nil
     self.downArmed = false
+    self.pointerTapped = false
     self.spawned = {}
     self.dustAcc = 0
     self.fx = newFx()
     self.tier = clamp(floor(tonumber(info.tier) or 3), 1, 4)
     local td = TIER_DEF[self.tier]
+    self.timing = info.polar and POLAR_TIMING or TIMING[self.tier]
     self.col = normalizeRgb(info.rgb or info.color, td.c)
     self.glow = info.glow and normalizeRgb(info.glow, td.glow) or mixRgb(self.col, { 255, 252, 236 }, 0.38)
     if self.overlay then self.overlay:SetVisible(true) end
@@ -487,7 +495,7 @@ end
 
 function CardReveal:Tap()
     if not self.active then return true end
-    local tm = TIMING[self.tier] or TIMING[3]
+    local tm = self.timing
     if self.t < tm.ready then
         self.t = tm.ready
         return false
@@ -522,7 +530,7 @@ end
 
 local function spawnTimed(self)
     local tier = self.tier
-    local tm = TIMING[tier] or TIMING[3]
+    local tm = self.timing
     local col = self.col
     local glow = self.glow
 
@@ -598,6 +606,37 @@ function CardReveal:Update(dt)
     end
 end
 
+-- Only the research case uses this prelude. No inventory mutation here.
+local function polarIntro(vg, cx, cy, unit, t)
+    local fade = 1-seg(t,.97,1.24)
+    if fade <= 0 then return end
+    local breakAt = .55
+    local k = seg(t,breakAt,1.21)
+    local size = unit*.59*outBack(seg(t,0,.32),1.25)
+    local shake = sin(t*87)*unit*.012*seg(t,.26,.5)*(1-seg(t,.55,.61))
+    local y = cy+unit*(.12*k+.18*k*k)
+    local opening = seg(t,.54,.61)
+    local w = size*(1-.2*k)
+    if w>1 then
+        UIKit.Draw(vg,"polar_case",cx+shake-w/2,y-w/2,w,w,(1-opening)*fade)
+        if opening>0 then UIKit.Draw(vg,"polar_open",cx-w/2,y-w*.55,w,w,opening*fade) end
+    end
+    if k>0 then
+        drawGlow(vg,cx,cy,unit*.48,{151,238,255},220*(1-k)^2)
+        for i=1,8 do
+            local a=i*PI*.25+.18
+            local r=unit*(.15+(.37+.06*(i%3))*outCubic(k))
+            local s=unit*(.11+.022*(i%3))*(1-.54*k)
+            nvgSave(vg)
+            nvgTranslate(vg,cx+cos(a)*r,cy+sin(a)*r*.76+unit*.26*k*k)
+            nvgRotate(vg,a+k*(i%2==0 and 3 or -3))
+            UIKit.Draw(vg,"ice_splinters",-s/2,-s/2,s,s,(1-k)*fade)
+            nvgRestore(vg)
+        end
+    end
+    drawOutlineText(vg,cx,cy+unit*.37,"冰封科考箱",unit*.8,unit*.064,{209,249,255},true,2,255*seg(t,.08,.29)*(1-seg(t,.64,.88)))
+end
+
 function CardReveal:Render(panel, vg)
     if not self.active or not self.entry then return end
     local l = panel:GetAbsoluteLayout()
@@ -607,7 +646,7 @@ function CardReveal:Render(panel, vg)
     local info = self.entry.info or {}
     local tier = self.tier
     local t = self.t
-    local tm = TIMING[tier] or TIMING[3]
+    local tm = self.timing
     local td = TIER_DEF[tier] or TIER_DEF[3]
     local col = self.col
     local glow = self.glow
@@ -681,13 +720,19 @@ function CardReveal:Render(panel, vg)
     end
 
     -- 5. 无框超大珍品立绘（OutBack 弹跳升起 + 轻微悬浮 + 底座光影）
-    local rise = outBack(seg(t, tier == 4 and 0.42 or 0.08, tm.intro), 1.6)
+    if info.polar then polarIntro(vg,cx,cy,unit,t) end
+    local rise = outBack(seg(t, info.polar and .89 or tier == 4 and 0.42 or 0.08, tm.intro), 1.6)
     local size = unit * (0.46 + 0.04 * tier)
     local iy = cy + (1.0 - rise) * h * 0.28 + sin(t * 2.2) * 5
     local sc = 0.60 + 0.40 * rise
     local drawSz = size * sc
 
     nvgSave(vg)
+    if info.polar then
+        iy=cy+(1-rise)*unit*.15+sin(t*2.2)*5
+        drawSz=size*(.13+.87*rise)
+        nvgGlobalAlpha(vg,closeK*seg(t,.89,1.14))
+    end
     nvgBeginPath(vg)
     nvgEllipse(vg, cx, iy + drawSz * 0.50, drawSz * 0.52, drawSz * 0.12)
     nvgFillPaint(vg, nvgRadialGradient(vg, cx, iy + drawSz * 0.50, 2, drawSz * 0.52,

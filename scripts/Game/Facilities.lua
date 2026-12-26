@@ -59,9 +59,15 @@ local GRILL_PRIORITY = {
     "fish_salmon", "fish_lobster", "fish_lantern", "fish_tuna", "shark_meat", "potato",
 }
 
+Facilities.GrillList=GRILL_PRIORITY
 function Facilities.StartGrill(f, itemId)
     if not f or f.id ~= "grill" or f.damaged or f.state ~= "idle" then return false, (f and f.damaged) and "damaged" or "busy" end
     local srcId = itemId
+    if srcId then
+        local valid=false
+        for _,v in ipairs(GRILL_PRIORITY) do if srcId==v then valid=true;break end end
+        if not valid then return false,"invalid" end
+    end
     if not srcId then
         for _, cand in ipairs(GRILL_PRIORITY) do
             if State.Count(cand) > 0 then srcId = cand; break end
@@ -101,30 +107,29 @@ function Facilities.StartStewPot(f, recipeId)
     return true
 end
 
+function Facilities.Batch(f) return f.batch==3 and 3 or f.batch==5 and 5 or 1 end
 function Facilities.StartSmelter(f, mode)
     if not f or f.id ~= "smelter" or f.damaged or f.state ~= "idle" then return false, (f and f.damaged) and "damaged" or "busy" end
-    if mode == "glass" then
-        if State.Count("sand") < 4 or State.Count("wood") < 1 then return false, "lack" end
-        State.AddItem("sand", -4); State.AddItem("wood", -1)
-        f.output = "glass"
-    else
-        if State.Count("scrap") < 3 or State.Count("wood") < 1 then return false, "lack" end
-        State.AddItem("scrap", -3); State.AddItem("wood", -1)
-        f.output = "metal"
-    end
+    local qty=Facilities.Batch(f)
+    local glass=mode=="glass"
+    if not State.SpendCost({{glass and "sand" or "scrap",(glass and 4 or 3)*qty},{"wood",qty}}) then return false,"lack" end
+    f.output=glass and "glass" or "metal"
+    f.outputCount=qty
     f.state = "working"
     f.timer = 0
-    f.duration = 14
+    f.duration = 14*qty
     return true
 end
 
 function Facilities.StartLoom(f)
     if not f or f.id ~= "loom" or f.damaged or f.state ~= "idle" then return false, (f and f.damaged) and "damaged" or "busy" end
-    if State.Count("leaf") < 4 then return false, "lack" end
-    State.AddItem("leaf", -4)
+    local qty=Facilities.Batch(f)
+    if State.Count("leaf") < 4*qty then return false, "lack" end
+    State.AddItem("leaf", -4*qty)
+    f.outputCount=qty
     f.state = "working"
     f.timer = 0
-    f.duration = 8
+    f.duration = 8*qty
     f.output = "cloth"
     return true
 end
@@ -138,6 +143,7 @@ function Facilities.Plant(f, seedId)
     if (crop.level or 1) > (State.data.level or 1) then return false, "level" end
     if State.Count(seedId) <= 0 then return false, "lack" end
     State.AddItem(seedId, -1)
+    f.harvestQty=nil
     f.crop = seedId
     f.watered = Facilities.HasSprinklerOrRain() or (State.Count("watering_can") > 0)
     f.plantedAt = os.time()
@@ -164,15 +170,19 @@ end
 
 function Facilities.Harvest(f)
     if not f or not f.crop then return false, "empty" end
+    if f.damaged then return false, "damaged" end
     local p = Facilities.GetCropProgress(f, os.time())
     if p < 1 then return false, "growing" end
     local crop = FindCropBySeed(f.crop)
-    local qty = math.random(crop.yieldMin, crop.yieldMax)
+    local qty = f.harvestQty or (math.random(crop.yieldMin, crop.yieldMax)+(f.pollinated and 1 or 0))
+    if not State.CanAdd(crop.id,qty) then f.harvestQty=qty;return false,"full" end
+    f.harvestQty,f.pollinated=nil,nil
     State.AddItem(crop.id, qty)
     State.AddXP(crop.xp or 12)
     State.data.codex.crops[crop.id] = true
     State.RecordStat("harvest", crop.id, 1)
     if (f.harvestsLeft or 0) > 0 then
+        f.state = "growing"
         f.harvestsLeft = f.harvestsLeft - 1
         f.plantedAt = os.time()
         f.pausedElapsed = 0
@@ -185,13 +195,14 @@ function Facilities.Harvest(f)
 end
 
 function Facilities.Collect(f)
-    if not f then return false end
+    if not f or f.damaged then return false end
     if (f.id == "planter" or f.id == "greenhouse") and f.crop then
         return Facilities.Harvest(f)
     end
     if f.state == "ready" and f.output then
         local out = f.output
         local qty = f.outputCount or 1
+        if not State.CanAdd(out,qty) then return false,"full" end
         State.AddItem(out, qty)
         f.state = "idle"
         f.output = nil
@@ -218,12 +229,51 @@ function Facilities.ToggleAnchor()
     return true, State.data.raft.anchored
 end
 
+-- Care is optional. Unattended animals keep their original production rate.
+function Facilities.PollenTarget(hive)
+    local best,dist
+    for _,crop in pairs(State.data.raft.facilities) do
+        if crop.crop and not crop.damaged and not crop.pollinated and not crop.harvestQty
+            and (crop.deck or 1)==(hive.deck or 1) and Facilities.GetCropProgress(crop)<1 then
+            local d=(crop.gx-hive.gx)^2+(crop.gy-hive.gy)^2
+            if not best or d<dist then best,dist=crop,d end
+        end
+    end
+    return best
+end
+function Facilities.Tend(f)
+    if not f or f.damaged or f.state~="idle" or f.tended then return false,"本轮已照料" end
+    if f.id=="coop" then
+        local feed=State.Count("potato")>0 and "potato" or "carrot"
+        if State.Count(feed)<1 then return false,"需要土豆或胡萝卜" end
+        f.tended=true
+        State.AddItem(feed,-1)
+        return true,"本轮多产一枚鸡蛋"
+    elseif f.id=="beehive" then
+        local crop=Facilities.PollenTarget(f)
+        if not crop then return false,"同层没有待授粉的作物" end
+        crop.pollinated,f.tended=true,true
+        return true,Config.Crops[crop.crop].name.."授粉 · 本轮收成 +1"
+    end
+    return false,"无法照料"
+end
+local netModes={{"随机",30},{"木材",45,"wood"},{"废料",45,"scrap"},{"棕榈叶",40,"leaf"}}
+function Facilities.NetMode(f) return netModes[f.netMode or 1] end
+function Facilities.ChangeNet(f)
+    if not f or f.id~="net" or f.damaged or f.pendingCatch then return false end
+    local ratio=math.min(1,(f.timer or 0)/Facilities.NetMode(f)[2])
+    f.netMode=(f.netMode or 1)%#netModes+1
+    f.timer=ratio*Facilities.NetMode(f)[2]
+    return true
+end
 function Facilities.Update(dt, now)
     now = now or os.time()
     local autoWater = Facilities.HasSprinklerOrRain()
     for _, f in pairs(State.data.raft.facilities) do
         if f.damaged then
             -- 受损松动设施暂挂，等待玩家轻点抢修后恢复运转
+        elseif f.id=="aquarium" then
+            f.feedTime=math.max(0,(f.feedTime or 0)-dt)
         elseif f.state == "working" then
             f.timer = (f.timer or 0) + dt
             if f.timer >= (f.duration or 10) then
@@ -254,10 +304,15 @@ function Facilities.Update(dt, now)
             end
         elseif f.id == "net" then
             f.timer = (f.timer or 0) + dt
-            if f.timer >= 30 then
-                f.timer = 0
-                local pick = (math.random() < 0.5) and "wood" or "scrap"
-                State.AddItem(pick, 1)
+            local mode=Facilities.NetMode(f)
+            if f.timer>=mode[2] then
+                local pick=f.pendingCatch or mode[3] or ((math.random()<.5) and "wood" or "scrap")
+                if State.CanAdd(pick,1) then
+                    f.timer,f.pendingCatch=0,nil
+                    State.AddItem(pick,1)
+                else
+                    f.timer,f.pendingCatch=mode[2],pick
+                end
             end
         elseif f.id == "coop" then
             if f.state == "idle" then
@@ -266,7 +321,8 @@ function Facilities.Update(dt, now)
                     f.timer = 0
                     f.state = "ready"
                     f.output = "egg"
-                    f.outputCount = 1
+                    f.outputCount = f.tended and 2 or 1
+                    f.tended=nil
                 end
             end
         elseif f.id == "beehive" then
@@ -277,6 +333,7 @@ function Facilities.Update(dt, now)
                     f.state = "ready"
                     f.output = "honey"
                     f.outputCount = 1
+                    f.tended=nil
                 end
             end
         end

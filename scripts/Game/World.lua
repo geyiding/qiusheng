@@ -263,6 +263,7 @@ function World.Init()
     h.state, h.t, h.slot, h.cooldown, h.k = "idle", 0, nil, 0, 0
     World.marker.slot, World.marker.inRange = nil, false
     World.boostType = nil
+    Palm.voyage.sync()
     BuildObstacles()
     InitFx()
     InitDebris()
@@ -965,13 +966,15 @@ function World.OnPalm()
 end
 
 function World.EnterIsland(id, resume)
+    if id=="cache" and not Palm.voyage.unlocked() then return false end
+    if id and Palm.voyage.log().closed==id then return false end
     World.mode = "island"
     Island.Enter(id, resume)
     World.cam.x, World.cam.y = Island.player.x, Island.player.y
 end
 
 function World.LeaveIsland()
-    if World.OnPalm() then Palm.leave() end
+    if World.OnPalm() then Palm.leave(); Palm.voyage.sync(); BuildObstacles() end
     World.mode = "ocean"
     World.cam.x, World.cam.y = World.raft.x, World.raft.y
 end
@@ -1056,6 +1059,7 @@ function World.GetInteractAction()
     end
     local isl = World.NearIsland()
     if isl and (State.data.level >= 2 or State.data.quest >= 10) then
+        if Palm.voyage.log().closed==isl.id then return "closed_island","封港","anchor",false end
         return "island", "登岛", "island", true
     end
     local wk = World.NearWreck()
@@ -1437,6 +1441,12 @@ function World.Update(dt, mx, my, playing)
     if World.mode == "island" then
         if playing then
             if Island.IsPalm() then
+                if Palm.voyage.advance(Island.activeId,dt/Config.DayNight.cycleSec) then
+                    World.LeaveIsland()
+                    State.Emit("palmNotice","风暴封港，已携物资撤回木筏","thunder")
+                    State.Emit("palmSave")
+                    return
+                end
                 Palm.walk(Island.player, dt, mx or 0, my or 0)
                 DayNight.Update(dt, true)
             else

@@ -201,6 +201,9 @@ function Start()
         end
     end)
 
+    State.On("islandLoot", function(items,source,tier)
+        require("Game/FindFX").show(items,source,tier,Hud.ShowCardReveal)
+    end)
     State.On("palmSave", function() Save.SaveLocal() end)
     State.On("palmNotice", function(message, sound)
         Audio.Play(sound, .76)
@@ -208,11 +211,11 @@ function Start()
     end)
     ApplyQuestGuide()
     State.On("reset", function()
-        if State.data.island.palm and State.data.island.palm.position then
-            World.Init()
-            World.EnterIsland("near_1", true)
-        elseif World.OnPalm() then
-            World.Init()
+        local isl=State.data.island
+        local id=isl.active3d or (isl.palm and isl.palm.position and "near_1")
+        World.Init()
+        if id and Island.Supports3D(id) then
+            World.EnterIsland(id, true)
         end
     end)
     Save.StartupSync()
